@@ -1,4 +1,4 @@
-# 在 Windows 上编译 AIME（公开版）
+# 在 Windows 上编译 AIMeet（公开版）
 
 ## 1. 准备环境（Windows 10/11 x64）
 
@@ -7,6 +7,7 @@
 | .NET SDK | 9.x | https://dotnet.microsoft.com/download/dotnet/9.0 （装 SDK，不是 Runtime） |
 | Python | 3.12（加进 PATH） | 编译时跑 runtime 测试、下载依赖 wheel 用；装好的程序自带嵌入式 Python，用户机器不用装 |
 | Inno Setup | 6.x | https://jrsoftware.org/isdl.php ，用来生成安装包 exe |
+| Azure CLI（可选） | 最新版 | 若使用 **Azure CLI (Entra ID / AAD)** 免密钥模式，请安装 `az` 并执行 `az login` |
 | 网络 | — | 第一次编译会下载 Python 3.12.8 嵌入版、pip、FFmpeg（LGPL，校验过 SHA-256），之后缓存在 `apps\windows\build\vendor` |
 
 不需要 git：脚本发现没有 `.git` 时，会直接复制 `packages\transcription-runtime` 文件夹（跳过 `__pycache__`）。
@@ -35,43 +36,51 @@ dotnet test  apps\windows\src\AIMeetings.Win.sln -c Release
 cd packages\transcription-runtime; python -m unittest discover -s tests
 ```
 
-## 3. 装好后第一次配置（用你自己的网关 Key）
+## 3. 装好后第一次配置（与 macOS 一致的双模式）
 
-托盘图标 → 设置 → **AI & Keys**：
+打开系统托盘图标 → **Settings...** → **Connection & AI**：
 
-1. 选中 `azure_speech`（会后转写，带说话人分离）：
-   - Endpoint：你的网关根地址，例如 `https://your-gateway.example.com`
-   - Model：`mai-transcribe-2.5`
-   - Authentication：`API key`
-   - **Save**，再点 **Set key…** 填 Key（存进 Windows 凭据管理器，不落在配置文件里），最后点 **Test connection**。
-2. 想要 AI 会议总结：选中 `ai_draft`，Endpoint 填 `https://your-gateway.example.com/v1/chat/completions`，Model 选 `gpt-5.6` 或 `claude-sonnet-5`，同样 Set key。
+### 方式一：Azure CLI（Entra ID / AAD，免 API Key）
 
-转写走网关的 `POST /v1/audio/fast-transcriptions`（Azure Fast Transcription 格式：`model` + `definition` + `audio`，`Authorization: Bearer <Key>`）。只要配置里填了 `model`，runtime 就按网关方式发请求：用 Bearer、不发 `maxSpeakers`（网关会拒）。不填 `model`，就按原来的方式直连 Azure Speech。
+1. 在终端运行 `az login`。
+2. 切到 **Azure CLI (Entra ID / AAD)** 子页，点击 **Check az CLI**，选择目标订阅。
+3. 点击 **Discover Resources**，Windows 端内置的 Python 运行时会通过 ARM 只读接口并行列出该订阅下的资源与模型部署，并归类为 4 个能力桶：
+   - **Live Speech Streaming**
+   - **Fast Transcription (Diarization)**
+   - **AI Text & Reasoning**
+   - **AI Vision**
+4. 为需要的桶选定部署后点击 **Apply Azure Roles**，运行时配置立即热更新生效。
 
-如果直连你自己的 Azure Speech 资源，Endpoint 填 `https://<资源名>.cognitiveservices.azure.com`，Model 留空，api_path 改回 `/speechtotext/transcriptions:transcribe`。
+### 方式二：API Gateway（Key）
+
+1. 切到 **API Gateway (Key)** 子页，填写网关根地址（例如 `https://your-gateway.example.com`）和 API Key（仅存进 Windows 凭据管理器，不落入明文配置）。
+2. 点击 **Test & Load Models**，自动从 `/v1/models` 归类 4 桶模型。
+3. 选择对应模型并点击 **Apply Gateway Roles**。
+
+### 高级模式：Advanced Providers
+
+如需对 `azure_speech`、`ai_draft` 等单个 Provider 精细调整 Endpoint、API Path 或单独测试连接，可切到 **Advanced Providers** 子页。
 
 语言：模板默认是 `locales: ["zh-CN"]`。中英混说也能识别。**不要同时填两个 locale**，网关会返回 503，直连 Azure 会返回空结果。
 
 ## 4. 会议文件存在哪
 
 - 录音：`%LOCALAPPDATA%\AIMeetings\recordings`
-- 转写稿 / 总结（markdown）：`文档\AIME`（`%USERPROFILE%\Documents\AIME`），可以在设置里改。用不用 Obsidian 都行，就是普通 md 文件夹。
+- 转写稿 / 总结（markdown）：`文档\AIMeet`（`%USERPROFILE%\Documents\AIMeet`），可以在设置里改。用不用 Obsidian 都行，就是普通 md 文件夹。
 
 ## 5. 和 Mac 公开版的差别
 
-Windows 版是另一套代码（`apps/windows`），目前**有**：
+Windows 版是另一套代码（`apps/windows`），目前已对齐：
 
 - 自动发现 Teams / Zoom / 飞书 / 钉钉 / 腾讯会议等会议
 - 录系统声音 + 麦克风
+- **Azure CLI (Entra ID / AAD) & API Gateway 4 桶资源发现与一键绑定**
 - 会后转写，带说话人分离（Speaker 1/2…）
-- 可选 AI 总结
-- 本地 markdown
+- 可选 AI 总结与本地 markdown
 
-**还没有**（只有 Mac 版有）：
+**仅 Mac 版独有**：
 
 - 会中 AI 画板 / 会议助手
-- 看屏幕
+- 看屏幕（多模态视觉分页归档）
 - 会中联网搜索
 - 超长会议跨段说话人对齐（2 小时以内整段上传，说话人一致；超过 2 小时会切段，各段的说话人编号各自独立）
-
-实时字幕（`realtime_captions`）在 Windows 上走 Azure Speech 的令牌接口，用网关 Key 连不上，模板里默认关闭。

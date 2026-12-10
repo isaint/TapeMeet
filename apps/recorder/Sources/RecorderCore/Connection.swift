@@ -36,6 +36,13 @@ public struct Connection: Sendable, Equatable {
     /// 能用吗：走 Key 就要有地址和 Key；走 Azure 要装了 az。
     public var ready: Bool { usesKey || (mode != .key && azAvailable) }
 
+    /// 用户是否已完成至少一项能力配置（网关已配好，或 Azure 至少绑定了 1 个能力桶）。
+    public func hasActiveConfig(_ d: UserDefaults = .standard) -> Bool {
+        if usesKey { return true }
+        guard mode != .key, azAvailable else { return false }
+        return CapabilityBucket.allCases.contains { RoleSelectionStore.load($0, scope: .azure, d)?.isConfigured == true }
+    }
+
     /// 地址去掉尾部的 / 和误填的 /v1（空串保持空串）。
     public var base: String { Self.normalize(endpoint) }
 

@@ -128,10 +128,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.auto = self.defaults.object(forKey: "autoRecord") as? Bool ?? self.flavor.autoRecordDefault
             self.refresh()
         }
+        settingsWindow.onRecordingsDirChanged = { [weak self] newDir in
+            guard let self, !self.recorder.isRecording else { return }
+            self.recorder = Recorder(directory: newDir)
+        }
         Task { _ = await CalendarContext.requestAccess() }     // 日历参会人 → 会后说话人候选（只读）
-        // 2.40：第一次打开、既没装 Azure CLI 也没填 API Key → 直接打开设置的「连接」页
-        if !Connection.current().ready, !flavor.isDev || defaults.string(forKey: "settingsshot") == nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.settingsWindow.show(tab: .connection) }
+        // 首次打开尚未配置连接（既未绑定 Azure 能力桶，也未配置 API 网关 Key）→ 直接打开设置「连接」页引导配置
+        if !Connection.current().hasActiveConfig(), !flavor.isDev || defaults.string(forKey: "settingsshot") == nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.settingsWindow.show(tab: .connection) }
         }
         companionUI.model.onAnswered = { [weak self] id, v in self?.markAnswered(id, v) }
         companionUI.model.onRefresh = { [weak self] in self?.refreshRecap(force: true) }
@@ -162,8 +166,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         companionUI.model.onTogglePause = { [weak self] in self?.togglePause() }
         companionUI.model.onOpenAsk = { [weak self] in self?.companionUI.show(.ask); self?.companionUI.model.newAnswers = 0 }
         companionUI.model.onAnswerLine = { [weak self] who, text, at in self?.answerLine(who: who, text: text, at: at) }
-        // 2.45：开发版和正式版同时开着时，热键（⌃⌥W / N / A / R / 1–4）留给正式版，开发版不注册。
-        let releaseRunning = flavor.isDev && !NSRunningApplication.runningApplications(withBundleIdentifier: BuildFlavor.releaseBundleID).isEmpty
+        // 开发版和正式版同时开着时，热键（⌃⌥W / N / A / R / P / 1–4）留给正式版，开发版不注册。
+        let releaseRunning = flavor.isDev && (
+            !NSRunningApplication.runningApplications(withBundleIdentifier: BuildFlavor.publicBundleID).isEmpty
+            || !NSRunningApplication.runningApplications(withBundleIdentifier: BuildFlavor.releaseBundleID).isEmpty
+        )
         if !releaseRunning {
             if let h = GlobalHotKey(keyCode: UInt32(kVK_ANSI_N), action: { [weak self] in self?.openNotes() }) { noteKeys.append(h) }
             if let h = GlobalHotKey(keyCode: UInt32(kVK_ANSI_A), action: { [weak self] in self?.openAsk() }) { noteKeys.append(h) }
@@ -1457,6 +1464,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 m.detail = "上一场已保存 · " + Self.duration(l.seconds) + (l.title.isEmpty ? "" : " · " + l.title)
                     + (l.media ? " · 像是外放的音频" : "")
             } else { m.detail = auto ? "Teams、腾讯会议、飞书、Zoom 等开会时自动录" : "自动录音已关闭" }
+            if !Connection.current().hasActiveConfig() {
+                m.note = "尚未配置 AI 连接 · 打开「设置…」配置 Azure CLI 或 API 网关"
+                m.noteIsWarning = true
+            }
         }
         return m
     }
@@ -1590,6 +1601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         login.isEnabled = flavor.mayRegisterLoginItem
         menu.addItem(login)
         menu.addItem(.separator())
+        menu.addItem(row("关于 \(flavor.displayName)…", #selector(openAbout), symbol: "info.circle"))
         menu.addItem(row("退出", #selector(quit), key: "q", symbol: "xmark.circle"))
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         let v = NSMenuItem()
@@ -1894,8 +1906,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openSettings() { settingsWindow.show() }
+    @objc private func openAbout() { settingsWindow.show(tab: .about) }
 
-    @objc private func openFolder() { NSWorkspace.shared.open(recorder.directory) }
+    @objc private func openFolder() {
+        try? FileManager.default.createDirectory(at: recorder.directory, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(recorder.directory)
+    }
 
     @objc private func quit() {
         if recorder.isRecording || savingCount > 0 {

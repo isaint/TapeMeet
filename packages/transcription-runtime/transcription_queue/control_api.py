@@ -50,6 +50,7 @@ from .core import (
     set_note_tags,
 )
 from .durable_io import replace_durably
+from . import azure_discovery
 from . import entity_links
 from . import note_targets
 from . import markdown_library
@@ -1206,6 +1207,7 @@ def list_gateway_models(config: dict[str, Any]) -> dict[str, Any]:
     text = [m for m in ids
             if not _AUDIO_MODEL_HINT.search(m) and not _NON_TEXT_MODEL_HINT.search(m)]
     result = {"all": ids, "transcription": transcription, "text": text,
+              "buckets": azure_discovery.classify_gateway_models(base, ids),
               "fetchedAt": int(now)}
     with _MODELS_CACHE_LOCK:
         _MODELS_CACHE["at"] = now
@@ -2563,6 +2565,9 @@ class QueueControlHandler(BaseHTTPRequestHandler):
                 providers = provider_status(self.server.config)
             self._json(200, {"providers": providers})
             return
+        if parsed.path == "/v1/azure/status":
+            self._json(200, azure_discovery.check_cli_status())
+            return
         if parsed.path == "/v1/models":
             with self.server.config_lock:
                 snapshot = dict(self.server.config)
@@ -2800,6 +2805,56 @@ class QueueControlHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/ai-drafts":
             self._create_ai_draft(raw_body)
+            return
+        if path == "/v1/azure/discover":
+            payload = self._json_body(raw_body)
+            if payload is None:
+                return
+            sub_id = str(payload.get("subscriptionId") or "").strip()
+            if not sub_id:
+                self._json(400, {"error": "subscription_required",
+                                 "detail": "subscriptionId is required"})
+                return
+            try:
+                catalog = azure_discovery.discover_azure_resources(sub_id)
+            except (ValueError, RuntimeError, OSError) as exc:
+                self._json(502, {"error": "azure_discovery_failed",
+                                 "detail": redact_error(str(exc)) or "Azure discovery failed"})
+                return
+            self._json(200, catalog)
+            return
+        if path == "/v1/connection/apply":
+            if self.server.config_path is None:
+                self._json(409, {"error": "config_not_writable"})
+                return
+            payload = self._json_body(raw_body)
+            if payload is None:
+                return
+            try:
+                patch = azure_discovery.build_config_patch_from_roles(
+                    mode=str(payload.get("mode") or ""),
+                    subscription_id=str(payload.get("subscriptionId") or ""),
+                    gateway_endpoint=str(payload.get("gatewayEndpoint") or ""),
+                    roles=payload.get("roles") if isinstance(payload.get("roles"), dict) else {},
+                )
+            except ValueError as exc:
+                self._json(400, {"error": "invalid_connection_roles",
+                                 "detail": redact_error(str(exc))})
+                return
+            with self.server.config_lock:
+                try:
+                    normalized = apply_config_update(self.server.config_path, patch)
+                except (ValueError, OSError, json.JSONDecodeError) as exc:
+                    self._json(400, {"error": "invalid_config",
+                                     "detail": redact_error(str(exc))})
+                    return
+                self.server.config.clear()
+                self.server.config.update(normalized)
+                with _MODELS_CACHE_LOCK:
+                    _MODELS_CACHE["data"] = None
+                    _MODELS_CACHE["at"] = 0.0
+                snapshot = public_config(self.server.config)
+            self._json(200, {"updated": True, "config": snapshot})
             return
         match = re.fullmatch(r"/v1/providers/([a-z_]+)/test-connection", path)
         if match:

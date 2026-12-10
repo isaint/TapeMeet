@@ -1,17 +1,17 @@
 #!/bin/zsh
-# 打包 AIME 公开版（macOS）
+# 打包 AIMeet 公开版（macOS）
 #
 # 用法：
-#   ./package.sh                 默认构建公开版 DMG → dist/AIME-Public-<版本>.dmg
+#   ./package.sh                 默认构建公开版 DMG → dist/AIMeet-<版本>.dmg (+ .sha256)
 #   ./package.sh --public        同上（显式参数兼容）
-#   ./package.sh --dev           本地开发调试包 → dist/AIME Dev.app（不生成 DMG）
+#   ./package.sh --dev           本地开发调试包 → dist/AIMeet Dev.app（不生成 DMG）
 #
 # 可选正式签名与公证（通过环境变量启用）：
 #   DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)" \
 #   NOTARY_PROFILE="your-notary-profile" \
 #   ./package.sh
 #
-# 未设置 DEVELOPER_ID 时，优先使用本机钥匙串中的 "AIMeetings Local Signing" 证书，
+# 未设置 DEVELOPER_ID 时，优先使用本机钥匙串中的 "AIMeet Local Signing" / "AIMeetings Local Signing" 证书，
 # 若无则自动退回 ad-hoc 签名（-），任何 macOS 机器开箱即用。
 # 本脚本永远不会修改 /Applications 下的任何已安装应用。
 set -euo pipefail
@@ -32,15 +32,15 @@ NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 if [ "$MODE" = "public" ]; then
   BUILD=".build-public"
   swift build -c release --build-path "$BUILD" -Xswiftc -DAIME_PUBLIC
-  NAME="AIME"
-  ID="com.meetingtranscriber.app.public"
-  OUTDIR="$(mktemp -d /tmp/aime-public.XXXXXX)"
+  NAME="AIMeet"
+  ID="com.aimeet.app"
+  OUTDIR="$(mktemp -d /tmp/aimeet-public.XXXXXX)"
   trap 'rm -rf "$OUTDIR"' EXIT
 else
   BUILD=".build"
   swift build -c release --build-path "$BUILD" -Xswiftc -DAIME_PUBLIC
-  NAME="AIME Dev"
-  ID="com.meetingtranscriber.app.dev"
+  NAME="AIMeet Dev"
+  ID="com.aimeet.app.dev"
   OUTDIR="dist"
   mkdir -p "$OUTDIR"
 fi
@@ -48,23 +48,27 @@ fi
 A="$OUTDIR/$NAME.app"
 rm -rf "$A"
 mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
-cp "$BUILD/release/SantRecorder" "$A/Contents/MacOS/AIME"
+cp "$BUILD/release/SantRecorder" "$A/Contents/MacOS/AIMeet"
 cp Resources/AppIcon.icns "$A/Contents/Resources/"
 cp Resources/Info.plist "$A/Contents/Info.plist"
 
 /usr/libexec/PlistBuddy \
+  -c "Set :CFBundleExecutable AIMeet" \
   -c "Set :CFBundleIdentifier $ID" \
   -c "Set :CFBundleName $NAME" \
   -c "Set :CFBundleDisplayName $NAME" \
   "$A/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :NSBluetoothAlwaysUsageDescription" "$A/Contents/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Delete :NSLocalNetworkUsageDescription" "$A/Contents/Info.plist" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Set :NSCalendarsFullAccessUsageDescription AIME 读取日历里正在进行的会议标题用于录音命名（只读，不修改日历）。" "$A/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :NSCalendarsFullAccessUsageDescription AIMeet 读取日历里正在进行的会议标题用于录音命名（只读，不修改日历）。" "$A/Contents/Info.plist"
 
 # 代码签名：Developer ID（Hardened Runtime） → 本地自签证书 → ad-hoc
 if [ -n "$DEVELOPER_ID" ]; then
   echo "signing with Developer ID (hardened runtime)..."
   codesign --force --options runtime --timestamp --entitlements entitlements.plist -s "$DEVELOPER_ID" "$A"
+elif security find-identity -v -p codesigning 2>/dev/null | grep -q "AIMeet Local Signing"; then
+  echo "signing with local certificate (AIMeet Local Signing)..."
+  codesign --force --entitlements entitlements.plist -s "AIMeet Local Signing" "$A"
 elif security find-identity -v -p codesigning 2>/dev/null | grep -q "AIMeetings Local Signing"; then
   echo "signing with local certificate (AIMeetings Local Signing)..."
   codesign --force --entitlements entitlements.plist -s "AIMeetings Local Signing" "$A"
@@ -76,17 +80,19 @@ codesign --verify --strict "$A"
 echo "built $A ($ID)"
 
 # 泄漏扫描（源码 + 编译产物）
-BIN="$A/Contents/MacOS/AIME"
+BIN="$A/Contents/MacOS/AIMeet"
 LEAK=0
-KEY="$(security find-generic-password -s aime.recorder.gateway -w 2>/dev/null || true)"
-if [ -n "$KEY" ]; then
-  for frag in "$KEY" "${KEY:0:12}" "${KEY: -12}"; do
-    if [ -n "$frag" ] && grep -rqaF -- "$frag" "$A"; then
-      echo "LEAK: local keychain gateway key fragment found in bundle" >&2
-      LEAK=1
-    fi
-  done
-fi
+for svc in aimeet.recorder.gateway aime.recorder.gateway; do
+  KEY="$(security find-generic-password -s "$svc" -w 2>/dev/null || true)"
+  if [ -n "$KEY" ]; then
+    for frag in "$KEY" "${KEY:0:12}" "${KEY: -12}"; do
+      if [ -n "$frag" ] && grep -rqaF -- "$frag" "$A"; then
+        echo "LEAK: local keychain gateway key fragment found in bundle" >&2
+        LEAK=1
+      fi
+    done
+  fi
+done
 
 DEFAULT_PATTERNS=(voice_live)
 EXTRA_PATTERNS=(${=AIME_LEAK_PATTERNS:-})
@@ -120,10 +126,10 @@ fi
 
 VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$A/Contents/Info.plist")"
 mkdir -p dist
-DMG="dist/AIME-Public-$VER.dmg"
+DMG="dist/AIMeet-$VER.dmg"
 ln -s /Applications "$OUTDIR/Applications"
-rm -f "$DMG"
-hdiutil create -volname "AIME $VER" -srcfolder "$OUTDIR" -ov -format UDZO "$DMG" >/dev/null
+rm -f "$DMG" "$DMG.sha256"
+hdiutil create -volname "AIMeet $VER" -srcfolder "$OUTDIR" -ov -format UDZO "$DMG" >/dev/null
 
 # 公证（仅当同时提供 DEVELOPER_ID 与 NOTARY_PROFILE 时）
 if [ -n "$DEVELOPER_ID" ] && [ -n "$NOTARY_PROFILE" ]; then
@@ -134,5 +140,7 @@ if [ -n "$DEVELOPER_ID" ] && [ -n "$NOTARY_PROFILE" ]; then
   echo "notarized and stapled $DMG"
 fi
 
+(cd dist && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$A" 2>/dev/null || true
 echo "dmg $DMG"
+echo "sha256 $(cat "$DMG.sha256")"

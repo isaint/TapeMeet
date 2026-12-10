@@ -367,6 +367,61 @@ public sealed class QueueProviderApiTests
         Assert.True(await c.DeleteProviderKeyAsync("litellm_speech"));
     }
 
+    [Fact]
+    public async Task Azure_cli_status_parses_subscriptions()
+    {
+        const string payload = """
+            {"installed":true,"loggedIn":true,"message":"Logged in","current":{"id":"00000000-0000-0000-0000-000000000001","name":"Contoso Dev","tenantId":"00000000-0000-0000-0000-000000000099","userName":"alex@contoso.com","isDefault":true,"displayLabel":"Contoso Dev (00000000...)"},
+            "subscriptions":[{"id":"00000000-0000-0000-0000-000000000001","name":"Contoso Dev","tenantId":"00000000-0000-0000-0000-000000000099","userName":"alex@contoso.com","isDefault":true,"displayLabel":"Contoso Dev (00000000...)"}]}
+            """;
+        using var s = StubQueueServer.Start(("GET /v1/azure/status", (200, payload)));
+        using var c = Client(s.Port);
+        var status = await c.GetAzureCliStatusAsync();
+        Assert.True(status.Installed && status.LoggedIn);
+        Assert.Single(status.Subscriptions);
+        Assert.Equal("alex@contoso.com", status.Current?.UserName);
+    }
+
+    [Fact]
+    public async Task Azure_discovery_parses_four_capability_buckets()
+    {
+        const string payload = """
+            {
+              "accountCount": 2,
+              "deploymentCount": 4,
+              "speechStreaming": [{"id":"s1","bucket":"speechStreaming","endpoint":"https://demo.services.ai.azure.com","model":"mai-transcribe-2-streaming","wireFormat":"mai_realtime","displayName":"mai-transcribe-2-streaming","accountName":"demo","location":"eastus","detail":"MAI Realtime"}],
+              "fastTranscription": [{"id":"f1","bucket":"fastTranscription","endpoint":"https://demo.cognitiveservices.azure.com","model":"MAI-Transcribe-2.5","wireFormat":"fast_transcription","displayName":"demo Fast","accountName":"demo","location":"eastus","detail":"Fast"}],
+              "aiText": [{"id":"t1","bucket":"aiText","endpoint":"https://demo.cognitiveservices.azure.com","model":"claude-sonnet-5-5","wireFormat":"anthropic","displayName":"claude-sonnet-5-5","accountName":"demo","location":"swedencentral","detail":"Anthropic"}],
+              "aiVision": [{"id":"v1","bucket":"aiVision","endpoint":"https://demo.cognitiveservices.azure.com","model":"claude-sonnet-5-5","wireFormat":"anthropic","displayName":"claude-sonnet-5-5","accountName":"demo","location":"swedencentral","detail":"Vision"}]
+            }
+            """;
+        using var s = StubQueueServer.Start(("POST /v1/azure/discover", (200, payload)));
+        using var c = Client(s.Port);
+        var catalog = await c.DiscoverAzureResourcesAsync("00000000-0000-0000-0000-000000000001");
+        Assert.Equal(2, catalog.AccountCount);
+        Assert.Single(catalog.SpeechStreaming);
+        Assert.Equal("mai_realtime", catalog.SpeechStreaming[0].WireFormat);
+        Assert.Equal("anthropic", catalog.AiText[0].WireFormat);
+        Assert.Contains("00000000-0000-0000-0000-000000000001", s.LastBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Apply_connection_roles_posts_selected_bindings()
+    {
+        using var s = StubQueueServer.Start(("POST /v1/connection/apply", (200, "{\"updated\":true}")));
+        using var c = Client(s.Port);
+        await c.ApplyConnectionRolesAsync(new ConnectionApplyRequest(
+            "azure",
+            "00000000-0000-0000-0000-000000000001",
+            "",
+            new Dictionary<string, RoleBindingPayload>
+            {
+                ["aiText"] = new("https://demo.cognitiveservices.azure.com", "claude-sonnet-5-5", "anthropic")
+            }));
+        Assert.Contains("claude-sonnet-5-5", s.LastBody, StringComparison.Ordinal);
+        Assert.Contains("anthropic", s.LastBody, StringComparison.Ordinal);
+    }
+
     // 404 here means "there was no key", which is a normal outcome of pressing Remove
     // twice — not an error worth an exception.
     [Fact]

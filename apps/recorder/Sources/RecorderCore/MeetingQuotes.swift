@@ -322,7 +322,7 @@ public enum MeetingQuotes {
 
     // MARK: 切音频
 
-    public static let clipsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/AIMeetings/clips", isDirectory: true)
+    public static let clipsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/AIMeet/clips", isDirectory: true)
 
     /// 把那一段（两路混在一起）切成 m4a，回听核对用。前后各留几秒。
     public static func clip(stem: String, recordings dir: URL, from: Double, to: Double, pad: Double = 3, into out: URL = clipsDir) throws -> URL {

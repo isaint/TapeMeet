@@ -130,7 +130,7 @@ public sealed class AppSettings
     }
 
     private static string DefaultVaultRoot() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIME");
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIMeet");
 
     private void Validate(AppPaths paths)
     {

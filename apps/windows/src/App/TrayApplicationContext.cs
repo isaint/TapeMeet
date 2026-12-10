@@ -36,7 +36,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         _coordinator = new RecordingCoordinator(paths, settings, new Win32WindowEnumerator(), new MicrophoneUsageDetector(), logger: logger);
         _captions = new LiveCaptionsController(settings, _queue, logger);
         _board = new CaptionBoard(settings.CaptionHistoryLines);
-        _notify = new NotifyIcon { Text = "AIMeetings", Visible = true, Icon = _idleIcon, ContextMenuStrip = BuildMenu() };
+        _notify = new NotifyIcon { Text = "AIMeet", Visible = true, Icon = _idleIcon, ContextMenuStrip = BuildMenu() };
         WireEvents();
         _ = StartupAsync();
     }
@@ -95,7 +95,7 @@ public sealed class TrayApplicationContext : ApplicationContext
                 Balloon("No meeting audio detected", "Check that the microphone is connected, unmuted, and close enough to the room speakers.");
             }
         };
-        _coordinator.RecordingStarted += (_, _) => { Balloon("Recording started", "AIMeetings is recording."); _ = StartCaptionsAsync(); };
+        _coordinator.RecordingStarted += (_, _) => { Balloon("Recording started", "AIMeet is recording."); _ = StartCaptionsAsync(); };
         _coordinator.FrameCaptured += (_, frame) => _captions.Ingest(frame);
         _coordinator.RecordingCompleted += (_, e) => Balloon("Recording finished", $"Duration: {e.Result.MixDuration:mm\\:ss}");
         _coordinator.RecordingDiscarded += (_, e) => Balloon("Recording discarded", $"Too short: {e.Duration.TotalSeconds:F1}s");
@@ -193,7 +193,7 @@ public sealed class TrayApplicationContext : ApplicationContext
     {
         try
         {
-            _logger.Info("AIMeetings starting.");
+            _logger.Info("AIMeet starting.");
             try
             {
                 var state = await _runtime.EnsureRunningAsync().ConfigureAwait(true);
@@ -261,7 +261,7 @@ public sealed class TrayApplicationContext : ApplicationContext
     private async Task UiSafeAsync(Func<Task> action)
     {
         try { await action().ConfigureAwait(true); }
-        catch (Exception ex) { _logger.Error("UI action failed.", ex); Balloon("AIMeetings error", ex.Message); }
+        catch (Exception ex) { _logger.Error("UI action failed.", ex); Balloon("AIMeet error", ex.Message); }
     }
 
     protected override void Dispose(bool disposing)

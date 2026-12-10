@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep Sapphire to Luminous Cyan macOS Icon Backdrop -->
+    <linearGradient id="bg" x1="120" y1="80" x2="904" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B132B"/>
+      <stop offset="46%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <!-- Soft Top-Right Aurora Glow -->
+    <radialGradient id="glow" cx="76%" cy="22%" r="58%">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.55"/>
+      <stop offset="45%" stop-color="#38BDF8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Subtle Bottom-Left Indigo Depth -->
+    <radialGradient id="depth" cx="20%" cy="85%" r="55%">
+      <stop offset="0%" stop-color="#4F46E5" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#0B132B" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Frosted Glass Rim -->
+    <linearGradient id="rim" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.22"/>
+    </linearGradient>
+    <!-- Inner Glass Speech Pill -->
+    <linearGradient id="lens" x1="256" y1="220" x2="768" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+    </linearGradient>
+    <!-- Wave Bar Highlight -->
+    <linearGradient id="wave" x1="512" y1="300" x2="512" y2="730" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E0F2FE"/>
+    </linearGradient>
+    <!-- AI Sparkle Gradient -->
+    <linearGradient id="sparkle" x1="700" y1="210" x2="810" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#041028" flood-opacity="0.34"/>
+    </filter>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#041028" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+
+  <!-- macOS App Icon Canvas (standard 824x824 squircle centered at 512,512) -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)" filter="url(#shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#glow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#depth)"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#rim)" stroke-width="5"/>
+
+  <!-- Translucent Speech-Lens Container -->
+  <path d="M 310 250 H 714 C 770 250 812 292 812 348 V 618 C 812 674 770 716 714 716 H 460 L 348 794 C 334 804 316 794 316 777 V 716 H 310 C 254 716 212 674 212 618 V 348 C 212 292 254 250 310 250 Z"
+        fill="url(#lens)" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="3.5"/>
+
+  <!-- 5-Bar "M" Waveform Mark (Dual-Track Audio + Meeting M Silhouette) -->
+  <g fill="url(#wave)" filter="url(#softShadow)">
+    <!-- Outer Left Tall Bar -->
+    <rect x="292" y="370" width="60" height="252" rx="30"/>
+    <!-- Inner Left Rising Bar -->
+    <rect x="387" y="408" width="60" height="176" rx="30" fill-opacity="0.93"/>
+    <!-- Center M-Dip Accent Bar -->
+    <rect x="482" y="454" width="60" height="122" rx="30" fill="#A5F3FC"/>
+    <!-- Inner Right Rising Bar -->
+    <rect x="577" y="408" width="60" height="176" rx="30" fill-opacity="0.93"/>
+    <!-- Outer Right Tall Bar -->
+    <rect x="672" y="370" width="60" height="252" rx="30"/>
+  </g>
+
+  <!-- Crisp 4-Point AI Sparkle Badge (Top-Right) -->
+  <path d="M 762 192
+           C 766 244 784 262 836 266
+           C 784 270 766 288 762 340
+           C 758 288 740 270 688 266
+           C 740 262 758 244 762 192 Z"
+        fill="url(#sparkle)" filter="url(#softShadow)"/>
+</svg>

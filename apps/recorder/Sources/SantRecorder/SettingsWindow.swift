@@ -3,10 +3,11 @@ import RecorderCore
 import ServiceManagement
 import SwiftUI
 
-/// 「设置…」窗口：连接 / 实时字幕 / 翻译 / 通用。
-/// 所有偏好存在本机 UserDefaults（API Key 存在钥匙串），改了立即生效。
+/// AIMeet「设置…」窗口：连接 / 实时字幕 / 翻译 / 通用 / 关于。
+/// 所有偏好存在本机 UserDefaults（API Key 仅存在系统钥匙串），改了立即生效。
 @MainActor
 final class SettingsModel: ObservableObject {
+    @Published var tab: SettingsView.Tab = .connection
     @Published var captionEngine = UserDefaults.standard.string(forKey: "captionRealtimeBackend") ?? "mai"
 
     func setCaptionEngine(_ e: String) {
@@ -16,15 +17,53 @@ final class SettingsModel: ObservableObject {
     }
 }
 
-// MARK: 2.17 共用的小部件
+// MARK: 品牌色彩与共用组件
+
+private enum BrandPalette {
+    static let primary = Color(red: 0.145, green: 0.388, blue: 0.922)   // #2563EB
+    static let secondary = Color(red: 0.024, green: 0.714, blue: 0.831) // #06B6D4
+    static let gradient = LinearGradient(
+        colors: [primary, secondary],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+}
 
 private struct Badge: View {
     let text: String
     var color: Color = .accentColor
     init(_ text: String, _ color: Color = .accentColor) { self.text = text; self.color = color }
     var body: some View {
-        Text(text).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 1.5)
-            .background(Capsule().fill(color.opacity(0.15))).foregroundStyle(color)
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(color.opacity(0.14)))
+            .foregroundStyle(color)
+    }
+}
+
+private struct StatusPill: View {
+    let text: String
+    let color: Color
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(.caption.weight(.medium)).foregroundStyle(color)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3.5)
+        .background(Capsule().fill(color.opacity(0.12)))
+    }
+}
+
+private struct SectionHeader: View {
+    let title: String
+    let icon: String
+    init(_ title: String, icon: String) { self.title = title; self.icon = icon }
+    var body: some View {
+        Label(title, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
     }
 }
 
@@ -40,17 +79,22 @@ private struct ChoiceRow<Trailing: View>: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary).padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .padding(.top, 1.5)
+                VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 6) {
                         Text(title).fontWeight(selected ? .semibold : .regular)
                         ForEach(badges, id: \.0) { Badge($0.0, $0.1) }
                     }
-                    Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 trailing()
             }
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -63,153 +107,36 @@ extension ChoiceRow where Trailing == EmptyView {
     }
 }
 
-// MARK: 实时字幕
-
-private struct CaptionsTab: View {
-    @ObservedObject var m: SettingsModel
-    var openLook: () -> Void
-    var onLookChanged: () -> Void
-    // 2.10：缺省关。字幕随时可以在菜单栏「实时字幕」（⌘C）打开，录不录音都行。
-    @AppStorage("liveCaptions") private var captionsOn = false
-    @AppStorage("echoCancel") private var echoCancel = true
-    @AppStorage("captionDelay") private var delay = "low"
-    @AppStorage("captionLanguage") private var language = "zh"
-    @AppStorage("captionMaxSegmentSeconds") private var maxSegment = 10.0
-    @AppStorage("liveCaptionRemoteRows") private var remoteRows = 3
-    @AppStorage("liveCaptionMeRows") private var meRows = 2
-    @AppStorage("mentionAlerts") private var mentions = true
-    @AppStorage("mentionNotify") private var mentionNotify = true
-    @AppStorage("autoAnswerQuestions") private var autoAnswer = true
-    @AppStorage("mentionExtraNames") private var extraNames = ""
-    @AppStorage("screenModel") private var screenModel = ScreenReader.defaultModel
-    @AppStorage("screenAuto") private var screenAuto = true
-    @AppStorage("companionRecapModel") private var recapModel = CompanionSettings.defaultRecapModel
-
-    /// 2.17：五种实时识别。说明里的数字是 2026-11-18 在 Mac 上用同一段 60 秒会议录音实测的。
-    static let engines: [(id: String, name: String, badges: [(String, Color)], note: String)] = [
-        ("mai", "MAI-Transcribe-2-Streaming", [("推荐", .accentColor), ("预览", .orange)],
-         "微软 MAI 流式转写。首字约 0.6 秒，最快；识别语言选「自动」时中英夹杂也能认。不分对方的不同说话人。"),
-        ("speech", "Azure Speech 实时转写", [],
-         "能把对方分成「对方 1、对方 2…」；整句定稿比 MAI 慢。"),
-        ("whisper", "gpt-realtime-whisper", [],
-         "OpenAI 实时转写，可调延迟，识别稳；比 MAI 慢几秒。"),
-        ("live", "gpt-live-transcribe", [("2026-07 新", .green)],
-         "OpenAI 最新实时转写。实测中文专有名词错得比 MAI 多（「三菱」「敌人」），先当备选。"),
-        ("local", "本机识别", [],
-         "不连网、不计费；需要 macOS 26，准确率最低。"),
-    ]
-    private let delays: [(String, String)] = [("minimal", "最快"), ("low", "低（缺省）"), ("medium", "中"), ("high", "高")]
-    static let languages: [(code: String, name: String, speech: String)] = [
-        ("", "自动识别（中英夹杂时选）", "zh-CN"), ("zh", "中文", "zh-CN"), ("en", "英文", "en-US"), ("ja", "日文", "ja-JP"),
-    ]
-
+/// AIMeet 真实应用图标（自动取 Bundle 的 AppIcon.icns，缺失时优雅降级为品牌渐变徽标）。
+private struct AppBrandIcon: View {
+    var size: CGFloat = 56
     var body: some View {
-        Form {
-            Section {
-                Toggle("开会时自动弹出浮动字幕条（缺省关：会中助手里一直有字幕，后台照样记录）", isOn: $captionsOn)
-            } footer: {
-                Text("不录音时也能看：菜单栏点「实时字幕」，字幕听这台 Mac 播放的声音和麦克风，不录音、不存文件。这一页改了立即生效，不用点保存。")
-                    .settingsFootnote()
-            }
-
-            Section {
-                Toggle("外放时消掉麦克风里的对方声音（回声消除）", isOn: $echoCancel)
-            } footer: {
-                Text("用扬声器开会时，麦克风会把对方的声音再录一遍。打开后（默认），在本机拿「对方」那一路当参考，把它从麦克风里声学上减掉（WebRTC AEC3），只留你说的话：会中字幕里「我」不再被对方说话时的静音门砍掉，两人同时说也能出字；会后转录前也先消一遍，按文字去重照旧兜底。实测外放回声压低 22–27 dB；戴耳机时没影响。不多花钱，本机计算约 1–2% 单核。回声没消干净时自动退回原来的静音门。会中设置下一场录音生效。")
-                    .settingsFootnote()
-            }
-
-            Section {
-                ForEach(Self.engines, id: \.id) { e in
-                    ChoiceRow(selected: m.captionEngine == e.id, title: e.name, badges: e.badges, note: e.note,
-                              action: { m.setCaptionEngine(e.id) }) {
-                        if e.id == "whisper", m.captionEngine == "whisper" {
-                            Picker("延迟", selection: $delay) { ForEach(delays, id: \.0) { Text($0.1).tag($0.0) } }
-                                .labelsHidden().fixedSize()
-                        }
-                    }
+        Group {
+            if let img = NSApp.applicationIconImage, img.isValid {
+                Image(nsImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+                        .fill(BrandPalette.gradient)
+                    Image(systemName: "waveform")
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
-            } header: {
-                Text("识别引擎")
-            } footer: {
-                Text("连不上时自动往下换（MAI → Azure Speech → whisper → 本机），字幕和录音都不中断。开着字幕时改引擎：在菜单栏关掉字幕再打开就生效。")
-                    .settingsFootnote()
-            }
-
-            Section("识别") {
-                Picker("识别语言", selection: Binding(get: { language }, set: { v in
-                    language = v
-                    UserDefaults.standard.set(Self.languages.first { $0.code == v }?.speech ?? "zh-CN", forKey: "liveCaptionLanguage")
-                })) {
-                    ForEach(Self.languages, id: \.code) { Text($0.name).tag($0.code) }
-                }
-                LabeledContent("一句最长") {
-                    HStack {
-                        Slider(value: $maxSegment, in: 6 ... 15, step: 1).frame(width: 180)
-                        Text("\(Int(maxSegment)) 秒").monospacedDigit().frame(width: 40, alignment: .trailing)
-                    }
-                }
-                Text("平时按句号和停顿断句；一直不停的长句到这个长度就切。越长译文越完整，但要等更久才定稿。Azure Speech 和本机识别不用「自动」，按中文认。")
-                    .settingsFootnote()
-            }
-
-            Section("显示") {
-                Stepper("对方显示 \(remoteRows) 句", value: $remoteRows, in: 1 ... 8).onChange(of: remoteRows) { _, _ in onLookChanged() }
-                Stepper("我显示 \(meRows) 句", value: $meRows, in: 1 ... 8).onChange(of: meRows) { _, _ in onLookChanged() }
-                LabeledContent("颜色、字号、背景、锁定位置") { Button("字幕外观…") { openLook() } }
-            }
-
-            Section {
-                // 2.13：会上点名提醒 + 「到哪了」。
-                Toggle("有人点名问我、请我确认、给我派活时弹卡片", isOn: $mentions)
-                Picker("「到哪了」总结模型", selection: $recapModel) {
-                    ForEach(CompanionSettings.recapModels, id: \.id) { Text($0.name).tag($0.id) }
-                }
-                if let rm = CompanionSettings.recapModels.first(where: { $0.id == recapModel }), !rm.note.isEmpty {
-                    Text(rm.note).settingsFootnote()
-                }
-                Toggle("别人提问时帮我起草回答（会上内容 + 联网搜索）", isOn: $autoAnswer)
-                Text("客户或同事在会上问产品、价格、时间、方案这类问题时，自动按会上说过的和屏幕上的内容、需要时再联网查，起草一个能直接说的回答（带出处），悄悄放进会中助手「问 AI」（页签上有数字），不弹卡片。点名问你、或你点了某句「答」时才弹一张卡片，15 秒自己收。每场约多几分钱。").settingsFootnote()
-                Text(WebIQ.loadKey() != nil ? "联网搜索用「连接」页的 API Key（WebIQ，约 1 秒搜完）。"
-                     : "在「连接」页填了 API Key 就用 WebIQ 联网（约 1 秒搜完）；不填用 Azure 自带的联网搜索（慢，常要十几秒以上）。").settingsFootnote()
-                if mentions {
-                    Toggle("同时发系统通知", isOn: $mentionNotify)
-                    LabeledContent("别的叫法") {
-                        TextField("", text: $extraNames, prompt: Text("逗号分隔，例如 Alex, 小明")).frame(maxWidth: 260)
-                    }
-                }
-            } header: {
-                Text("会上提醒")
-            } footer: {
-                Text("在这里填你的常用称呼，有人点名问你时弹出卡片；只是提到你、替你转述的不弹。开着字幕时才有；随时按 ⌃⌥W 看现在在谈什么、问我的有几条没答。「到哪了」由下面选的大模型总结（字幕 + 共享屏幕的页）。")
-                    .settingsFootnote()
-            }
-
-            Section {
-                // 2.19：看共享屏幕。2.20：录会议软件时自动看它的会议窗口。
-                Toggle("录会议软件时自动看会议窗口", isOn: $screenAuto)
-                Picker("看图模型", selection: $screenModel) {
-                    ForEach(ScreenReader.models, id: \.id) { Text($0.name).tag($0.id) }
-                    Text("只截图和 OCR，不调模型").tag("")
-                }
-                if let mm = ScreenReader.models.first(where: { $0.id == screenModel }) {
-                    Text(mm.note).settingsFootnote()
-                }
-            } header: {
-                Text("看共享屏幕")
-            } footer: {
-                Text("录 Teams、Zoom、飞书、腾讯会议等的时候，字幕一开就自动找这个 App 的会议窗口（会议窗口换了会跟过去，最小化时暂停）；找错了从菜单「换一个窗口…」自己点。现场录音或只听不录时，从菜单或「到哪了」点「看共享屏幕」。\n每秒看一眼，画面停住约 2 秒算一页。停留 8 秒的页把截图和字幕交给上面选的模型先看一次（以图为准，本机 OCR 只做提示）；翻到下一页时，再带上这页停留期间说的全部话总结一次（看到哪讲到哪）。录音结束时按时间插进字幕记录。截图和 pages.json 保存在本机录音目录的 <录音名>_screen/。")
-                    .settingsFootnote()
             }
         }
-        .formStyle(.grouped)
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
     }
 }
 
 // MARK: 连接（Azure CLI Entra ID / AAD + API 网关 Key）
 
 /// 两种一等连接方式：
-/// 1. Azure CLI（Entra ID / AAD）：免 API Key，经 `az login` 自动发现订阅下的 Cognitive Services / AI Foundry / Speech 资源与部署，按 4 桶归类。
+/// 1. Azure CLI（Entra ID / AAD）：免 API Key，经 `az login` 并行发现订阅下的 Cognitive Services / AI Foundry / Speech 资源与部署，按 4 桶归类。
 /// 2. API 网关（Key）：填写 OpenAI 兼容地址 + Bearer Key，经 `GET /v1/models` 自动按 4 桶归类。
 private struct ConnectionTab: View {
     @AppStorage(Connection.modeKey) private var mode = Connection.azInstalled ? Connection.Mode.azure.rawValue : Connection.Mode.key.rawValue
@@ -246,18 +173,18 @@ private struct ConnectionTab: View {
         return m == .key ? .key : .azure
     }
 
-    private var activeScope: RoleSelectionStore.Scope {
-        activeMode == .key ? .gateway : .azure
-    }
-
     private var activeBindings: [CapabilityBucket: RoleBinding] {
         activeMode == .key ? gatewayBindings : azureBindings
+    }
+
+    private var configuredCount: Int {
+        activeBindings.values.filter(\.isConfigured).count
     }
 
     var body: some View {
         Form {
             Section {
-                statusCard
+                statusHeroCard
             }
 
             Section {
@@ -271,10 +198,10 @@ private struct ConnectionTab: View {
                 .pickerStyle(.segmented)
                 Text(activeMode == .azure
                      ? "零 API Key：复用本机 Azure CLI（az login）Entra ID 身份，自动列出订阅下的 AI Foundry / OpenAI / Speech 资源与部署。"
-                     : "OpenAI 兼容网关模式：只需一个网关地址和 Bearer Key（支持 /v1/models、/v1/chat/completions、/v1/messages、/v1/realtime、/v1/audio/fast-transcriptions）。")
+                     : "OpenAI 兼容网关模式：填写网关地址与 Bearer Key（支持 /v1/models、/v1/chat/completions、/v1/messages、/v1/realtime、/v1/audio/fast-transcriptions）。")
                     .settingsFootnote()
             } header: {
-                Text("连接模式")
+                SectionHeader("连接模式", icon: "arrow.triangle.branch")
             }
 
             if activeMode == .azure {
@@ -298,41 +225,50 @@ private struct ConnectionTab: View {
         }
     }
 
-    // MARK: Status Card
+    // MARK: Hero Status Card
 
-    private var statusCard: some View {
-        let (icon, color, title, detail): (String, Color, String, String) = {
+    private var statusHeroCard: some View {
+        let (pillText, pillColor, headline, subtitle): (String, Color, String, String) = {
             if activeMode == .key {
                 let norm = Connection.normalize(endpoint)
                 if saved && !norm.isEmpty {
-                    return ("checkmark.seal.fill", .green, "已配置 API 网关（Key）", norm)
+                    let countText = configuredCount > 0 ? "\(configuredCount)/4 能力已就绪" : "已保存 Key"
+                    return (countText, configuredCount > 0 ? .green : .blue, "API 网关模式已连接", norm)
                 }
-                return ("exclamationmark.triangle.fill", .orange, "尚未配置 API 网关", "填写 API 地址并保存 Key 后点击「测试连接」")
+                return ("待配置", .orange, "尚未配置 API 网关", "填写 API 地址并保存 Key 后点击「测试连接并加载模型」")
             } else {
                 if case .loggedIn(let current, _) = cliStatus {
-                    let configuredCount = azureBindings.values.filter(\.isConfigured).count
                     let subName = subscriptions.first(where: { $0.id == selectedSubId })?.name ?? current.name
-                    let info = configuredCount > 0
-                        ? "已登录 \(current.userName.isEmpty ? subName : current.userName) · 已配置 \(configuredCount)/4 项能力"
-                        : "已登录 \(current.userName.isEmpty ? subName : current.userName) · 点击下方「加载 / 刷新 Azure 资源」"
-                    return ("checkmark.shield.fill", configuredCount > 0 ? .green : .blue, "Azure CLI (Entra ID / AAD)", info)
+                    let pill = configuredCount > 0 ? "\(configuredCount)/4 能力已就绪" : "待加载资源"
+                    let userLabel = current.userName.isEmpty ? subName : current.userName
+                    let sub = configuredCount > 0
+                        ? "Entra ID：\(userLabel) · 订阅：\(subName)"
+                        : "已登录 \(userLabel) · 点击下方「加载 / 刷新 Azure 资源」自动分配"
+                    return (pill, configuredCount > 0 ? .green : .blue, "Azure CLI (Entra ID / AAD)", sub)
                 }
                 if case .notInstalled = cliStatus {
-                    return ("exclamationmark.triangle.fill", .orange, "未检测到 Azure CLI（az）", "请先安装 Azure CLI（brew install azure-cli），或切换到 API 网关模式")
+                    return ("未安装 az", .orange, "未检测到 Azure CLI", "执行 brew install azure-cli，或切换至 API 网关模式")
                 }
                 if case .notLoggedIn = cliStatus {
-                    return ("person.badge.key.fill", .orange, "Azure CLI 未登录", "请在终端执行 az login 后点击「重新检查」")
+                    return ("未登录", .orange, "Azure CLI 未登录", "在终端运行 az login 后点击「重新检查」")
                 }
-                return ("person.badge.key.fill", .blue, "Azure CLI (Entra ID / AAD)", "正在检查本机 Azure 登录状态…")
+                return ("检查中", .blue, "Azure CLI (Entra ID / AAD)", "正在检测本机 Azure CLI 登录状态…")
             }
         }()
-        return HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 26)).foregroundStyle(color).frame(width: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+
+        return HStack(spacing: 14) {
+            AppBrandIcon(size: 46)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(headline).font(.headline)
+                    StatusPill(text: pillText, color: pillColor)
+                }
+                Text(subtitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
     }
@@ -374,7 +310,7 @@ private struct ConnectionTab: View {
                 HStack(spacing: 8) {
                     Text("az login")
                         .font(.system(.callout, design: .monospaced))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(nsColor: .separatorColor)))
                         .textSelection(.enabled)
@@ -404,9 +340,12 @@ private struct ConnectionTab: View {
             }
 
             HStack(spacing: 10) {
-                Button(discovering ? "正在加载 Azure 资源…" : "加载 / 刷新 Azure 资源") {
+                Button {
                     Task { await discoverAzureResources() }
+                } label: {
+                    Label(discovering ? "正在发现资源…" : "加载 / 刷新 Azure 资源", systemImage: "arrow.clockwise")
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(discovering || cliChecking || !(cliStatus?.isLoggedIn ?? false) || selectedSubId.isEmpty)
                 if discovering { ProgressView().controlSize(.small) }
                 if !discoveryMessage.isEmpty {
@@ -418,9 +357,9 @@ private struct ConnectionTab: View {
                 Spacer()
             }
         } header: {
-            Text("Azure 身份与订阅")
+            SectionHeader("Azure 身份与订阅", icon: "person.badge.shield.checkmark")
         } footer: {
-            Text("通过 ARM 只读接口列出该订阅下的 Cognitive Services / AI Foundry / OpenAI / Speech 资源与模型部署，并按 4 类能力自动分组。权限由当前 Entra ID 账号控制，不在本地保存任何 API Key。")
+            Text("通过 ARM 只读接口并行列出该订阅下的 Cognitive Services / AI Foundry / OpenAI / Speech 资源与部署，并按 4 类能力自动归类。访问由当前 Entra ID 账号 RBAC 控制，不在本机保存任何密钥。")
                 .settingsFootnote()
         }
 
@@ -429,9 +368,9 @@ private struct ConnectionTab: View {
                 bucketPickerRow(bucket: bucket, scope: .azure, catalog: azureCatalog, bindings: $azureBindings)
             }
         } header: {
-            Text("Azure 资源与模型分配（4 项能力）")
+            SectionHeader("Azure 资源与模型分配（4 项能力）", icon: "square.stack.3d.up")
         } footer: {
-            Text("每个模型会记住其所属的 Azure 资源 Endpoint 与协议格式（Claude 自动走 /anthropic/v1/messages，GPT / DeepSeek 等走 /openai/v1/chat/completions）。")
+            Text("每个模型自动记住其所属的 Azure 资源 Endpoint 与协议格式（Claude 走 /anthropic/v1/messages，GPT / DeepSeek 等走 /openai/v1/chat/completions）。")
                 .settingsFootnote()
         }
     }
@@ -443,36 +382,49 @@ private struct ConnectionTab: View {
         Section {
             LabeledContent("API 地址") {
                 TextField("", text: $endpoint, prompt: Text(WebIQ.placeholderEndpoint))
-                    .textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 340)
                     .onSubmit { endpoint = Connection.normalize(endpoint); gatewayTest = nil }
             }
             LabeledContent("API Key") {
-                HStack {
-                    SecureField("", text: $key, prompt: Text(saved ? "已保存在钥匙串（••••）" : "粘贴 Key，例如 sk-…"))
-                        .textFieldStyle(.roundedBorder).frame(maxWidth: 230)
+                HStack(spacing: 8) {
+                    SecureField("", text: $key, prompt: Text(saved ? "已保存在系统钥匙串（••••）" : "粘贴 Bearer Key，例如 sk-…"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 250)
                         .onSubmit { saveGatewayKey() }
                     if !key.isEmpty {
                         Button("保存") { saveGatewayKey() }.keyboardShortcut(.defaultAction)
                     } else if saved {
-                        Button("清除") { WebIQ.saveKey(""); saved = false; gatewayTest = nil }
+                        Button("清除") {
+                            WebIQ.saveKey("")
+                            saved = false
+                            gatewayTest = nil
+                        }
                     }
                 }
             }
             HStack(spacing: 10) {
-                Button(testing ? "测试中…" : "测试连接并加载模型") { Task { await testGateway() } }
-                    .disabled(testing || (!saved && key.isEmpty) || Connection.normalize(endpoint).isEmpty)
+                Button {
+                    Task { await testGateway() }
+                } label: {
+                    Label(testing ? "正在测试…" : "测试连接并加载模型", systemImage: "bolt.horizontal.circle")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(testing || (!saved && key.isEmpty) || Connection.normalize(endpoint).isEmpty)
                 if testing { ProgressView().controlSize(.small) }
                 if let r = gatewayTest {
                     Image(systemName: r.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
                         .foregroundStyle(r.ok ? .green : .red)
-                    Text(r.message + (r.ok ? String(format: " · %.1f 秒", r.seconds) : "")).font(.callout)
+                    Text(r.message + (r.ok ? String(format: " · %.1f 秒", r.seconds) : ""))
+                        .font(.callout)
+                        .foregroundStyle(r.ok ? Color.primary : Color.red)
                 }
                 Spacer()
             }
         } header: {
-            Text("API 网关地址与 Key")
+            SectionHeader("API 网关地址与 Key", icon: "key.horizontal")
         } footer: {
-            Text("填写 OpenAI 兼容网关地址（例如 \(WebIQ.placeholderEndpoint)）。Key 只保存在这台 Mac 的系统钥匙串里，不写入配置文件。点击「测试连接并加载模型」后自动按 4 项能力归类。")
+            Text("填写 OpenAI 兼容网关地址（例如 \(WebIQ.placeholderEndpoint)）。Key 仅保存在这台 Mac 的系统钥匙串（aimeet.recorder.gateway），绝不写入明文配置。")
                 .settingsFootnote()
         }
 
@@ -481,7 +433,7 @@ private struct ConnectionTab: View {
                 bucketPickerRow(bucket: bucket, scope: .gateway, catalog: gatewayCatalog, bindings: $gatewayBindings)
             }
         } header: {
-            Text("网关模型分配（4 项能力）")
+            SectionHeader("网关模型分配（4 项能力）", icon: "square.stack.3d.up")
         } footer: {
             Text("从网关 /v1/models 列表中自动归类。选定后立即生效，下一场会议开始使用。")
                 .settingsFootnote()
@@ -490,19 +442,38 @@ private struct ConnectionTab: View {
 
     // MARK: Shared 4-Bucket Picker Row
 
+    private func bucketIcon(_ bucket: CapabilityBucket) -> String {
+        switch bucket {
+        case .speechStreaming: return "captions.bubble"
+        case .fastTranscription: return "waveform"
+        case .aiText: return "sparkles"
+        case .aiVision: return "rectangle.on.rectangle"
+        }
+    }
+
     @ViewBuilder
     private func bucketPickerRow(bucket: CapabilityBucket, scope: RoleSelectionStore.Scope,
                                  catalog: DiscoveryCatalog, bindings: Binding<[CapabilityBucket: RoleBinding]>) -> some View {
         let options = catalog.options(for: bucket)
         let current = bindings.wrappedValue[bucket]
-        VStack(alignment: .leading, spacing: 4) {
+        let isReady = current?.isConfigured == true
+
+        VStack(alignment: .leading, spacing: 5) {
             if options.isEmpty {
-                LabeledContent(bucket.title) {
+                LabeledContent {
                     if let current, current.isConfigured {
                         Text(current.displayName).foregroundStyle(.secondary)
                     } else {
-                        Text(scope == .azure ? "未发现可用资源（点上方刷新）" : "未发现可用模型（先点测试连接）")
-                            .font(.caption).foregroundStyle(.tertiary)
+                        Text(scope == .azure ? "未发现可用资源（请先刷新）" : "未发现可用模型（请先测试连接）")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: isReady ? "checkmark.circle.fill" : "circle.dashed")
+                            .foregroundStyle(isReady ? Color.green : Color.secondary.opacity(0.6))
+                            .font(.caption)
+                        Label(bucket.title, systemImage: bucketIcon(bucket))
                     }
                 }
             } else {
@@ -521,9 +492,16 @@ private struct ConnectionTab: View {
                         RoleSelectionStore.save(b, for: bucket, scope: scope)
                     }
                 )
-                Picker(bucket.title, selection: selectionId) {
+                Picker(selection: selectionId) {
                     ForEach(options) { opt in
                         Text(opt.displayName).tag(opt.id)
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                            .font(.caption)
+                        Label(bucket.title, systemImage: bucketIcon(bucket))
                     }
                 }
                 if let cur = bindings.wrappedValue[bucket],
@@ -532,23 +510,27 @@ private struct ConnectionTab: View {
                         Text(bucket.subtitle)
                         if !opt.detail.isEmpty { Text("· " + opt.detail) }
                     }
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 22)
                 }
             }
         }
+        .padding(.vertical, 1)
     }
 
     // MARK: Summary Section
 
     private var summarySection: some View {
         Section {
-            usage("captions.bubble", CapabilityBucket.speechStreaming.title, describe(activeBindings[.speechStreaming]))
-            usage("waveform", CapabilityBucket.fastTranscription.title, describe(activeBindings[.fastTranscription]))
-            usage("sparkles", CapabilityBucket.aiText.title, describe(activeBindings[.aiText]))
-            usage("rectangle.on.rectangle", CapabilityBucket.aiVision.title, describe(activeBindings[.aiVision]))
-            usage("globe", "联网搜索", (saved && !Connection.normalize(endpoint).isEmpty) ? "WebIQ（网关 /v1/search）" : "Azure Responses（需 AI 文本模型）")
+            usage("captions.bubble", CapabilityBucket.speechStreaming.title, describe(activeBindings[.speechStreaming]), ready: activeBindings[.speechStreaming]?.isConfigured == true)
+            usage("waveform", CapabilityBucket.fastTranscription.title, describe(activeBindings[.fastTranscription]), ready: activeBindings[.fastTranscription]?.isConfigured == true)
+            usage("sparkles", CapabilityBucket.aiText.title, describe(activeBindings[.aiText]), ready: activeBindings[.aiText]?.isConfigured == true)
+            usage("rectangle.on.rectangle", CapabilityBucket.aiVision.title, describe(activeBindings[.aiVision]), ready: activeBindings[.aiVision]?.isConfigured == true)
+            let hasGatewaySearch = saved && !Connection.normalize(endpoint).isEmpty
+            usage("globe", "联网搜索", hasGatewaySearch ? "网关 /v1/search" : "Azure Responses（随 AI 文本模型）", ready: hasGatewaySearch || activeBindings[.aiText]?.isConfigured == true)
         } header: {
-            Text("当前各能力配置")
+            SectionHeader("当前生效配置", icon: "checkmark.seal")
         } footer: {
             Text("所有录音、实时字幕、会议总结（<录音名>_summary.md）与一图流均保存在本机录音文件夹。")
                 .settingsFootnote()
@@ -561,9 +543,13 @@ private struct ConnectionTab: View {
         return host.isEmpty ? b.model : "\(b.model) · \(host)"
     }
 
-    private func usage(_ icon: String, _ what: String, _ via: String) -> some View {
+    private func usage(_ icon: String, _ what: String, _ via: String, ready: Bool) -> some View {
         LabeledContent {
-            Text(via).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            Text(via)
+                .font(.callout)
+                .foregroundStyle(ready ? .secondary : .tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
         } label: {
             Label(what, systemImage: icon)
         }
@@ -627,6 +613,138 @@ private struct ConnectionTab: View {
     }
 }
 
+// MARK: 实时字幕
+
+private struct CaptionsTab: View {
+    @ObservedObject var m: SettingsModel
+    var openLook: () -> Void
+    var onLookChanged: () -> Void
+    @AppStorage("liveCaptions") private var captionsOn = false
+    @AppStorage("echoCancel") private var echoCancel = true
+    @AppStorage("captionDelay") private var delay = "low"
+    @AppStorage("captionLanguage") private var language = "zh"
+    @AppStorage("captionMaxSegmentSeconds") private var maxSegment = 10.0
+    @AppStorage("liveCaptionRemoteRows") private var remoteRows = 3
+    @AppStorage("liveCaptionMeRows") private var meRows = 2
+    @AppStorage("mentionAlerts") private var mentions = true
+    @AppStorage("mentionNotify") private var mentionNotify = true
+    @AppStorage("autoAnswerQuestions") private var autoAnswer = true
+    @AppStorage("mentionExtraNames") private var extraNames = ""
+    @AppStorage("screenModel") private var screenModel = ScreenReader.defaultModel
+    @AppStorage("screenAuto") private var screenAuto = true
+    @AppStorage("companionRecapModel") private var recapModel = CompanionSettings.defaultRecapModel
+
+    static let engines: [(id: String, name: String, badges: [(String, Color)], note: String)] = [
+        ("mai", "MAI-Transcribe-2-Streaming", [("推荐", .accentColor), ("流式", .cyan)],
+         "微软 MAI 流式转写，首字延迟约 0.6 秒，支持中英混说自动识别。"),
+        ("speech", "Azure Speech 实时转写", [("说话人分离", .green)],
+         "支持实时区分「对方 1、对方 2…」，整句定稿延迟略高于 MAI。"),
+        ("whisper", "gpt-realtime-whisper", [],
+         "OpenAI 实时转写，支持延迟档位调节，长句稳定。"),
+        ("live", "gpt-live-transcribe", [],
+         "OpenAI 实时转写备选模型，适合英文及通用多语会议。"),
+        ("local", "本机识别（Apple Speech）", [("离线", .secondary)],
+         "完全本机处理、不连网、不计费；需要 macOS 26 及以上。"),
+    ]
+    private let delays: [(String, String)] = [("minimal", "最快"), ("low", "低（缺省）"), ("medium", "中"), ("high", "高")]
+    static let languages: [(code: String, name: String, speech: String)] = [
+        ("", "自动识别（中英混说推荐）", "zh-CN"), ("zh", "中文", "zh-CN"), ("en", "英文", "en-US"), ("ja", "日文", "ja-JP"),
+    ]
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("开会时自动弹出浮动字幕条", isOn: $captionsOn)
+                Toggle("外放时启用声学回声消除（WebRTC AEC3）", isOn: $echoCancel)
+            } header: {
+                SectionHeader("字幕与音频处理", icon: "waveform.and.mic")
+            } footer: {
+                Text("不录音时也可从菜单栏开启「实时字幕（⌘C）」，仅监听不存文件。外放开会时开启 AEC3 可将麦克风里的对方回声压低 22–27 dB，两人同时说话也能准确出字（戴耳机时无副作用，下一场录音生效）。")
+                    .settingsFootnote()
+            }
+
+            Section {
+                ForEach(Self.engines, id: \.id) { e in
+                    ChoiceRow(selected: m.captionEngine == e.id, title: e.name, badges: e.badges, note: e.note,
+                              action: { m.setCaptionEngine(e.id) }) {
+                        if e.id == "whisper", m.captionEngine == "whisper" {
+                            Picker("延迟", selection: $delay) { ForEach(delays, id: \.0) { Text($0.1).tag($0.0) } }
+                                .labelsHidden().fixedSize()
+                        }
+                    }
+                }
+            } header: {
+                SectionHeader("实时识别引擎", icon: "cpu")
+            } footer: {
+                Text("首选引擎不可用时自动按顺序降级（MAI → Azure Speech → Whisper → 本机），录音与字幕不中断。")
+                    .settingsFootnote()
+            }
+
+            Section {
+                Picker("识别语言", selection: Binding(get: { language }, set: { v in
+                    language = v
+                    UserDefaults.standard.set(Self.languages.first { $0.code == v }?.speech ?? "zh-CN", forKey: "liveCaptionLanguage")
+                })) {
+                    ForEach(Self.languages, id: \.code) { Text($0.name).tag($0.code) }
+                }
+                LabeledContent("单句最长切分") {
+                    HStack {
+                        Slider(value: $maxSegment, in: 6 ... 15, step: 1).frame(width: 180)
+                        Text("\(Int(maxSegment)) 秒").monospacedDigit().frame(width: 44, alignment: .trailing)
+                    }
+                }
+                Stepper("浮动条显示对方 \(remoteRows) 句", value: $remoteRows, in: 1 ... 8)
+                    .onChange(of: remoteRows) { _, _ in onLookChanged() }
+                Stepper("浮动条显示我 \(meRows) 句", value: $meRows, in: 1 ... 8)
+                    .onChange(of: meRows) { _, _ in onLookChanged() }
+                LabeledContent("颜色、字号、透明度与位置锁定") {
+                    Button("打开字幕外观预览…") { openLook() }
+                }
+            } header: {
+                SectionHeader("语言与显示", icon: "textformat.size")
+            } footer: {
+                Text("平时按标点和停顿自动断句；连续长句达到上限时长后切分。Azure Speech 与本机识别不支持自动语种时将回退为中文。")
+                    .settingsFootnote()
+            }
+
+            Section {
+                Toggle("有人点名问我或派活时弹出提醒卡片", isOn: $mentions)
+                if mentions {
+                    Toggle("同时发送 macOS 系统通知", isOn: $mentionNotify)
+                    LabeledContent("你的常用称呼") {
+                        TextField("", text: $extraNames, prompt: Text("逗号分隔，例如 Alex, 小明"))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 260)
+                    }
+                }
+                Picker("会中总结模型（兜底选项）", selection: $recapModel) {
+                    ForEach(CompanionSettings.recapModels, id: \.id) { Text($0.name).tag($0.id) }
+                }
+                Toggle("别人提问时自动起草建议回答（结合会议与联网）", isOn: $autoAnswer)
+            } header: {
+                SectionHeader("会中助手与点名提醒", icon: "bell.badge")
+            } footer: {
+                Text("优先使用你在「连接」页「AI 文本与推理」桶中选定的模型。联网搜索优先使用网关 /v1/search，未配置网关时使用 Azure Responses 联网。随时按 ⌃⌥W 打开会中助手。")
+                    .settingsFootnote()
+            }
+
+            Section {
+                Toggle("录会议软件时自动跟踪共享屏幕窗口", isOn: $screenAuto)
+                Picker("看图模型（兜底选项）", selection: $screenModel) {
+                    ForEach(ScreenReader.models, id: \.id) { Text($0.name).tag($0.id) }
+                    Text("仅截图与本机 OCR，不调模型").tag("")
+                }
+            } header: {
+                SectionHeader("看共享屏幕", icon: "rectangle.on.rectangle")
+            } footer: {
+                Text("优先使用你在「连接」页「AI 视觉（看屏幕）」桶中选定的模型。画面停住约 2 秒自动记为一页，翻页时结合同期字幕总结，截图与 pages.json 仅保存在本机录音目录。")
+                    .settingsFootnote()
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
 // MARK: 翻译
 
 private struct TranslateTab: View {
@@ -636,7 +754,7 @@ private struct TranslateTab: View {
     @AppStorage("captionTranslatePartial") private var trPartial = true
     @AppStorage("captionTranslateLLMModel") private var llmModel = TranslationSettings.defaultLLMModel
     @AppStorage("captionTranslateLLMTimeout") private var llmTimeout = 3.0
-    @State private var sample = "你觉得三分之一多吗？下周我们跟 Azure 团队再对一下 MACC 的数字。"
+    @State private var sample = "下周三前我们把产品发布方案和预算再确认一下，有问题随时在群里同步。"
     @State private var probing = false
     @State private var probe: CaptionTranslator.ProbeResult?
 
@@ -646,15 +764,18 @@ private struct TranslateTab: View {
         Form {
             Section {
                 Picker("字幕翻译", selection: $translate) {
-                    Text("不翻译（只显示原文）").tag("off")
+                    Text("不翻译（仅显示原文）").tag("off")
                     ForEach(TranslationSettings.languages, id: \.code) { l in Text("原文 + " + l.name).tag(l.code) }
                 }
                 .onChange(of: translate) { _, _ in onTranslationChanged() }
+            } header: {
+                SectionHeader("翻译模式", icon: "character.bubble")
             } footer: {
-                Text("每句原文下面一行译文，按句子对齐。开会时改了立即生效；字幕窗右键也能开关。").settingsFootnote()
+                Text("每句原文下方实时显示一行译文，按句子对齐。会议中修改立即生效，也可在浮动字幕窗右键随时切换。")
+                    .settingsFootnote()
             }
 
-            Section("怎么翻") {
+            Section {
                 ForEach(TranslationSettings.engines, id: \.code) { e in
                     ChoiceRow(selected: trEngine == e.code, title: e.name, note: e.note) {
                         trEngine = e.code; onTranslationChanged()
@@ -662,11 +783,13 @@ private struct TranslateTab: View {
                 }
                 Toggle(isOn: $trPartial) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("没说完先翻半句")
-                        Text("长句边说边出译文，末尾几个词等说完再补；只用 Translator").font(.caption).foregroundStyle(.secondary)
+                        Text("长句未说完时先翻半句")
+                        Text("边说边出快译，整句定稿后再补全与精译").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .onChange(of: trPartial) { _, _ in onTranslationChanged() }
+            } header: {
+                SectionHeader("翻译策略", icon: "bolt.circle")
             }
             .disabled(translate == "off")
 
@@ -675,11 +798,13 @@ private struct TranslateTab: View {
                     ForEach(TranslationSettings.llmModels, id: \.id) { mm in
                         ChoiceRow(selected: llmModel == mm.id, title: mm.name, note: mm.note,
                                   action: { llmModel = mm.id; onTranslationChanged() }) {
-                            Text(String(format: "约 %.1f 秒", mm.seconds)).font(.caption).monospacedDigit()
+                            Text(String(format: "约 %.1f 秒", mm.seconds))
+                                .font(.caption)
+                                .monospacedDigit()
                                 .foregroundStyle(mm.seconds > llmTimeout ? Color.orange : Color.secondary)
                         }
                     }
-                    LabeledContent("精译最多等") {
+                    LabeledContent("精译最大等待") {
                         HStack {
                             Slider(value: $llmTimeout, in: 1.5 ... 5, step: 0.5) { editing in if !editing { onTranslationChanged() } }
                                 .frame(width: 180)
@@ -687,51 +812,65 @@ private struct TranslateTab: View {
                         }
                     }
                     if let mm = model, mm.seconds > llmTimeout {
-                        Label("\(mm.name) 常要 \(String(format: "%.1f", mm.seconds)) 秒，现在最多等 \(String(format: "%.1f", llmTimeout)) 秒：很多句会只剩快译。",
+                        Label("\(mm.name) 平均耗时约 \(String(format: "%.1f", mm.seconds)) 秒，当前超时设为 \(String(format: "%.1f", llmTimeout)) 秒，部分句子将保留快译。",
                               systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption).foregroundStyle(.orange)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     }
                 } header: {
-                    Text("精译模型")
+                    SectionHeader("上下文精译", icon: "sparkles")
                 } footer: {
-                    Text("使用你在「连接」页选择的文本模型（Azure CLI 或 API 网关），带前 3 句和会议背景做上下文精译；超时自动保留快译，字幕不会卡顿。")
+                    Text("优先使用你在「连接」页选择的「AI 文本与推理」模型，结合前 3 句上下文与会议标题精译；超时自动保留快译，字幕不卡顿。")
                         .settingsFootnote()
                 }
                 .disabled(translate == "off")
             }
 
             Section {
-                TextField("试译的句子", text: $sample, prompt: Text("输入一句话"), axis: .vertical)
-                    .labelsHidden().multilineTextAlignment(.leading).lineLimit(1 ... 3)
-                HStack {
-                    Button(probing ? "正在翻…" : "试译这一句") { Task { await runProbe() } }.disabled(probing || sample.isEmpty)
+                TextField("试译句子", text: $sample, prompt: Text("输入一句话进行实测"), axis: .vertical)
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(1 ... 3)
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await runProbe() }
+                    } label: {
+                        Label(probing ? "正在试译…" : "试译这一句", systemImage: "play.circle")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(probing || sample.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if probing { ProgressView().controlSize(.small) }
                     Spacer()
                 }
                 if let p = probe {
                     if let q = p.quick { probeRow("快译 · Translator", q, p.quickSeconds) }
-                    if let r = p.refined { probeRow("精译 · \(llmModel)", r, p.refinedSeconds, slow: p.refinedSeconds > llmTimeout) }
-                    if let e = p.error { Text(e).font(.caption).foregroundStyle(.red) }
+                    if let r = p.refined { probeRow("精译 · 上下文模型", r, p.refinedSeconds, slow: p.refinedSeconds > llmTimeout) }
+                    if let e = p.error {
+                        Label(e, systemImage: "xmark.octagon.fill").font(.caption).foregroundStyle(.red)
+                    }
                 }
             } header: {
-                Text("试一下")
+                SectionHeader("在线试译", icon: "wand.and.stars")
             } footer: {
-                Text("用现在选的方式和模型翻一句，看译文和耗时（第一次要取 Azure 令牌，会慢 1–2 秒）。").settingsFootnote()
+                Text("使用当前连接与翻译设置实测译文效果与耗时（首次获取令牌或建连可能多 1–2 秒）。").settingsFootnote()
             }
         }
         .formStyle(.grouped)
     }
 
     private func probeRow(_ title: String, _ text: String, _ secs: Double, slow: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(title).font(.caption.weight(.semibold))
                 Spacer()
-                Text(String(format: "%.2f 秒", secs) + (slow ? "（超过最多等，会议里会只剩快译）" : ""))
-                    .font(.caption).monospacedDigit().foregroundStyle(slow ? Color.orange : Color.secondary)
+                Text(String(format: "%.2f 秒", secs) + (slow ? "（超出等待上限）" : ""))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(slow ? Color.orange : Color.secondary)
             }
             Text(text).textSelection(.enabled)
         }
+        .padding(.vertical, 2)
     }
 
     private func runProbe() async {
@@ -745,98 +884,462 @@ private struct TranslateTab: View {
     }
 }
 
-private extension View {
-    func settingsFootnote() -> some View {
-        font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
+// MARK: 通用
 
 private struct GeneralTab: View {
     private let flavor = BuildFlavor.current
     @AppStorage("autoRecord") private var auto = BuildFlavor.current.autoRecordDefault
     @AppStorage("onlineMicOnly") private var onlineMicOnly = true
+    @AppStorage("postTranscribe") private var postTranscribe = true
     @AppStorage("dockAssistant") private var dockAssistant = true
     @AppStorage("dockResizeMeeting") private var dockResize = true
     @AppStorage("dockAutoTile") private var dockAutoTile = false
     @AppStorage("dockPanelShare") private var dockShare = SideBySide.defaultShare
+    @AppStorage("recordingsDir") private var savedDirPath = ""
     @State private var axTrusted = MeetingDock.trusted
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var loginError = ""
+
     var onAutoChanged: () -> Void
-    private var dir: URL {
-        UserDefaults.standard.string(forKey: "recordingsDir").map { URL(fileURLWithPath: $0) } ?? flavor.defaultRecordingsDir
+    var onRecordingsDirChanged: (URL) -> Void
+
+    private var currentDir: URL {
+        savedDirPath.isEmpty ? flavor.defaultRecordingsDir : URL(fileURLWithPath: savedDirPath)
     }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        Form {
             if flavor.isDev {
-                Label("开发版：录音存到 recordings-dev（导入任务不读），默认不自动录，不能设为登录时启动。",
-                      systemImage: "hammer.fill")
-                    .font(.callout).foregroundStyle(.orange)
-            }
-            Toggle("开会时自动录音", isOn: $auto).onChange(of: auto) { _, _ in onAutoChanged() }
-            Text("Teams、腾讯会议、飞书、Zoom、Webex、钉钉进入会议时自动开始，会议结束 8 秒后自动停止。会中手动停止后，这场会议不会再自动录。")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("只录线上会议里的我", isOn: $onlineMicOnly)
-            Text("线上会议里你在会议软件里静音时，麦克风这一路不录、也不出「我」的字幕，旁边的闲聊不会混进来；对方的声音照常录。开麦后马上恢复。现场会议不受影响。")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("开会时自动打开会中助手", isOn: $dockAssistant)
-            Text("放在会议窗口所在的那块屏幕上（不是总在主屏）。会议窗口和助手怎么分屏你自己摆，AIME 按屏幕记住，下次开会照着摆（会议窗口也挪回你摆的位置）；会议在别的桌面时，只在你切过去那一下跟过去。现场录音放在你眼前那块屏幕上次的位置。")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("自动排成两栏（会议窗口左、助手右）", isOn: $dockAutoTile).disabled(!dockAssistant).padding(.leading, 18)
-            Toggle("同时把会议窗口排到左边", isOn: $dockResize).disabled(!dockAssistant || !dockAutoTile).padding(.leading, 36)
-            Picker("分屏比例", selection: $dockShare) {
-                ForEach(SideBySide.shares, id: \.value) { Text($0.label).tag($0.value) }
-            }
-            .frame(maxWidth: 320).disabled(!dockAssistant || !dockAutoTile).padding(.leading, 36)
-            HStack(spacing: 8) {
-                Text("自动两栏：开录后会议窗口占左边（缺省 2/3）、助手占右边，拖中间分隔线两边一起变；把助手拖离屏幕右边就退出。不开时也可以随时点菜单「会议和助手一屏两栏」排一次，排好的样子会记住。挪会议窗口需要辅助功能权限，没有权限时只摆助手。")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if dockAssistant && !axTrusted {
-                    Button("授权…") { MeetingDock.requestTrust() }.controlSize(.small)
+                Section {
+                    Label("开发版隔离模式：录音存到 ~/Documents/AIMeet-dev，默认关闭自动录音且不注册登录项。",
+                          systemImage: "hammer.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
                 }
             }
-            .onAppear { axTrusted = MeetingDock.trusted }
-            Toggle("登录时启动", isOn: Binding(get: { login }, set: { v in
-                do { if v { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; loginError = "" }
-                catch { loginError = error.localizedDescription }
-                login = SMAppService.mainApp.status == .enabled
-            }))
-            .disabled(!flavor.mayRegisterLoginItem)
-            if !loginError.isEmpty { Text(loginError).font(.caption).foregroundStyle(.red) }
-            Divider()
-            LabeledContent("录音保存在") {
-                Button((dir.path as NSString).abbreviatingWithTildeInPath) { NSWorkspace.shared.open(dir) }.buttonStyle(.link)
+
+            Section {
+                Toggle("开会时自动开始录音", isOn: $auto)
+                    .onChange(of: auto) { _, _ in onAutoChanged() }
+                Toggle("只录线上会议里的我（会议软件静音时不录麦克风）", isOn: $onlineMicOnly)
+                Toggle("会后自动快速转录并重出一图流与 Markdown 总结", isOn: $postTranscribe)
+            } header: {
+                SectionHeader("录音与会后整理", icon: "record.circle")
+            } footer: {
+                Text("支持自动检测 Teams、腾讯会议、飞书、Zoom、Webex、钉钉等会议开始，结束 8 秒后自动停止。会中手动停止后，该场会议不会再次自动触发。")
+                    .settingsFootnote()
             }
-            Text(Personal.isPublic ? "每场录音（对方、我、混合）和会议总结（<录音名>_summary.md）都在这个文件夹里，只存在本机。"
-                 : "每场三个文件（对方、我、混合）加一个说明；录音转录进 Obsidian 后由清理任务处理。")
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-            Text("\(flavor.displayName) \(ver)").font(.caption2).foregroundStyle(.tertiary)
+
+            Section {
+                Toggle("开会时自动打开会中助手窗口", isOn: $dockAssistant)
+                Toggle("自动排成一屏两栏（会议窗口左 · 助手右）", isOn: $dockAutoTile)
+                    .disabled(!dockAssistant)
+                Toggle("同时调整会议窗口位置与宽度", isOn: $dockResize)
+                    .disabled(!dockAssistant || !dockAutoTile)
+                Picker("助手栏宽度比例", selection: $dockShare) {
+                    ForEach(SideBySide.shares, id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .disabled(!dockAssistant || !dockAutoTile)
+
+                LabeledContent("辅助功能权限") {
+                    HStack(spacing: 8) {
+                        StatusPill(text: axTrusted ? "已授权" : "未授权", color: axTrusted ? .green : .orange)
+                        if !axTrusted {
+                            Button("前往授权…") {
+                                MeetingDock.requestTrust()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { axTrusted = MeetingDock.trusted }
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+                .onAppear { axTrusted = MeetingDock.trusted }
+            } header: {
+                SectionHeader("会中助手与窗口分屏", icon: "rectangle.split.2x1")
+            } footer: {
+                Text("AIMeet 会按显示器记住你摆好的窗口位置；自动两栏移动会议窗口需要 macOS 辅助功能权限，未授权时仍可正常定位助手窗口。")
+                    .settingsFootnote()
+            }
+
+            Section {
+                Toggle("登录 macOS 时自动启动 AIMeet", isOn: Binding(get: { login }, set: { v in
+                    do {
+                        if v { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                        loginError = ""
+                    } catch {
+                        loginError = error.localizedDescription
+                    }
+                    login = SMAppService.mainApp.status == .enabled
+                }))
+                .disabled(!flavor.mayRegisterLoginItem)
+                if !loginError.isEmpty {
+                    Text(loginError).font(.caption).foregroundStyle(.red)
+                }
+
+                LabeledContent("录音与总结目录") {
+                    HStack(spacing: 8) {
+                        Button((currentDir.path as NSString).abbreviatingWithTildeInPath) {
+                            try? FileManager.default.createDirectory(at: currentDir, withIntermediateDirectories: true)
+                            NSWorkspace.shared.open(currentDir)
+                        }
+                        .buttonStyle(.link)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        Button("更改…") { pickFolder() }
+                            .controlSize(.small)
+                        if !savedDirPath.isEmpty {
+                            Button("恢复默认") {
+                                savedDirPath = ""
+                                onRecordingsDirChanged(flavor.defaultRecordingsDir)
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            } header: {
+                SectionHeader("系统与本机存储", icon: "folder.badge.gearshape")
+            } footer: {
+                Text("每场会议的三轨无损录音（对方、我、混合）、实时字幕（_captions.md）、一图流（_overview.png）与总结（_summary.md）全部保存在该本机目录。")
+                    .settingsFootnote()
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func pickFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = currentDir
+        panel.prompt = "选择录音目录"
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            savedDirPath = url.path
+            onRecordingsDirChanged(url)
         }
     }
 }
 
+// MARK: 关于与快捷键
+
+private struct AboutTab: View {
+    private let flavor = BuildFlavor.current
+    @State private var resetDone = false
+
+    private var versionText: String {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.57.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "2570"
+        return "v\(ver) (Build \(build))"
+    }
+
+    private let shortcuts: [(keys: String, title: String, note: String)] = [
+        ("⌃⌥R", "一键开始 / 停止录音", "自动识别当前会议窗口，无会议时开始现场录音"),
+        ("⌃⌥W", "打开 / 收起会中助手", "查看实时字幕、总结、AI 画板与问答"),
+        ("⌃⌥P", "暂停 / 继续录入", "闲聊不录，静音占位且不进字幕与纪要"),
+        ("⌃⌥N", "记一条会中笔记", "自动附带当前时间戳并参与会后总结"),
+        ("⌃⌥A", "向 AI 提问", "基于当前会议上下文或联网起草回答"),
+        ("⌃⌥1 – 4", "一键标记这一刻", "分别标记 重点 / 待办 / 决定 / 问题"),
+    ]
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 10) {
+                    AppBrandIcon(size: 72)
+                    Text(flavor.displayName)
+                        .font(.title.weight(.bold))
+                    HStack(spacing: 8) {
+                        Badge(versionText, BrandPalette.primary)
+                        Badge(flavor.isDev ? "Dev Build" : "Public Release", flavor.isDev ? .orange : .green)
+                    }
+                    Text("本地优先、跨平台的会议录音、实时双语字幕、共享屏幕解读与 AI 会议纪要助手")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
+
+            Section {
+                privacyRow("internaldrive", .blue, "录音与纪要仅存本机", "所有 FLAC 音频、截图与 Markdown 总结只保存在你的本地文件夹，不自动上传私有云。")
+                privacyRow("key.fill", .green, "密钥安全隔离", "API Key 仅存入 macOS 系统钥匙串；Azure CLI 模式全程使用短期 Entra ID 令牌，零密钥落地。")
+                privacyRow("lock.shield", .cyan, "开源透明 · 零遥测", "不含任何隐藏遥测、个人账号或私域路径，可自行审计和重新编译打包。")
+            } header: {
+                SectionHeader("隐私与安全承诺", icon: "hand.raised")
+            }
+
+            Section {
+                ForEach(shortcuts, id: \.keys) { item in
+                    HStack(spacing: 12) {
+                        Text(item.keys)
+                            .font(.system(.caption, design: .monospaced).weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(nsColor: .separatorColor)))
+                            .frame(width: 78, alignment: .center)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.title).font(.callout.weight(.medium))
+                            Text(item.note).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 1)
+                }
+            } header: {
+                SectionHeader("全局快捷键", icon: "keyboard")
+            }
+
+            Section {
+                HStack(spacing: 10) {
+                    Button {
+                        let dir = UserDefaults.standard.string(forKey: "recordingsDir").map { URL(fileURLWithPath: $0) } ?? flavor.defaultRecordingsDir
+                        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(dir)
+                    } label: {
+                        Label("打开录音文件夹", systemImage: "folder")
+                    }
+                    Button {
+                        var look = CaptionAppearance()
+                        look.reset()
+                        resetDone = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { resetDone = false }
+                    } label: {
+                        Label(resetDone ? "已恢复默认字幕外观 ✓" : "重置字幕外观与位置", systemImage: "arrow.counterclockwise")
+                    }
+                    Spacer()
+                }
+            } header: {
+                SectionHeader("维护与快捷操作", icon: "wrench.and.screwdriver")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func privacyRow(_ icon: String, _ color: Color, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: 24, height: 24)
+                .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(0.12)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout.weight(.medium))
+                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private extension View {
+    func settingsFootnote() -> some View {
+        font(.caption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: Settings Root View & Window Controller
+
 struct SettingsView: View {
-    enum Tab: String, CaseIterable { case connection, captions, translate, general }
+    enum Tab: String, CaseIterable, Identifiable {
+        case connection, captions, translate, general, about
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .connection: return "连接与模型"
+            case .captions: return "实时字幕"
+            case .translate: return "双语翻译"
+            case .general: return "通用与录音"
+            case .about: return "关于 AIMeet"
+            }
+        }
+        var subtitle: String {
+            switch self {
+            case .connection: return "Azure CLI · 网关"
+            case .captions: return "引擎 · 提醒 · 看屏"
+            case .translate: return "快译 · 上下文精译"
+            case .general: return "自动录 · 分屏 · 存储"
+            case .about: return "版本 · 隐私 · 快捷键"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .connection: return "link"
+            case .captions: return "captions.bubble.fill"
+            case .translate: return "character.bubble.fill"
+            case .general: return "gearshape.fill"
+            case .about: return "sparkles"
+            }
+        }
+        var tint: Color {
+            switch self {
+            case .connection: return BrandPalette.primary
+            case .captions: return Color(red: 0.04, green: 0.65, blue: 0.85)
+            case .translate: return Color(red: 0.48, green: 0.36, blue: 0.92)
+            case .general: return Color(red: 0.42, green: 0.46, blue: 0.53)
+            case .about: return Color(red: 0.08, green: 0.72, blue: 0.52)
+            }
+        }
+    }
+
     @ObservedObject var m: SettingsModel
     var openLook: () -> Void
     var onAutoChanged: () -> Void
     var onTranslationChanged: () -> Void
     var onLookChanged: () -> Void
-    @State var tab: Tab = .connection
+    var onRecordingsDirChanged: (URL) -> Void
+
+    private var versionString: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.57.0"
+    }
+
     var body: some View {
-        TabView(selection: $tab) {
-            ConnectionTab().tabItem { Label("连接", systemImage: "key") }.tag(Tab.connection)
-            CaptionsTab(m: m, openLook: openLook, onLookChanged: onLookChanged)
-                .tabItem { Label("实时字幕", systemImage: "captions.bubble") }.tag(Tab.captions)
-            TranslateTab(onTranslationChanged: onTranslationChanged)
-                .tabItem { Label("翻译", systemImage: "character.bubble") }.tag(Tab.translate)
-            GeneralTab(onAutoChanged: onAutoChanged).padding(20).tabItem { Label("通用", systemImage: "gearshape") }.tag(Tab.general)
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 214)
+                .background(Color(nsColor: .controlBackgroundColor))
+            Divider()
+            detailPane
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
         }
-        .frame(width: 720)
-        .frame(minHeight: 680)
+        .frame(minWidth: 820, idealWidth: 880, minHeight: 660, idealHeight: 720)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // 品牌头部
+            HStack(spacing: 11) {
+                AppBrandIcon(size: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(BuildFlavor.current.displayName)
+                        .font(.system(size: 15, weight: .bold))
+                    Text("v\(versionString)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 14)
+
+            Divider().padding(.horizontal, 12).padding(.bottom, 10)
+
+            // 导航菜单项
+            VStack(spacing: 4) {
+                ForEach(Tab.allCases) { tab in
+                    sidebarItem(tab)
+                }
+            }
+            .padding(.horizontal, 10)
+
+            Spacer(minLength: 0)
+
+            // 底部本地存储与隐私标识
+            VStack(alignment: .leading, spacing: 4) {
+                Divider().padding(.bottom, 6)
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.caption)
+                        .foregroundStyle(BrandPalette.secondary)
+                    Text("本地优先 · 密钥隔离")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                Text("录音与纪要仅保存在本机")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 14)
+        }
+    }
+
+    private func sidebarItem(_ tab: Tab) -> some View {
+        let selected = m.tab == tab
+        return Button {
+            m.tab = tab
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(selected ? tab.tint : tab.tint.opacity(0.15))
+                        .frame(width: 28, height: 28)
+                    Image(systemName: tab.icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(selected ? .white : tab.tint)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tab.title)
+                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
+                    Text(tab.subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if tab == .connection {
+                    let ok = Connection.current().hasActiveConfig()
+                    Circle()
+                        .fill(ok ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                        .help(ok ? "连接已就绪" : "尚未完成连接配置")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected ? Color.accentColor.opacity(0.13) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(selected ? Color.accentColor.opacity(0.28) : Color.clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var detailPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text(m.tab.title)
+                    .font(.title3.weight(.semibold))
+                Text(m.tab.subtitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 13)
+            .background(Color(nsColor: .windowBackgroundColor))
+            Divider()
+            Group {
+                switch m.tab {
+                case .connection:
+                    ConnectionTab()
+                case .captions:
+                    CaptionsTab(m: m, openLook: openLook, onLookChanged: onLookChanged)
+                case .translate:
+                    TranslateTab(onTranslationChanged: onTranslationChanged)
+                case .general:
+                    GeneralTab(onAutoChanged: onAutoChanged, onRecordingsDirChanged: onRecordingsDirChanged)
+                case .about:
+                    AboutTab()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
 
@@ -848,21 +1351,28 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     var onAutoChanged: () -> Void = {}
     var onTranslationChanged: () -> Void = {}
     var onLookChanged: () -> Void = {}
+    var onRecordingsDirChanged: (URL) -> Void = { _ in }
 
-    private func view(tab: SettingsView.Tab = .connection) -> SettingsView {
-        SettingsView(m: model, openLook: { [weak self] in self?.openLook() },
-                     onAutoChanged: { [weak self] in self?.onAutoChanged() },
-                     onTranslationChanged: { [weak self] in self?.onTranslationChanged() },
-                     onLookChanged: { [weak self] in self?.onLookChanged() }, tab: tab)
+    private func rootView() -> SettingsView {
+        SettingsView(
+            m: model,
+            openLook: { [weak self] in self?.openLook() },
+            onAutoChanged: { [weak self] in self?.onAutoChanged() },
+            onTranslationChanged: { [weak self] in self?.onTranslationChanged() },
+            onLookChanged: { [weak self] in self?.onLookChanged() },
+            onRecordingsDirChanged: { [weak self] dir in self?.onRecordingsDirChanged(dir) }
+        )
     }
 
     func show(tab: SettingsView.Tab? = nil) {
-        if let tab, window != nil { window?.close(); window = nil }      // 指定了页：重建，直接落在那一页
+        if let tab { model.tab = tab }
         if window == nil {
-            let host = NSHostingController(rootView: view(tab: tab ?? .connection))
+            let host = NSHostingController(rootView: rootView())
             let w = NSWindow(contentViewController: host)
             w.title = BuildFlavor.current.displayName + " 设置"
-            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            w.minSize = NSSize(width: 820, height: 660)
+            w.setContentSize(NSSize(width: 880, height: 720))
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.center()
@@ -873,13 +1383,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    /// 只给开发版用（`-settingsshot <目录>`）：每个标签页画成 settings-<tab>.png。
+    /// 开发版截图自检（`-settingsshot <目录>`）：每个标签页画成 settings-<tab>.png。
     func snapshot(to dir: URL, dark: Bool, done: @escaping () -> Void) {
         Task { @MainActor in
             for tab in SettingsView.Tab.allCases {
-                let h = CGFloat(max(680, UserDefaults.standard.integer(forKey: "settingsshotHeight")))
-                let host = NSHostingView(rootView: view(tab: tab).frame(height: h))
-                let w = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 720, height: h + 40), styleMask: [.titled], backing: .buffered, defer: false)
+                model.tab = tab
+                let h = CGFloat(max(720, UserDefaults.standard.integer(forKey: "settingsshotHeight")))
+                let host = NSHostingView(rootView: rootView().frame(width: 880, height: h))
+                let w = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 880, height: h + 28),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
                 w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 w.contentView = host
                 w.orderFrontRegardless()
