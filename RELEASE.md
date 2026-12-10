@@ -1,6 +1,6 @@
-# AIMeet 发布标准与校验指南
+# TapeMeet 发布标准与校验指南
 
-本文档定义了 AIMeet 公开版（macOS + Windows）的标准构建、自检、签名、校验与发布流程。
+本文档定义了 TapeMeet 公开版（macOS + Windows）的标准构建、自检、签名、校验与发布流程。
 
 ## 1. 版本号单一事实源
 
@@ -65,4 +65,4 @@ powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps
 
 - macOS 正式版：`com.aimeet.app`，录音与总结默认保存在 `~/Documents/AIMeet`，Keychain 服务名 `aimeet.recorder.gateway`。
 - macOS 开发版：`com.aimeet.app.dev`，录音保存在 `~/Documents/AIMeet-dev`，默认关闭自动录音、不注册登录项。
-- Windows 版：录音在 `%LOCALAPPDATA%\AIMeetings\recordings`，Markdown 总结默认在 `%USERPROFILE%\Documents\AIMeet`，Key 存入 Windows 凭据管理器。
+- Windows 版：录音在 `%LOCALAPPDATA%\AIMeetings\recordings`，Markdown 总结默认在 `%USERPROFILE%\Documents\TapeMeet`，Key 存入 Windows 凭据管理器。

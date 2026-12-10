@@ -23,9 +23,10 @@ from transcription_queue.consultation import (
 )
 from transcription_queue.meeting_journal import MeetingJournal
 from transcription_queue.meeting_search import Excerpt, meeting_ids, search, tokenize
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 MEETING_A = "9d2b6f14-5c83-4a17-9f0e-2c7b1d4a6e58"
 MEETING_B = "1f7c3a90-6b24-4d51-8e3a-7d6b2c4f1a09"

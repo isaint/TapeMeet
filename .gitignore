@@ -21,3 +21,4 @@ packages/transcription-runtime/.venv/
 packages/transcription-runtime/*.egg-info/
 packages/transcription-runtime/config.json
 packages/contracts/.venv/
+.claude/worktrees/

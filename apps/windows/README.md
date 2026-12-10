@@ -1,4 +1,4 @@
-# AIMeetings for Windows
+# TapeMeet for Windows (formerly AIMeet / AIMeetings)
 
 The native Windows application in the AIMeetings repository. Platform-specific
 applications live under `apps/`; the macOS application lives in `apps/macos/`.
@@ -61,8 +61,15 @@ recordings remain safely in the recordings directory and drain after restart.
 
 ## Install
 
-Run `AIMeetings-Setup-<version>-x64.exe`. It is a per-user install and needs no
+Run `TapeMeet-Setup-<version>-x64.exe`. It is a per-user install and needs no
 administrator rights, so it works on managed devices.
+
+The build sorts its output by category under `dist/TapeMeet-<version>/`:
+`Windows-x64-Installer/` (the setup above, recommended), `Windows-x64-Portable/`
+(`TapeMeet-<version>-x64-Portable.zip`, unzip and run `TapeMeet/app/TapeMeet.exe`), plus
+`SHA256SUMS.txt` and a Chinese `README.txt`. The product was renamed from AIMeetings / AIMeet to
+TapeMeet in 1.4.0; the installer keeps the same AppId and upgrades in place, and internal
+identifiers (`%LOCALAPPDATA%\AIMeetings`, `aimeetings-*` credentials) keep their names.
 
 The installer is self-contained:
 
@@ -191,11 +198,11 @@ never triggers a recording.
 
 ```powershell
 # plumbing only: synthetic audio through the real mixing/FLAC/sidecar path
-& "$env:LOCALAPPDATA\Programs\AIMeetings\app\AIMeetings.App.exe" --selftest
+& "$env:LOCALAPPDATA\Programs\TapeMeet\app\TapeMeet.exe" --selftest
 
 # the real thing: opens the actual WASAPI endpoints, plays a tone, and fails
 # if the loopback captured silence
-& "$env:LOCALAPPDATA\Programs\AIMeetings\app\AIMeetings.App.exe" --selftest-live
+& "$env:LOCALAPPDATA\Programs\TapeMeet\app\TapeMeet.exe" --selftest-live
 ```
 
 `--selftest-live` prints `APP_RMS_DBFS`. A value near -24 dBFS means loopback is
@@ -205,7 +212,7 @@ playback device, an exclusive-mode device, or no active endpoint.
 Because it is a windowed app, redirect output to see it:
 
 ```powershell
-Start-Process "...\AIMeetings.App.exe" -ArgumentList "--selftest-live" `
+Start-Process "...\TapeMeet.exe" -ArgumentList "--selftest-live" `
   -NoNewWindow -Wait -RedirectStandardOutput out.txt
 ```
 
@@ -247,7 +254,7 @@ immediately when it is missing, rather than after the tests, the publish, and th
 downloads have already run. The result is:
 
 ```
-apps\windows\dist\AIMeetings-Setup-<version>-x64.exe
+apps\windows\dist\TapeMeet-Setup-<version>-x64.exe
 ```
 
 Expect it to be **over 40 MB**. A smaller file means the self-contained payload did
@@ -302,7 +309,7 @@ dotnet publish apps/windows/src/App/AIMeetings.App.csproj -c Release -r win-x64 
 ```
 
 All eight projects compile, and the publish produces the real, self-contained
-`AIMeetings.App.exe` payload the installer packages — a PE32+ binary carrying its
+`TapeMeet.exe` payload the installer packages — a PE32+ binary carrying its
 own CoreCLR and WindowsForms, which is what lets the installed app run on a
 machine with no .NET installed.
 

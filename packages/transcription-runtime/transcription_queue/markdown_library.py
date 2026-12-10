@@ -1474,7 +1474,11 @@ def publish_document(
         if canonical.stat().st_size > MAX_DOCUMENT_BYTES:
             raise LibraryTooLargeError("document exceeds the publish limit")
         try:
-            canonical_text = canonical.read_text(encoding="utf-8")
+            # Decode the bytes, not read_text(): universal-newline reading turns
+            # CRLF (any note saved by a Windows editor) into LF, so the hash
+            # would never match _sha256_path(canonical) and every publish of
+            # that note would report a conflict.
+            canonical_text = canonical.read_bytes().decode("utf-8")
         except UnicodeDecodeError as exc:
             raise LibraryValidationError(
                 "document is not valid UTF-8"

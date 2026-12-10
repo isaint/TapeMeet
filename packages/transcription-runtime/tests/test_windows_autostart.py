@@ -94,14 +94,58 @@ class FallbackTests(unittest.TestCase):
 
 @windows_only
 class RunKeyRoundTripTests(unittest.TestCase):
-    """Exercises the real registry, since that is the mechanism being relied on."""
+    """Exercise registry serialization without changing the user's autostart.
+
+    The production install/remove functions still run, but the OS boundary uses
+    a stateful synthetic registry. An empty mock would miss overwrite/delete
+    semantics; a real Run key would overwrite or delete an existing installation.
+    """
 
     def setUp(self):
         import install_windows_autostart
         import uninstall_windows_autostart
+        import winreg
 
         self.install = install_windows_autostart
         self.uninstall = uninstall_windows_autostart
+        self.values = {}
+        self.handle = mock.MagicMock()
+        self.handle.__enter__.return_value = self.handle
+        self.handle.__exit__.return_value = False
+
+        def open_key(root, path, reserved=0, access=winreg.KEY_READ):
+            self.assertEqual(winreg.HKEY_CURRENT_USER, root)
+            self.assertEqual(self.install.RUN_KEY, path)
+            self.assertEqual(self.install.RUN_KEY, self.uninstall.RUN_KEY)
+            self.assertEqual(0, reserved)
+            self.assertIn(access, (winreg.KEY_READ, winreg.KEY_SET_VALUE))
+            return self.handle
+
+        def set_value(handle, name, reserved, kind, value):
+            self.assertIs(self.handle, handle)
+            self.assertEqual(self.install.RUN_VALUE_NAME, name)
+            self.assertEqual(0, reserved)
+            self.assertEqual(winreg.REG_SZ, kind)
+            self.assertIsInstance(value, str)
+            self.values[name] = (value, kind)
+
+        def query_value(handle, name):
+            self.assertIs(self.handle, handle)
+            self.assertEqual(self.install.RUN_VALUE_NAME, name)
+            if name not in self.values:
+                raise FileNotFoundError(name)
+            return self.values[name]
+
+        def delete_value(handle, name):
+            self.assertIs(self.handle, handle)
+            self.assertEqual(self.install.RUN_VALUE_NAME, name)
+            if name not in self.values:
+                raise FileNotFoundError(name)
+            del self.values[name]
+
+        for name, boundary in (("OpenKey", open_key), ("SetValueEx", set_value),
+                               ("QueryValueEx", query_value), ("DeleteValue", delete_value)):
+            self.enterContext(mock.patch.object(winreg, name, side_effect=boundary))
         self.addCleanup(self.uninstall.remove_run_key)
 
     def _read(self):

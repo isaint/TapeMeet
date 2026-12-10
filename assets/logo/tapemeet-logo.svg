@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#553399"/>
+      <stop offset="100%" stop-color="#1E1145"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="512" y1="165" x2="512" y2="862" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F1EEFA"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Deep-violet squircle -->
+  <rect x="0" y="0" width="1024" height="1024" rx="230" fill="url(#bg)"/>
+
+  <!-- Cassette speech-bubble shell with lower-left tail -->
+  <path d="M 230 165 H 794 A 118 118 0 0 1 912 283 V 592 A 118 118 0 0 1 794 710 H 416 L 208 862 L 255 710 H 230 A 118 118 0 0 1 112 592 V 283 A 118 118 0 0 1 230 165 Z"
+        fill="url(#bubble)"/>
+
+  <!-- Dark tape bay capsule -->
+  <rect x="200" y="244" width="624" height="210" rx="105" fill="#21124A"/>
+
+  <!-- Left spoked cassette reel -->
+  <g transform="translate(350 349)">
+    <circle r="72" fill="#F6F4E6"/>
+    <circle r="39" fill="#21124A"/>
+    <g stroke="#F6F4E6" stroke-width="11" stroke-linecap="round">
+      <line x1="0" y1="-22" x2="0" y2="-41"/>
+      <line x1="19" y1="-11" x2="35.5" y2="-20.5"/>
+      <line x1="19" y1="11" x2="35.5" y2="20.5"/>
+      <line x1="0" y1="22" x2="0" y2="41"/>
+      <line x1="-19" y1="11" x2="-35.5" y2="20.5"/>
+      <line x1="-19" y1="-11" x2="-35.5" y2="-20.5"/>
+    </g>
+  </g>
+
+  <!-- Right spoked cassette reel -->
+  <g transform="translate(674 349)">
+    <circle r="72" fill="#F6F4E6"/>
+    <circle r="39" fill="#21124A"/>
+    <g stroke="#F6F4E6" stroke-width="11" stroke-linecap="round">
+      <line x1="0" y1="-22" x2="0" y2="-41"/>
+      <line x1="19" y1="-11" x2="35.5" y2="-20.5"/>
+      <line x1="19" y1="11" x2="35.5" y2="20.5"/>
+      <line x1="0" y1="22" x2="0" y2="41"/>
+      <line x1="-19" y1="11" x2="-35.5" y2="20.5"/>
+      <line x1="-19" y1="-11" x2="-35.5" y2="-20.5"/>
+    </g>
+  </g>
+
+  <!-- Segmented speaker timeline -->
+  <rect x="222" y="535" width="580" height="118" rx="34" fill="#E1DDF3"/>
+  <rect x="245" y="575" width="95" height="40" rx="11" fill="#2DD4BF"/>
+  <rect x="352" y="575" width="43" height="40" rx="11" fill="#C9C1E4"/>
+  <rect x="406" y="575" width="110" height="40" rx="11" fill="#6EACFC"/>
+  <rect x="534" y="575" width="71" height="40" rx="11" fill="#2DD4BF"/>
+  <rect x="616" y="575" width="62" height="40" rx="11" fill="#C9C1E4"/>
+  <rect x="690" y="575" width="86" height="40" rx="11" fill="#6EACFC"/>
+
+  <!-- Amber playhead -->
+  <circle cx="516" cy="551" r="16.5" fill="#F59E0B"/>
+  <line x1="516" y1="575" x2="516" y2="635" stroke="#F59E0B" stroke-width="11" stroke-linecap="round"/>
+</svg>

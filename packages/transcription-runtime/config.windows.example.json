@@ -138,6 +138,17 @@
     "temperature": 0.1,
     "token_timeout_seconds": 30
   },
+  "local_summary": {
+    "enabled": true,
+    "output_dir": ""
+  },
+  "companion": {
+    "enabled": true,
+    "live_enabled": false,
+    "live_interval_minutes": 4,
+    "screen_watch": false,
+    "screen_interval_seconds": 60
+  },
   "realtime_captions": {
     "enabled": false,
     "api_version": "2025-04-01-preview",

@@ -52,7 +52,28 @@ public static class RuntimeBundleLocator
     }
 }
 
-public sealed record RuntimeContext(string RecordingsDirectory, string? VaultRoot = null, int ControlPort = 9877);
+public sealed record RuntimeContext(
+    string RecordingsDirectory,
+    string? VaultRoot = null,
+    int ControlPort = 9877,
+    bool LiveBoardEnabled = false,
+    bool ScreenWatchEnabled = false,
+    double LiveIntervalMinutes = 4,
+    int ScreenIntervalSeconds = 60)
+{
+    /// <summary>
+    /// The one place app settings become runtime config inputs. Value equality means a
+    /// settings save that changes any of these restarts the runtime with a fresh config.
+    /// </summary>
+    public static RuntimeContext FromSettings(AppSettings settings) => new(
+        settings.RecordingsDirectory,
+        string.IsNullOrWhiteSpace(settings.VaultRoot) ? null : settings.VaultRoot,
+        settings.QueueControlPort,
+        settings.LiveBoardEnabled,
+        settings.ScreenWatchEffective,
+        settings.LiveBoardIntervalMinutes,
+        settings.ScreenWatchIntervalSeconds);
+}
 
 public sealed record RuntimeStartSpec(
     string FileName,
@@ -188,11 +209,13 @@ public sealed class LoopbackRuntimeControlProbe : IRuntimeControlProbe, IDisposa
 public sealed class RuntimeConfigPreparer : IRuntimeConfigPreparer
 {
     private readonly Func<string> _defaultVault;
+    private readonly Func<string> _appExecutable;
 
-    public RuntimeConfigPreparer(Func<string>? defaultVault = null)
+    public RuntimeConfigPreparer(Func<string>? defaultVault = null, Func<string>? appExecutable = null)
     {
-        _defaultVault = defaultVault ?? (() => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIMeet"));
+        _defaultVault = defaultVault ?? Brand.DefaultOutputFolder;
+        _appExecutable = appExecutable ?? (() => Environment.ProcessPath
+            ?? throw new InvalidOperationException("The app executable path is unavailable."));
     }
 
     public void Prepare(RuntimeBundle bundle, AppPaths paths, RuntimeContext context)
@@ -222,6 +245,49 @@ public sealed class RuntimeConfigPreparer : IRuntimeConfigPreparer
         }
         tools["ffmpeg"] = bundle.FfmpegExecutable;
         tools["ffprobe"] = bundle.FfprobeExecutable;
+        tools["overview_renderer"] = Path.GetFullPath(_appExecutable());
+
+        // 1.4.0: if an older pre-1.4 config still carries unconfigured template placeholders,
+        // upgrade those placeholder fields to the 1.4 gateway defaults without touching any
+        // real user configuration.
+        if (existing is not null && ReadObject(bundle.ConfigTemplatePath) is { } template)
+        {
+            if (root["azure_speech"] is JsonObject azure && template["azure_speech"] is JsonObject azureTpl)
+            {
+                var ep = azure["endpoint"]?.GetValue<string>() ?? "";
+                if (ep.Contains("YOUR-RESOURCE-NAME", StringComparison.OrdinalIgnoreCase))
+                    root["azure_speech"] = azureTpl.DeepClone();
+            }
+            if (root["ai_draft"] is JsonObject ai && template["ai_draft"] is JsonObject aiTpl)
+            {
+                var ep = ai["endpoint"]?.GetValue<string>() ?? "";
+                var model = ai["model"]?.GetValue<string>() ?? "";
+                if (ep.Contains("YOUR-LITELLM", StringComparison.OrdinalIgnoreCase) &&
+                    model.Contains("YOUR-SUMMARY-MODEL", StringComparison.OrdinalIgnoreCase))
+                {
+                    root["ai_draft"] = aiTpl.DeepClone();
+                }
+            }
+        }
+
+        // 1.4.0: the local summary and the post-meeting board are on unless the user turned them off.
+        if (root["local_summary"] is not JsonObject localSummary)
+        {
+            localSummary = new JsonObject();
+            root["local_summary"] = localSummary;
+        }
+        if (localSummary["enabled"] is null) localSummary["enabled"] = true;
+        if (root["companion"] is not JsonObject companion)
+        {
+            companion = new JsonObject();
+            root["companion"] = companion;
+        }
+        if (companion["enabled"] is null) companion["enabled"] = true;
+        // The in-meeting switches belong to the app settings, so they are always rewritten.
+        companion["live_enabled"] = context.LiveBoardEnabled;
+        companion["screen_watch"] = context.LiveBoardEnabled && context.ScreenWatchEnabled;
+        companion["live_interval_minutes"] = Math.Clamp(double.IsFinite(context.LiveIntervalMinutes) ? context.LiveIntervalMinutes : 4, 1, 30);
+        companion["screen_interval_seconds"] = Math.Clamp(context.ScreenIntervalSeconds, 15, 600);
 
         if (root["control_api"] is not JsonObject control)
         {
@@ -234,7 +300,7 @@ public sealed class RuntimeConfigPreparer : IRuntimeConfigPreparer
         control["token_file"] = Path.GetFileName(paths.QueueTokenPath);
 
         var partial = paths.QueueConfigPath + ".partial";
-        File.WriteAllText(partial, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine, new UTF8Encoding(false));
+        File.WriteAllText(partial, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + Environment.NewLine, new UTF8Encoding(false));
         File.Move(partial, paths.QueueConfigPath, true);
     }
 
@@ -635,10 +701,7 @@ public sealed class RuntimeSupervisor : IRuntimeSupervisor
         new(
             availability,
             paths,
-            new RuntimeContext(
-                settings.RecordingsDirectory,
-                string.IsNullOrWhiteSpace(settings.VaultRoot) ? null : settings.VaultRoot,
-                settings.QueueControlPort),
+            RuntimeContext.FromSettings(settings),
             new RuntimeProcessLauncher(),
             new WindowsJobFactory(),
             new LoopbackRuntimeControlProbe(settings.QueueControlPort),
@@ -680,7 +743,7 @@ public sealed class RuntimeSupervisor : IRuntimeSupervisor
             {
                 if (await _control.IsReachableAsync(cancellationToken).ConfigureAwait(false))
                     return SetState(new RuntimeSupervisorState(RuntimeSupervisorStateKind.Running));
-                return SetState(new RuntimeSupervisorState(RuntimeSupervisorStateKind.Failed, Message: "Another AIMeetings instance owns the transcription engine, but its API is unreachable."));
+                return SetState(new RuntimeSupervisorState(RuntimeSupervisorStateKind.Failed, Message: "Another TapeMeet instance owns the transcription engine, but its API is unreachable."));
             }
 
             if (await _control.IsReachableAsync(cancellationToken).ConfigureAwait(false))

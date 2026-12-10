@@ -18,7 +18,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from transcription_queue import people_store, person_identity, voice_identity, voice_store
+from transcription_queue import people_store, person_identity, voice_crypto, voice_identity, voice_store
 from transcription_queue.core import PermanentError
 
 
@@ -152,6 +152,7 @@ class PersistenceTests(RegistryFixture):
         reloaded = self.registry().resolve("Aki Liu")
         self.assertEqual(reloaded.person_id, minted.person_id)
 
+    @unittest.skipIf(os.name == "nt", "POSIX mode bits are not authoritative on Windows")
     def test_registry_file_is_owner_only(self):
         self.registry().ensure("Aki Liu")
         self.assertEqual(oct(self.registry_path.stat().st_mode & 0o777), "0o600")
@@ -383,6 +384,7 @@ class SharedPrimitiveTests(unittest.TestCase):
                     person_identity.validate_person_id(junk)
 
 
+@unittest.skipUnless(voice_crypto.available(), "no vetted AEAD backend on this platform")
 class HandEditedNoteOrphanTests(unittest.TestCase):
     """A hand-edited person note must not orphan the sealed voiceprint.
 

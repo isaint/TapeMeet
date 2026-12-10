@@ -80,66 +80,18 @@ public sealed record RealtimeToken(string Token, string Region, IReadOnlyList<st
         !string.IsNullOrWhiteSpace(preferred) ? preferred : Locales.FirstOrDefault() ?? "en-US";
 }
 
-/// <summary>One enabled Azure subscription returned by <c>GET /v1/azure/status</c>.</summary>
-public sealed record AzureSubscriptionInfo(
-    string Id,
-    string Name,
-    string TenantId,
-    string UserName,
-    bool IsDefault,
-    string DisplayLabel)
-{
-    public override string ToString() => string.IsNullOrWhiteSpace(DisplayLabel) ? Id : DisplayLabel;
-}
+/// <summary>The gateway's model catalogue, split into what each picker can offer.</summary>
+public sealed record ModelCatalogue(IReadOnlyList<string> Transcription, IReadOnlyList<string> Text, IReadOnlyList<string> All);
 
-/// <summary>Azure CLI installation and Entra ID login state.</summary>
-public sealed record AzureCliStatusInfo(
+/// <summary>Local Azure CLI sign-in and Cognitive Services token readiness (never carries raw tokens).</summary>
+public sealed record AzureCliAuthStatus(
     bool Installed,
     bool LoggedIn,
-    string Message,
-    AzureSubscriptionInfo? Current,
-    IReadOnlyList<AzureSubscriptionInfo> Subscriptions);
-
-/// <summary>One discovered Azure or Gateway option in one of the 4 capability buckets.</summary>
-public sealed record DiscoveredOptionInfo(
-    string Id,
-    string Bucket,
-    string Endpoint,
-    string Model,
-    string WireFormat,
-    string DisplayName,
-    string AccountName,
-    string Location,
-    string Detail)
-{
-    public override string ToString() => string.IsNullOrWhiteSpace(DisplayName) ? Model : DisplayName;
-}
-
-/// <summary>4-bucket capability discovery catalog shared across macOS and Windows.</summary>
-public sealed record DiscoveryCatalogInfo(
-    int AccountCount,
-    int DeploymentCount,
-    IReadOnlyList<DiscoveredOptionInfo> SpeechStreaming,
-    IReadOnlyList<DiscoveredOptionInfo> FastTranscription,
-    IReadOnlyList<DiscoveredOptionInfo> AiText,
-    IReadOnlyList<DiscoveredOptionInfo> AiVision);
-
-/// <summary>Selected binding sent to <c>POST /v1/connection/apply</c>.</summary>
-public sealed record RoleBindingPayload(string Endpoint, string Model, string WireFormat);
-
-/// <summary>Payload for <c>POST /v1/connection/apply</c>.</summary>
-public sealed record ConnectionApplyRequest(
-    string Mode,
-    string SubscriptionId,
-    string GatewayEndpoint,
-    IReadOnlyDictionary<string, RoleBindingPayload> Roles);
-
-/// <summary>The gateway's model catalogue, split into what each picker can offer.</summary>
-public sealed record ModelCatalogue(
-    IReadOnlyList<string> Transcription,
-    IReadOnlyList<string> Text,
-    IReadOnlyList<string> All,
-    DiscoveryCatalogInfo? Buckets = null);
+    string? Account,
+    string? Subscription,
+    string? Detail,
+    bool TokenReady = false,
+    string? TokenDetail = null);
 
 /// <summary>Raised when the queue answers an admin call with something other than success.</summary>
 public sealed class QueueApiException : Exception
@@ -207,60 +159,40 @@ public sealed partial class QueueControlClient
     public async Task<ModelCatalogue> ListModelsAsync(CancellationToken cancellationToken = default)
     {
         var payload = await GetJsonAsync("v1/models", cancellationToken).ConfigureAwait(false);
-        DiscoveryCatalogInfo? buckets = null;
-        if (payload.TryGetProperty("buckets", out var b) && b.ValueKind == JsonValueKind.Object)
-        {
-            buckets = ReadCatalog(b);
-        }
-        return new ModelCatalogue(Strings(payload, "transcription"), Strings(payload, "text"), Strings(payload, "all"), buckets);
+        return new ModelCatalogue(Strings(payload, "transcription"), Strings(payload, "text"), Strings(payload, "all"));
     }
 
-    /// <summary>Inspect local Azure CLI installation and Entra ID login state.</summary>
-    public async Task<AzureCliStatusInfo> GetAzureCliStatusAsync(CancellationToken cancellationToken = default)
+    /// <summary>Check local Azure CLI installation and signed-in account without prompting.</summary>
+    public async Task<AzureCliAuthStatus> GetAzureCliStatusAsync(CancellationToken cancellationToken = default)
     {
-        var payload = await GetJsonAsync("v1/azure/status", cancellationToken).ConfigureAwait(false);
-        AzureSubscriptionInfo? current = null;
-        if (payload.TryGetProperty("current", out var cur) && cur.ValueKind == JsonValueKind.Object)
-        {
-            current = ReadSubscription(cur);
-        }
-        var subs = payload.TryGetProperty("subscriptions", out var arr) && arr.ValueKind == JsonValueKind.Array
-            ? arr.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object).Select(ReadSubscription).ToList()
-            : [];
-        return new AzureCliStatusInfo(
-            Flag(payload, "installed"),
-            Flag(payload, "loggedIn"),
-            Text(payload, "message") ?? "",
-            current,
-            subs);
+        var payload = await GetJsonAsync("v1/auth/azure-cli/status", cancellationToken).ConfigureAwait(false);
+        return ReadAzureCliStatus(payload);
     }
 
-    /// <summary>Discover Cognitive Services / AI Foundry / Speech accounts &amp; deployments into 4 buckets.</summary>
-    public async Task<DiscoveryCatalogInfo> DiscoverAzureResourcesAsync(string subscriptionId, CancellationToken cancellationToken = default)
+    /// <summary>Verify an existing Azure CLI session can mint a Cognitive Services bearer token.</summary>
+    public async Task<AzureCliAuthStatus> VerifyAzureCliAsync(CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(subscriptionId))
-            throw new ArgumentException("A subscription ID is required.", nameof(subscriptionId));
-        using var request = Authorized(HttpMethod.Post, "v1/azure/discover");
-        request.Content = JsonContent.Create(new { subscriptionId = subscriptionId.Trim() });
+        using var request = Authorized(HttpMethod.Post, "v1/auth/azure-cli/verify");
         var payload = await SendAsync(request, cancellationToken).ConfigureAwait(false);
-        return ReadCatalog(payload);
+        return ReadAzureCliStatus(payload);
     }
 
-    /// <summary>Atomically apply a 4-bucket Azure CLI or API Gateway selection to the runtime config.</summary>
-    public async Task ApplyConnectionRolesAsync(ConnectionApplyRequest apply, CancellationToken cancellationToken = default)
+    /// <summary>Run interactive <c>az login</c> (opens system browser) and verify token minting.</summary>
+    public async Task<AzureCliAuthStatus> LoginAzureCliAsync(CancellationToken cancellationToken = default)
     {
-        using var request = Authorized(HttpMethod.Post, "v1/connection/apply");
-        request.Content = JsonContent.Create(new
-        {
-            mode = apply.Mode,
-            subscriptionId = apply.SubscriptionId,
-            gatewayEndpoint = apply.GatewayEndpoint,
-            roles = apply.Roles.ToDictionary(
-                kv => kv.Key,
-                kv => new { endpoint = kv.Value.Endpoint, model = kv.Value.Model, wireFormat = kv.Value.WireFormat })
-        }, options: AdminJson);
-        await SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var request = Authorized(HttpMethod.Post, "v1/auth/azure-cli/login");
+        var payload = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+        return ReadAzureCliStatus(payload);
     }
+
+    private static AzureCliAuthStatus ReadAzureCliStatus(JsonElement payload) => new(
+        Flag(payload, "installed"),
+        Flag(payload, "loggedIn"),
+        Text(payload, "account"),
+        Text(payload, "subscription"),
+        Text(payload, "detail"),
+        Flag(payload, "tokenReady"),
+        Text(payload, "tokenDetail"));
 
     /// <summary>
     /// Merge a whitelisted update into the queue's config file. The queue validates and
@@ -331,6 +263,13 @@ public sealed partial class QueueControlClient
     {
         try
         {
+            // JsonContent streams without a length, so HttpClient sends it chunked. The engine's
+            // http.server reads only Content-Length bodies and would see an empty request
+            // (every config update / key write / connection apply silently became "{}").
+            if (request.Content is not null)
+            {
+                await request.Content.LoadIntoBufferAsync(cancellationToken).ConfigureAwait(false);
+            }
             return await _adminHttp.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -372,44 +311,6 @@ public sealed partial class QueueControlClient
         var detail = parsed ? Text(payload, "detail") ?? Text(payload, "error") : null;
         throw new QueueApiException(detail ?? $"The transcription engine rejected the request ({(int)response.StatusCode}).", response.StatusCode);
     }
-
-    private static AzureSubscriptionInfo ReadSubscription(JsonElement element) =>
-        new(
-            Text(element, "id") ?? "",
-            Text(element, "name") ?? "",
-            Text(element, "tenantId") ?? "",
-            Text(element, "userName") ?? "",
-            Flag(element, "isDefault"),
-            Text(element, "displayLabel") ?? Text(element, "name") ?? Text(element, "id") ?? "");
-
-    private static DiscoveredOptionInfo ReadOption(JsonElement element) =>
-        new(
-            Text(element, "id") ?? "",
-            Text(element, "bucket") ?? "",
-            Text(element, "endpoint") ?? "",
-            Text(element, "model") ?? "",
-            Text(element, "wireFormat") ?? "",
-            Text(element, "displayName") ?? Text(element, "model") ?? "",
-            Text(element, "accountName") ?? "",
-            Text(element, "location") ?? "",
-            Text(element, "detail") ?? "");
-
-    private static IReadOnlyList<DiscoveredOptionInfo> ReadOptions(JsonElement element, string name) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var arr) && arr.ValueKind == JsonValueKind.Array
-            ? [.. arr.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Object).Select(ReadOption)]
-            : [];
-
-    private static int Number(JsonElement element, string name) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var val) && val.TryGetInt32(out var i) ? i : 0;
-
-    private static DiscoveryCatalogInfo ReadCatalog(JsonElement element) =>
-        new(
-            Number(element, "accountCount"),
-            Number(element, "deploymentCount"),
-            ReadOptions(element, "speechStreaming"),
-            ReadOptions(element, "fastTranscription"),
-            ReadOptions(element, "aiText"),
-            ReadOptions(element, "aiVision"));
 
     private static string? Text(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String

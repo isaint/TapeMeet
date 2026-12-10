@@ -28,9 +28,10 @@ from transcription_queue import vault_materializer as vm
 from transcription_queue.meeting_journal import MeetingJournal
 from transcription_queue.note_targets import parse_target
 from transcription_queue.timed_transcript import stable_meeting_id
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 CONTRACTS_TESTS = Path(__file__).resolve().parents[2] / "contracts" / "tests"
 if str(CONTRACTS_TESTS) not in sys.path:

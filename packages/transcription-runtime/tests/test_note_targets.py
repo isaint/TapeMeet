@@ -89,7 +89,8 @@ class ParseTargetTests(unittest.TestCase):
         target = note_targets.parse_target(
             {"id": "n", "kind": "existing_file", "location": "/tmp/x/j.md"})
         self.assertEqual(target.write_mode, "append")
-        self.assertEqual(target.root, pathlib.Path("/tmp/x"))
+        # abspath: on Windows a driveless "/tmp/x" is anchored to the current drive.
+        self.assertEqual(target.root, pathlib.Path(os.path.abspath("/tmp/x")))
         self.assertTrue(target.is_file_target)
 
     def test_section_modes_require_a_heading(self):
@@ -133,7 +134,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(target.kind, "obsidian")
         self.assertEqual(target.dialect, "obsidian")
         self.assertEqual(target.write_mode, "new_file")
-        self.assertEqual(target.location, pathlib.Path("/tmp/vault"))
+        self.assertEqual(target.location, pathlib.Path(os.path.abspath("/tmp/vault")))
 
     def test_no_configuration_is_an_error_not_a_guess(self):
         with self.assertRaises(NoteTargetError):
@@ -1022,6 +1023,7 @@ class BackupIntegrityTests(unittest.TestCase):
             list(self.directory.glob("*.partial")), [],
             "a partial file survived the failed write")
 
+    @unittest.skipIf(os.name == "nt", "POSIX mode bits are not authoritative on Windows")
     def test_a_private_note_is_not_backed_up_world_readable(self):
         os.chmod(self.doc, 0o600)
 
