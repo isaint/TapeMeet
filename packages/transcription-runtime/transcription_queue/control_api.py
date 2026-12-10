@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -50,7 +51,9 @@ from .core import (
     set_note_tags,
 )
 from .durable_io import replace_durably
+from . import azure_discovery
 from . import entity_links
+from . import live_board
 from . import note_targets
 from . import markdown_library
 from . import quick_note_ingest
@@ -157,7 +160,7 @@ _DEVICE_CODE_FIELDS = ("aad_client_id", "aad_tenant", "aad_authority", "aad_scop
 
 CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
     "provider": (),
-    "azure_speech": ("endpoint", "model", "token_endpoint", "api_path", "api_version",
+    "azure_speech": ("endpoint", "model", "token_endpoint", "region", "api_path", "api_version",
                      "locales", "diarization", "max_speakers", "phrase_list",
                      "auth_mode", "token_command", "token_timeout_seconds", *_DEVICE_CODE_FIELDS,
                      "key_service", "key_account"),
@@ -970,6 +973,13 @@ def _validate_config_update(update: Any) -> dict[str, Any]:
                         or not 1 <= float(item) <= 300:
                     raise ValueError(
                         f"{section}.token_timeout_seconds must be a number between 1 and 300")
+            if key == "region":
+                # Speech region slug for the realtime captions host; required
+                # when the endpoint is a resource-scoped (custom-domain) URL.
+                if not isinstance(item, str) or (item and not re.fullmatch(r"[a-z0-9]{2,40}", item)):
+                    raise ValueError(f"{section}.region must be an Azure region slug such as eastus2")
+            if key in {"endpoint", "token_endpoint"} and not isinstance(item, str):
+                raise ValueError(f"{section}.{key} must be a string")
             if key == "api_path":
                 if not isinstance(item, str) or not item.startswith("/") or len(item) > 256:
                     raise ValueError(
@@ -1129,20 +1139,32 @@ def _provider_probe_url(name: str, settings: dict[str, Any]) -> str:
     only proves the *host* answers. A gateway that proxies chat completions but
     not `/speechtotext/transcriptions:transcribe` answers the host happily and
     404s every real transcription — which is how a provider can report healthy
-    while every job it touches dies.
+    while every job it touches dies. For `ai_draft` with a Claude model, probes
+    follow the same `/v1/messages` routing as real requests.
     """
     endpoint = str(settings.get("endpoint", "")).rstrip("/")
     api_path = str(settings.get("api_path", "")).strip()
     if name == "azure_speech" and api_path:
-        return endpoint + ("" if api_path.startswith("/") else "/") + api_path
+        # Same query as the real upload: Azure 404s `:transcribe` without api-version.
+        from .core import FAST_TRANSCRIPTION_API_VERSION
+
+        query = urllib.parse.urlencode(
+            {"api-version": settings.get("api_version") or FAST_TRANSCRIPTION_API_VERSION})
+        return endpoint + ("" if api_path.startswith("/") else "/") + api_path + "?" + query
+    if name == "ai_draft" and endpoint:
+        from . import companion
+
+        url, _ = companion.request_target(settings)
+        return url
     return endpoint
 
 
-def _endpoint_reachable(endpoint: str, timeout: float = 8) -> tuple[bool, str]:
+def _endpoint_reachable(endpoint: str, timeout: float = 8, method: str = "GET") -> tuple[bool, str]:
     parsed = urllib.parse.urlparse(str(endpoint))
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return False, "endpoint is not a valid HTTP(S) URL"
-    request = urllib.request.Request(str(endpoint), method="GET")
+    request = urllib.request.Request(
+        str(endpoint), data=b"" if method == "POST" else None, method=method)
     detail = "unreachable"
     for attempt in range(_REACHABILITY_ATTEMPTS):
         try:
@@ -1181,7 +1203,7 @@ _NON_TEXT_MODEL_HINT = re.compile(r"image|embed|rerank|moderation|dall-e|tts", r
 
 
 def list_gateway_models(config: dict[str, Any]) -> dict[str, Any]:
-    """Fetch the model catalogue from the LiteLLM gateway (`GET /v1/models`),
+    """Fetch the model catalogue from the configured gateway (`GET /v1/models`),
     classified into transcription vs text buckets. Cached for 5 minutes; the
     API key never leaves the server."""
     now = time.time()
@@ -1189,28 +1211,49 @@ def list_gateway_models(config: dict[str, Any]) -> dict[str, Any]:
         cached = _MODELS_CACHE["data"]
         if cached is not None and now - _MODELS_CACHE["at"] < _MODELS_CACHE_TTL:
             return cached
-    settings = (config.get("litellm_speech") or {}) if isinstance(config, dict) else {}
-    endpoint = str(settings.get("endpoint", ""))
-    parsed = urllib.parse.urlparse(endpoint)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise PermanentError("litellm endpoint is not configured")
-    base = f"{parsed.scheme}://{parsed.netloc}"
     from .core import KeychainSecretSource
-    key = KeychainSecretSource(settings, "litellm_speech").get()
-    request = urllib.request.Request(
-        base + "/v1/models", headers={"Authorization": f"Bearer {key}"}, method="GET")
-    with urllib.request.urlopen(request, timeout=10) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    ids = sorted({str(m.get("id", "")) for m in payload.get("data", []) if m.get("id")})
-    transcription = [m for m in ids if _AUDIO_MODEL_HINT.search(m) and "tts" not in m.lower()]
-    text = [m for m in ids
-            if not _AUDIO_MODEL_HINT.search(m) and not _NON_TEXT_MODEL_HINT.search(m)]
-    result = {"all": ids, "transcription": transcription, "text": text,
-              "fetchedAt": int(now)}
-    with _MODELS_CACHE_LOCK:
-        _MODELS_CACHE["at"] = now
-        _MODELS_CACHE["data"] = result
-    return result
+
+    snapshot = config if isinstance(config, dict) else {}
+    # Try the active gateway provider first, then fall back to ai_draft or
+    # litellm_speech so the Windows default (azure_speech gateway mode) also
+    # populates the model picker.
+    candidates: list[tuple[str, dict[str, Any]]] = []
+    for name in ("litellm_speech", "ai_draft", "azure_speech"):
+        section = snapshot.get(name)
+        if not isinstance(section, dict):
+            continue
+        if name == "azure_speech" and not str(section.get("model") or "").strip():
+            continue
+        endpoint = str(section.get("endpoint") or "").strip()
+        parsed = urllib.parse.urlparse(endpoint)
+        if parsed.scheme in {"http", "https"} and parsed.hostname:
+            candidates.append((name, section))
+    if not candidates:
+        raise PermanentError("gateway endpoint is not configured")
+    last_error: Exception | None = None
+    for name, settings in candidates:
+        parsed = urllib.parse.urlparse(str(settings.get("endpoint") or "").strip())
+        base = f"{parsed.scheme}://{parsed.netloc}"
+        try:
+            key = KeychainSecretSource(settings, name).get()
+        except PermanentError as exc:
+            last_error = exc
+            continue
+        request = urllib.request.Request(
+            base + "/v1/models", headers={"Authorization": f"Bearer {key}"}, method="GET")
+        with urllib.request.urlopen(request, timeout=10) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        ids = sorted({str(m.get("id", "")) for m in payload.get("data", []) if m.get("id")})
+        transcription = [m for m in ids if _AUDIO_MODEL_HINT.search(m) and "tts" not in m.lower()]
+        text = [m for m in ids
+                if not _AUDIO_MODEL_HINT.search(m) and not _NON_TEXT_MODEL_HINT.search(m)]
+        result = {"all": ids, "transcription": transcription, "text": text,
+                  "fetchedAt": int(now)}
+        with _MODELS_CACHE_LOCK:
+            _MODELS_CACHE["at"] = now
+            _MODELS_CACHE["data"] = result
+        return result
+    raise last_error or PermanentError("gateway API key is not configured")
 
 
 _PEOPLE_CACHE: dict[str, Any] = {
@@ -1353,6 +1396,113 @@ def _zh_test_hint(name: str, credential: str, reachable: bool, detail: str | Non
     return "连接正常"
 
 
+def azure_cli_status(timeout: float = 15.0) -> dict[str, Any]:
+    """Inspect local Azure CLI availability and signed-in account (never returns tokens)."""
+    from .core import AADTokenSource
+
+    az = AADTokenSource.resolve_executable("az")
+    if not az or (az == "az" and shutil.which("az") is None):
+        return {
+            "installed": False,
+            "loggedIn": False,
+            "account": None,
+            "tenantId": None,
+            "subscription": None,
+            "detail": "未检测到 Azure CLI（请先安装 Azure CLI 或使用 API Key 认证）",
+        }
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "check": False,
+        "timeout": timeout,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        result = subprocess.run([az, "account", "show", "-o", "json"], **kwargs)
+    except subprocess.TimeoutExpired:
+        return {
+            "installed": True,
+            "loggedIn": False,
+            "account": None,
+            "tenantId": None,
+            "subscription": None,
+            "detail": "检查 Azure CLI 登录状态超时",
+        }
+    except OSError as exc:
+        return {
+            "installed": False,
+            "loggedIn": False,
+            "account": None,
+            "tenantId": None,
+            "subscription": None,
+            "detail": redact_error(str(exc)),
+        }
+    if result.returncode != 0:
+        return {
+            "installed": True,
+            "loggedIn": False,
+            "account": None,
+            "tenantId": None,
+            "subscription": None,
+            "detail": "已安装 Azure CLI，但尚未登录",
+        }
+    try:
+        data = json.loads(result.stdout or "{}")
+    except ValueError:
+        data = {}
+    user = data.get("user") if isinstance(data.get("user"), dict) else {}
+    return {
+        "installed": True,
+        "loggedIn": True,
+        "account": str(user.get("name") or "") or None,
+        "tenantId": str(data.get("tenantId") or "") or None,
+        "subscription": str(data.get("name") or "") or None,
+        "detail": "已通过 Azure CLI 登录",
+    }
+
+
+def azure_cli_login(timeout: float = 180.0) -> dict[str, Any]:
+    """Run ``az login`` interactively (opens the system browser) and verify token minting."""
+    from .core import AADTokenSource
+
+    az = AADTokenSource.resolve_executable("az")
+    if not az or (az == "az" and shutil.which("az") is None):
+        raise PermanentError("未检测到 Azure CLI，请先安装 Azure CLI（winget install Microsoft.AzureCLI）")
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "check": False,
+        "timeout": timeout,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        result = subprocess.run([az, "login", "--only-show-errors", "-o", "none"], **kwargs)
+    except subprocess.TimeoutExpired as exc:
+        raise RetryableError("Azure CLI 登录超时，请在浏览器中完成登录后重试") from exc
+    except OSError as exc:
+        raise RetryableError(f"无法启动 Azure CLI：{redact_error(str(exc))}") from exc
+    if result.returncode != 0:
+        stderr = (result.stderr or "").strip().splitlines()
+        msg = redact_error(stderr[-1][:180]) if stderr else "登录未完成"
+        raise RetryableError(f"Azure CLI 登录失败：{msg}")
+    AADTokenSource.reset_cache()
+    status = azure_cli_status()
+    token_ok = False
+    token_detail = None
+    try:
+        AADTokenSource({}).get(force_refresh=True)
+        token_ok = True
+    except (PermanentError, RetryableError) as exc:
+        token_detail = redact_error(str(exc))
+    return {
+        **status,
+        "tokenReady": token_ok,
+        "tokenDetail": token_detail,
+    }
+
+
 def test_provider_connection(config: dict[str, Any], name: str) -> dict[str, Any]:
     if name not in PROVIDER_NAMES:
         raise PermanentError(f"unknown provider: {name}")
@@ -1400,7 +1550,13 @@ def test_provider_connection(config: dict[str, Any], name: str) -> dict[str, Any
         except (PermanentError, RetryableError) as exc:
             credential = "missing"
             credential_detail = redact_error(str(exc))
-    reachable, detail = _endpoint_reachable(_provider_probe_url(name, settings))
+    # Fast Transcription's `:transcribe` route is POST-only: Azure answers a GET
+    # with 404, which read as "route missing" on a perfectly healthy resource.
+    # An empty POST without credentials gets 401/400 when the route exists and
+    # still 404 when it does not, so the probe keeps its meaning.
+    reachable, detail = _endpoint_reachable(
+        _provider_probe_url(name, settings),
+        method="POST" if name == "azure_speech" else "GET")
     return {
         "ok": credential == "ok" and reachable,
         "credential": credential,
@@ -2552,6 +2708,9 @@ class QueueControlHandler(BaseHTTPRequestHandler):
         if match:
             self._get_meeting_status(match.group(1))
             return
+        if parsed.path == "/v1/azure/subscriptions":
+            self._json(200, azure_discovery.cli_subscriptions())
+            return
         if parsed.path == "/v1/config":
             with self.server.config_lock:
                 snapshot = public_config(self.server.config)
@@ -2562,6 +2721,9 @@ class QueueControlHandler(BaseHTTPRequestHandler):
             with self.server.config_lock:
                 providers = provider_status(self.server.config)
             self._json(200, {"providers": providers})
+            return
+        if parsed.path == "/v1/auth/azure-cli/status":
+            self._json(200, azure_cli_status())
             return
         if parsed.path == "/v1/models":
             with self.server.config_lock:
@@ -2609,6 +2771,15 @@ class QueueControlHandler(BaseHTTPRequestHandler):
             return
         if parsed.path.startswith("/v1/people/"):
             self._people_route("GET", parsed.path, parsed.query)
+            return
+        if parsed.path == "/v1/live-board/settings":
+            with self.server.config_lock:
+                snapshot = dict(self.server.config)
+            self._json(200, {
+                "live": live_board.live_enabled(snapshot),
+                "screen": live_board.screen_enabled(snapshot),
+                "intervalMinutes": live_board.interval_minutes(snapshot),
+            })
             return
         if parsed.path == "/v1/notes/speakers":
             self._get_note_speakers(parsed.query)
@@ -2689,6 +2860,55 @@ class QueueControlHandler(BaseHTTPRequestHandler):
             return
         self._json(404, {"error": "not_found"})
 
+    def _live_board_post(self, path: str) -> None:
+        """``POST /v1/live-board/audio?stem=&offset=`` (WAV body) and
+        ``POST /v1/live-board/screen?stem=&at=`` (JPEG / PNG body).
+
+        The body stays in memory: audio is written to a temporary file only for
+        the provider call and removed straight after; images never touch disk.
+        """
+        audio = path.endswith("/audio")
+        with self.server.config_lock:
+            snapshot = dict(self.server.config)
+        enabled = (live_board.live_enabled(snapshot) if audio
+                   else live_board.screen_enabled(snapshot))
+        if not enabled:
+            # Refuse before reading: a disabled board never receives content.
+            self.close_connection = True
+            self._json(409, {"error": "live_board_disabled" if audio else "screen_watch_disabled"})
+            return
+        body = self._read_body(live_board.MAX_AUDIO_BYTES if audio else live_board.MAX_IMAGE_BYTES)
+        if body is None:
+            return
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+
+        def first(name: str) -> str:
+            values = query.get(name) or [""]
+            return values[0]
+
+        try:
+            seconds = float(first("offset" if audio else "at") or "0")
+        except ValueError:
+            self._json(400, {"error": "invalid_offset"})
+            return
+        try:
+            if audio:
+                result = live_board.accept_audio(
+                    snapshot, first("stem"), seconds, body,
+                    meta={"title": first("title"), "app": first("app"), "started": first("started")})
+            else:
+                result = live_board.accept_screen(snapshot, first("stem"), seconds, body)
+        except live_board.LiveBoardError as exc:
+            self._json(exc.status, {"error": exc.code})
+            return
+        except Exception as exc:  # noqa: BLE001 - never echo content
+            print(f"live board request failed: {type(exc).__name__}", file=sys.stderr)
+            self._json(500, {"error": "live_board_failed"})
+            return
+        finally:
+            del body
+        self._json(200, result)
+
     def _read_body(self, max_bytes: int = MAX_REQUEST_BODY) -> bytes | None:
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -2723,6 +2943,11 @@ class QueueControlHandler(BaseHTTPRequestHandler):
         people_path = urllib.parse.urlparse(self.path).path
         if people_path.startswith("/v1/people/"):
             self._people_route("POST", people_path, "")
+            return
+        # Live-board audio windows and screen captures are binary bodies far
+        # over the JSON ceiling; they carry their own bounded limits.
+        if people_path in ("/v1/live-board/audio", "/v1/live-board/screen"):
+            self._live_board_post(people_path)
             return
         raw_body = self._read_body()
         if raw_body is None:
@@ -2845,6 +3070,32 @@ class QueueControlHandler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/v1/auth/device-code/(begin|poll|forget)", path)
         if match:
             self._device_code_route(match.group(1), raw_body)
+            return
+        if path == "/v1/auth/azure-cli/login":
+            try:
+                self._json(200, azure_cli_login())
+            except PermanentError as exc:
+                self._json(409, {"error": "azure_cli_missing", "detail": redact_error(str(exc))})
+            except RetryableError as exc:
+                self._json(502, {"error": "azure_cli_login_failed", "detail": redact_error(str(exc))})
+            return
+        if path in ("/v1/azure/subscription", "/v1/azure/discover", "/v1/gateway/discover",
+                    "/v1/connection/apply"):
+            self._connection_route(path, raw_body)
+            return
+        if path == "/v1/auth/azure-cli/verify":
+            from .core import AADTokenSource
+
+            status = azure_cli_status()
+            token_ok = False
+            token_detail = None
+            if status.get("loggedIn"):
+                try:
+                    AADTokenSource({}).get(force_refresh=True)
+                    token_ok = True
+                except (PermanentError, RetryableError) as exc:
+                    token_detail = redact_error(str(exc))
+            self._json(200, {**status, "tokenReady": token_ok, "tokenDetail": token_detail})
             return
         match = re.fullmatch(r"/v1/jobs/(\d+)/ask", path)
         if match:
@@ -3123,6 +3374,71 @@ class QueueControlHandler(BaseHTTPRequestHandler):
         finally:
             db.close()
         self._json(status, body)
+
+    # --- Connection discovery (Azure CLI / gateway), shared with the Mac ----
+
+    def _connection_route(self, path: str, raw_body: bytes) -> None:
+        payload = self._json_body(raw_body) if raw_body else {}
+        if payload is None:
+            return
+        try:
+            if path == "/v1/azure/subscription":
+                self._json(200, azure_discovery.set_subscription(str(payload.get("subscriptionId") or "")))
+            elif path == "/v1/azure/discover":
+                sub = payload.get("subscriptionId")
+                self._json(200, azure_discovery.discover_azure(str(sub) if sub else None))
+            elif path == "/v1/gateway/discover":
+                endpoint = str(payload.get("endpoint") or "")
+                key = payload.get("key")
+                if not isinstance(key, str) or not key.strip():
+                    key = self._stored_gateway_key()
+                models = azure_discovery.gateway_models(endpoint, key)
+                self._json(200, azure_discovery.classify_gateway(endpoint, models))
+            else:
+                self._apply_connection(payload)
+        except ValueError as exc:
+            self._json(400, {"error": "invalid_connection", "detail": redact_error(str(exc))})
+        except PermanentError as exc:
+            self._json(409, {"error": "connection_failed", "detail": redact_error(str(exc))})
+        except RetryableError as exc:
+            self._json(502, {"error": "connection_failed", "detail": redact_error(str(exc))})
+
+    def _stored_gateway_key(self) -> str:
+        from .core import KeychainSecretSource
+
+        with self.server.config_lock:
+            snapshot = dict(self.server.config)
+        for name in ("ai_draft", "litellm_speech", "azure_speech"):
+            settings = snapshot.get(name)
+            if isinstance(settings, dict) and auth_mode(settings, name) == "api_key":
+                try:
+                    return KeychainSecretSource(settings, name).get()
+                except (PermanentError, RetryableError):
+                    continue
+        raise PermanentError("请先填写网关 Key")
+
+    def _apply_connection(self, payload: dict[str, Any]) -> None:
+        if self.server.config_path is None:
+            self._json(409, {"error": "config_not_writable"})
+            return
+        if set(payload) - {"scope", "selections", "key"}:
+            raise ValueError("unknown field in connection apply")
+        update, keyed = azure_discovery.selection_update(
+            str(payload.get("scope") or ""), payload.get("selections") or {})
+        key = payload.get("key")
+        with self.server.config_lock:
+            normalized = apply_config_update(self.server.config_path, update)
+            self.server.config.clear()
+            self.server.config.update(normalized)
+            snapshot = dict(self.server.config)
+        written: list[str] = []
+        if isinstance(key, str) and key.strip():
+            for name in keyed:
+                write_keychain_key(dict(snapshot.get(name) or {}), key.strip())
+                written.append(name)
+        self._json(200, {"updated": True, "keysWritten": written,
+                         "providers": provider_status(snapshot),
+                         "config": public_config(snapshot)})
 
     def _write_provider_key(self, name: str, raw_body: bytes) -> None:
         if name not in PROVIDER_NAMES:

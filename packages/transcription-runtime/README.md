@@ -195,6 +195,9 @@ GET    /v1/people/{name}/voiceprint        legacy full payload; see below — mo
 POST   /v1/people/{name}/voiceprint        write sidecar + frontmatter + footprint block (requires `consent_asserted: true`)
 DELETE /v1/people/{name}/voiceprint        remove sidecar and its note keys
 GET    /v1/people/{name}/footprint         meetings this person spoke in
+GET    /v1/live-board/settings             whether the in-meeting board / screen watch are on (both off by default)
+POST   /v1/live-board/audio?stem=&offset=  one recent audio window (WAV, ≤32 MB) → transcribe, update `<stem>_companion.json` (`live: true`)
+POST   /v1/live-board/screen?stem=&at=     one meeting-window capture (JPEG/PNG, ≤8 MB) → vision model; image kept in memory only
 GET    /v1/providers                       endpoints, models, Keychain key status
 GET    /v1/templates                       meeting templates + configured default
 GET    /v1/note-targets                    note destinations + configured default

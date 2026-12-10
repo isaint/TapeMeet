@@ -32,9 +32,10 @@ from transcription_queue.meeting_journal import (
 )
 from transcription_queue.note_targets import NoteTarget
 from transcription_queue.timed_transcript import stable_meeting_id
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 
 class MarkdownLibraryTests(unittest.TestCase):
@@ -118,7 +119,7 @@ class MarkdownLibraryTests(unittest.TestCase):
         self.assertIn("Connector edit", connector_path.read_text(encoding="utf-8"))
         record = self.journal.meeting_root / "materialization.library.json"
         self.assertTrue(record.is_file())
-        self.assertFalse(Path(json.loads(record.read_text())["note_path"]).is_absolute())
+        self.assertFalse(Path(json.loads(record.read_text(encoding="utf-8"))["note_path"]).is_absolute())
 
     def test_connector_and_library_commit_independently_in_either_order(self):
         seq = self.append("Alpha")
@@ -544,7 +545,7 @@ class MarkdownLibraryTests(unittest.TestCase):
             if event["event_type"] == "final_transcript_segment"
         ]
         self.assertEqual(2, len(events))
-        text = (self.state / "workbench" / result["note_path"]).read_text()
+        text = (self.state / "workbench" / result["note_path"]).read_text(encoding="utf-8")
         self.assertEqual(1, text.count("segment 0"))
         self.assertEqual(1, text.count("segment 1"))
 
@@ -584,7 +585,7 @@ class MarkdownLibraryTests(unittest.TestCase):
         transcript = self.state / "workbench" / result["transcript_asset"]["path"]
         self.assertEqual("recorded earlier\n", transcript.read_text())
         note = self.state / "workbench" / result["note_path"]
-        note.write_text(note.read_text() + "\nmutable edit\n", encoding="utf-8")
+        note.write_text(note.read_text(encoding="utf-8") + "\nmutable edit\n", encoding="utf-8")
         self.assertEqual("recorded earlier\n", transcript.read_text())
 
     def _screenshot(self):
@@ -715,8 +716,8 @@ class MarkdownLibraryTests(unittest.TestCase):
             note_path="Meetings/range.md",
         )
         for text in (
-            (self.state / "workbench" / canonical["note_path"]).read_text(),
-            Path(connector["note_path"]).read_text(),
+            (self.state / "workbench" / canonical["note_path"]).read_text(encoding="utf-8"),
+            Path(connector["note_path"]).read_text(encoding="utf-8"),
         ):
             self.assertIn("`00:00:12–00:00:34`", text)
 
@@ -1037,7 +1038,7 @@ class MarkdownLibraryControlAPITests(unittest.TestCase):
         def concurrent_edit(*args, **kwargs):
             copied = original_copy(*args, **kwargs)
             canonical.write_text(
-                canonical.read_text() + "\nconcurrent canonical edit\n",
+                canonical.read_text(encoding="utf-8") + "\nconcurrent canonical edit\n",
                 encoding="utf-8",
             )
             return copied
@@ -1057,7 +1058,7 @@ class MarkdownLibraryControlAPITests(unittest.TestCase):
         self.assertEqual(409, status)
         self.assertEqual("document_publish_conflict", body["error"])
         self.assertFalse(destination.exists())
-        self.assertIn("concurrent canonical edit", canonical.read_text())
+        self.assertIn("concurrent canonical edit", canonical.read_text(encoding="utf-8"))
 
     def test_edit_during_atomic_publish_is_checked_immediately_before_replace(self):
         connector = self.root / "atomic-race-connector"
@@ -1071,7 +1072,7 @@ class MarkdownLibraryControlAPITests(unittest.TestCase):
         destination = connector / result["path"]
         canonical = self.state / "workbench" / relative
         canonical.write_text(
-            canonical.read_text() + "\nnew canonical revision\n",
+            canonical.read_text(encoding="utf-8") + "\nnew canonical revision\n",
             encoding="utf-8",
         )
         digest = markdown_library._sha256_path
@@ -1096,7 +1097,7 @@ class MarkdownLibraryControlAPITests(unittest.TestCase):
 
         self.assertEqual(409, status)
         self.assertEqual("document_publish_conflict", body["error"])
-        self.assertEqual("edit during atomic write", destination.read_text())
+        self.assertEqual("edit during atomic write", destination.read_text(encoding="utf-8"))
 
     def test_publish_never_overwrites_the_materializers_managed_note(self):
         connector = self.root / "connector"
@@ -1264,7 +1265,7 @@ class MarkdownLibraryControlAPITests(unittest.TestCase):
         first_note = self.state / "workbench" / first
         first_note.write_text(
             "\n".join(
-                line for line in first_note.read_text().splitlines()
+                line for line in first_note.read_text(encoding="utf-8").splitlines()
                 if name not in line
             )
             + "\n",
@@ -1282,7 +1283,7 @@ class MarkdownLibraryControlAPITests(unittest.TestCase):
         second_note = self.state / "workbench" / second
         second_note.write_text(
             "\n".join(
-                line for line in second_note.read_text().splitlines()
+                line for line in second_note.read_text(encoding="utf-8").splitlines()
                 if name not in line
             )
             + "\n",
@@ -1323,7 +1324,7 @@ class MarkdownLibraryControlAPITests(unittest.TestCase):
         note = self.state / "workbench" / relative
         note.write_text(
             "\n".join(
-                line for line in note.read_text().splitlines()
+                line for line in note.read_text(encoding="utf-8").splitlines()
                 if metadata["name"] not in line
             )
             + "\n",
@@ -1436,7 +1437,7 @@ class MarkdownLibraryControlAPITests(unittest.TestCase):
         )
         canonical = self.state / "workbench" / materialized["note_path"]
         canonical.write_text(
-            canonical.read_text() + "\nMUTABLE CANONICAL NOTE\n",
+            canonical.read_text(encoding="utf-8") + "\nMUTABLE CANONICAL NOTE\n",
             encoding="utf-8",
         )
         db = QueueDB(self.db_path)

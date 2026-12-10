@@ -188,7 +188,7 @@ public class WatchdogParityTests
 
     [Fact]
     public void Start_confirmations_match_the_table() =>
-        Assert.Equal(Documented("START_CONFIRMATIONS"), WatchdogPolicy.StartConfirmations);
+        Assert.Equal(WatchdogPolicy.StartConfirmations, Documented("START_CONFIRMATIONS"));
 
     [Fact]
     public void Redetect_cooldown_matches_the_table() =>
@@ -204,11 +204,11 @@ public class WatchdogParityTests
 
     [Fact]
     public void Silence_threshold_matches_the_table() =>
-        Assert.Equal(Documented("SILENCE_THRESHOLD_DBFS"), WatchdogPolicy.SilenceThresholdDbfs);
+        Assert.Equal(WatchdogPolicy.SilenceThresholdDbfs, Documented("SILENCE_THRESHOLD_DBFS"));
 
     [Fact]
     public void Speech_threshold_matches_the_table() =>
-        Assert.Equal(Documented("SPEECH_THRESHOLD_DBFS"), WatchdogPolicy.SpeechThresholdDbfs);
+        Assert.Equal(WatchdogPolicy.SpeechThresholdDbfs, Documented("SPEECH_THRESHOLD_DBFS"));
 
     [Fact]
     public void Silence_warning_window_matches_the_table() =>

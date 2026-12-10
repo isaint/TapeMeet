@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -163,6 +164,7 @@ class BackupFirstTests(MigrationFixture):
         self.assertTrue(backup.is_file())
         self.assertEqual(backup.read_bytes(), original)
 
+    @unittest.skipIf(os.name == "nt", "POSIX mode bits are not authoritative on Windows")
     def test_backup_is_owner_only(self):
         self.seed()
         report = self.migrate()

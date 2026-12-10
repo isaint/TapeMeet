@@ -7,6 +7,12 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>AIMeet</AssemblyName>
+    <Product>AIMeet</Product>
+    <AssemblyTitle>AIMeet</AssemblyTitle>
+    <Company>AIMeet</Company>
+    <ApplicationIcon>aime.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />

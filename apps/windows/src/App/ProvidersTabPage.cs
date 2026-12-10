@@ -2,55 +2,196 @@ namespace AIMeetings.App;
 
 /// <summary>
 /// Administration for the transcription and drafting backends: which one is active, where
-/// it lives, which model it uses, and — the part that has no other home on Windows — the
-/// API keys, which are written into Credential Manager by the queue and never stored in
-/// this app's settings file.
+/// it lives, which model it uses, API keys (stored in Windows Credential Manager), and
+/// one-click Azure CLI authentication (az login + automatic AAD switch + token verification).
+/// Explicitly DPI-scaled for 100%–200% displays.
 /// </summary>
-public sealed class ProvidersTabPage : TabPage
+public sealed class ProvidersTabPage : UserControl
 {
     private readonly QueueControlClient _queue;
+    private readonly float _s;
+    private int Px(int logical) => BrandTheme.S(_s, logical);
+    private Size Sz(int w, int h) => BrandTheme.Sz(_s, w, h);
+    private Padding Pad(int l, int t, int r, int b) => BrandTheme.Pad(_s, l, t, r, b);
+
+    private readonly RoundedCardPanel _cliCard = new()
+    {
+        Dock = DockStyle.Fill,
+        FillColor = BrandTheme.SurfaceAlt,
+        BorderColor = BrandTheme.Border,
+        CornerRadius = 10
+    };
+    private readonly StatusPill _cliPill = new() { Text = "检测 Azure CLI…" };
+    private readonly Label _cliAccountLabel = new()
+    {
+        AutoEllipsis = true,
+        ForeColor = BrandTheme.TextSecondary,
+        BackColor = BrandTheme.SurfaceAlt
+    };
+    private readonly PillButton _cliAuthBtn;
+    private readonly PillButton _cliSwitchBtn;
+
     private readonly ListView _list = new()
     {
-        Left = 12,
-        Top = 12,
-        Width = 700,
-        Height = 190,
+        Dock = DockStyle.Fill,
         View = View.Details,
         FullRowSelect = true,
         MultiSelect = false,
-        HideSelection = false
+        HideSelection = false,
+        BorderStyle = BorderStyle.FixedSingle,
+        BackColor = BrandTheme.Surface
     };
-    private readonly TextBox _endpoint = new() { Left = 110, Top = 240, Width = 602 };
-    private readonly ComboBox _model = new() { Left = 110, Top = 272, Width = 380 };
-    private readonly ComboBox _auth = new() { Left = 110, Top = 304, Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly Button _save = new() { Text = "Save", Left = 110, Top = 340, Width = 96 };
-    private readonly Button _test = new() { Text = "Test connection", Left = 214, Top = 340, Width = 130 };
-    private readonly Button _setKey = new() { Text = "Set key…", Left = 352, Top = 340, Width = 100 };
-    private readonly Button _clearKey = new() { Text = "Remove key", Left = 460, Top = 340, Width = 110 };
-    private readonly Button _refresh = new() { Text = "Refresh", Left = 616, Top = 340, Width = 96 };
-    private readonly Label _status = new() { Left = 12, Top = 380, Width = 700, Height = 56, ForeColor = SystemColors.GrayText };
+    private readonly TextBox _endpoint = new() { Dock = DockStyle.Fill };
+    private readonly ComboBox _model = new() { Dock = DockStyle.Fill };
+    private readonly ComboBox _auth = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly CheckBox _enabled = new() { Text = "启用 AI 会议总结与一图流画板", AutoSize = true, Visible = false, BackColor = BrandTheme.Surface };
+    private readonly PillButton _save;
+    private readonly PillButton _test;
+    private readonly PillButton _setKey;
+    private readonly PillButton _clearKey;
+    private readonly PillButton _refresh;
+    private readonly Label _status = new()
+    {
+        Dock = DockStyle.Fill,
+        ForeColor = BrandTheme.TextSecondary,
+        BackColor = BrandTheme.Surface,
+        Font = BrandTheme.UiFont(8.5f)
+    };
 
     private IReadOnlyList<ProviderInfo> _providers = [];
     private ModelCatalogue? _models;
+    private AzureCliAuthStatus? _cliStatus;
 
-    public ProvidersTabPage(QueueControlClient queue) : base("AI & Keys")
+    public ProvidersTabPage(QueueControlClient queue, float? scale = null)
     {
         _queue = queue;
-        Padding = new Padding(12);
-        _list.Columns.Add("Provider", 150);
-        _list.Columns.Add("Use", 60);
-        _list.Columns.Add("Auth", 80);
-        _list.Columns.Add("Credential", 220);
-        _list.Columns.Add("Model", 170);
-        _auth.Items.AddRange(["Azure AD token", "API key"]);
-        Controls.AddRange([
-            _list,
-            new Label { Text = "Endpoint", Left = 12, Top = 243, Width = 92 }, _endpoint,
-            new Label { Text = "Model", Left = 12, Top = 275, Width = 92 }, _model,
-            new Label { Text = "Authentication", Left = 12, Top = 307, Width = 92 }, _auth,
-            _save, _test, _setKey, _clearKey, _refresh, _status
-        ]);
+        AutoScaleMode = AutoScaleMode.None;
+        _s = scale ?? BrandTheme.ScaleFactor(this);
+
+        BackColor = BrandTheme.Surface;
+        Font = BrandTheme.UiFont(9f);
+
+        _cliAuthBtn = new PillButton { Text = "Azure CLI 一键认证", Variant = PillButtonVariant.Primary, Size = Sz(148, 32), Font = BrandTheme.UiFont(8.5f, FontStyle.Bold) };
+        _cliSwitchBtn = new PillButton { Text = "切换账号", Variant = PillButtonVariant.Secondary, Size = Sz(84, 32), Font = BrandTheme.UiFont(8.5f) };
+
+        _save = new PillButton { Text = "保存配置", Variant = PillButtonVariant.Primary, Size = Sz(92, 34) };
+        _test = new PillButton { Text = "测试连接", Variant = PillButtonVariant.Secondary, Size = Sz(92, 34) };
+        _setKey = new PillButton { Text = "设置 Key…", Variant = PillButtonVariant.Secondary, Size = Sz(92, 34) };
+        _clearKey = new PillButton { Text = "清除 Key", Variant = PillButtonVariant.Secondary, Size = Sz(88, 34) };
+        _refresh = new PillButton { Text = "刷新", Variant = PillButtonVariant.Ghost, Size = Sz(64, 34) };
+
+        _list.Columns.Add("服务", Px(142));
+        _list.Columns.Add("状态", Px(58));
+        _list.Columns.Add("认证", Px(82));
+        _list.Columns.Add("凭据", Px(136));
+        _list.Columns.Add("模型", Px(200));
+        _auth.Items.AddRange(["Azure CLI（AAD 免 Key 令牌）", "API Key（凭据管理器）"]);
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 5,
+            BackColor = BrandTheme.Surface
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(76)));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(46)));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(44)));
+
+        // Row 0: Azure CLI One-Click Auth Card
+        _cliCard.Margin = Pad(0, 0, 0, 10);
+        _cliCard.Padding = Pad(14, 10, 14, 10);
+        var cliGrid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = BrandTheme.SurfaceAlt
+        };
+        cliGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        cliGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var cliInfo = new Panel { Dock = DockStyle.Fill, BackColor = BrandTheme.SurfaceAlt };
+        _cliPill.Location = BrandTheme.Pt(_s, 0, 0);
+        _cliPill.Size = Sz(142, 24);
+        _cliPill.Font = BrandTheme.UiFont(8f, FontStyle.Bold);
+        _cliAccountLabel.Location = BrandTheme.Pt(_s, 0, 27);
+        _cliAccountLabel.Size = Sz(360, 20);
+        _cliAccountLabel.Font = BrandTheme.UiFont(8.5f);
+        _cliAccountLabel.Text = "正在检查本机 Azure CLI 登录状态…";
+        cliInfo.Controls.AddRange([_cliPill, _cliAccountLabel]);
+
+        var cliBtns = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Anchor = AnchorStyles.Right,
+            BackColor = BrandTheme.SurfaceAlt,
+            Padding = Pad(0, 6, 0, 0)
+        };
+        _cliAuthBtn.Margin = Pad(0, 0, 6, 0);
+        cliBtns.Controls.AddRange([_cliAuthBtn, _cliSwitchBtn]);
+        cliGrid.Controls.Add(cliInfo, 0, 0);
+        cliGrid.Controls.Add(cliBtns, 1, 0);
+        _cliCard.Controls.Add(cliGrid);
+        layout.Controls.Add(_cliCard, 0, 0);
+
+        // Row 1: Provider table
+        layout.Controls.Add(_list, 0, 1);
+
+        // Row 2: Selected provider form
+        var fields = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            ColumnCount = 2,
+            RowCount = 4,
+            Padding = Pad(0, 10, 0, 4),
+            BackColor = BrandTheme.Surface
+        };
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(88)));
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        fields.Controls.Add(FieldLabel("接口地址"), 0, 0);
+        fields.Controls.Add(_endpoint, 1, 0);
+        fields.Controls.Add(FieldLabel("模型名称"), 0, 1);
+        fields.Controls.Add(_model, 1, 1);
+        fields.Controls.Add(FieldLabel("认证方式"), 0, 2);
+        fields.Controls.Add(_auth, 1, 2);
+        fields.Controls.Add(new Panel { Height = Px(24), BackColor = BrandTheme.Surface }, 0, 3);
+        _enabled.Margin = Pad(0, 4, 0, 0);
+        fields.Controls.Add(_enabled, 1, 3);
+        layout.Controls.Add(fields, 0, 2);
+
+        // Row 3: Action bar
+        var bar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = Pad(0, 6, 0, 0),
+            BackColor = BrandTheme.Surface
+        };
+        foreach (var b in new[] { _save, _test, _setKey, _clearKey, _refresh })
+        {
+            b.Font = BrandTheme.UiFont(8.5f, b == _save ? FontStyle.Bold : FontStyle.Regular);
+            b.Margin = Pad(0, 0, 8, 0);
+            bar.Controls.Add(b);
+        }
+        layout.Controls.Add(bar, 0, 3);
+
+        // Row 4: Status line
+        layout.Controls.Add(_status, 0, 4);
+
+        Controls.Add(layout);
+
         _list.SelectedIndexChanged += (_, _) => ShowSelection();
+        _cliAuthBtn.Click += async (_, _) => await RunAsync(() => AzureCliOneClickAuthAsync(forceInteractiveLogin: false));
+        _cliSwitchBtn.Click += async (_, _) => await RunAsync(() => AzureCliOneClickAuthAsync(forceInteractiveLogin: true));
         _save.Click += async (_, _) => await RunAsync(SaveAsync);
         _test.Click += async (_, _) => await RunAsync(TestAsync);
         _setKey.Click += async (_, _) => await RunAsync(SetKeyAsync);
@@ -58,6 +199,24 @@ public sealed class ProvidersTabPage : TabPage
         _refresh.Click += async (_, _) => await RunAsync(ReloadAsync);
         _ = RunAsync(ReloadAsync);
     }
+
+    private static string FormatCredential(ProviderInfo provider) => provider.Auth switch
+    {
+        ProviderAuth.ApiKey when provider.Key is { Present: true } => "已存凭据管理器",
+        ProviderAuth.ApiKey when provider.Key is { Configured: false } => "未配置凭据槽",
+        ProviderAuth.ApiKey => "未保存 Key",
+        _ => provider.AadConfigured ? "Azure CLI 令牌" : "未配置令牌命令"
+    };
+
+    private Label FieldLabel(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        Anchor = AnchorStyles.Left,
+        ForeColor = BrandTheme.TextSecondary,
+        BackColor = BrandTheme.Surface,
+        Margin = Pad(0, 6, 8, 6)
+    };
 
     private ProviderInfo? Selected => _list.SelectedItems.Count == 0 ? null : _providers.ElementAtOrDefault(_list.SelectedItems[0].Index);
 
@@ -71,9 +230,9 @@ public sealed class ProvidersTabPage : TabPage
         {
             _list.Items.Add(new ListViewItem([
                 provider.Name,
-                provider.Active ? "active" : "",
-                provider.UsesKey ? "API key" : "Azure AD",
-                provider.CredentialSummary,
+                provider.Active ? "启用" : "",
+                provider.UsesKey ? "API Key" : "Azure CLI",
+                FormatCredential(provider),
                 provider.Model
             ]));
         }
@@ -81,15 +240,119 @@ public sealed class ProvidersTabPage : TabPage
         var index = selectedName is null ? 0 : Math.Max(0, _providers.ToList().FindIndex(p => p.Name == selectedName));
         if (_list.Items.Count > index) _list.Items[index].Selected = true;
         ShowSelection();
+        await RefreshAzureCliStatusAsync().ConfigureAwait(true);
         await LoadModelsAsync().ConfigureAwait(true);
-        Report("Loaded " + _providers.Count + " provider(s).");
+        Report($"已加载 {_providers.Count} 个服务配置。可直接点击上方「Azure CLI 一键认证」免 Key 认证，或手动填写网关与 API Key。");
+    }
+
+    private async Task RefreshAzureCliStatusAsync()
+    {
+        try
+        {
+            _cliStatus = await _queue.GetAzureCliStatusAsync().ConfigureAwait(true);
+        }
+        catch (QueueApiException)
+        {
+            _cliStatus = null;
+        }
+        UpdateAzureCliBanner();
+    }
+
+    private void UpdateAzureCliBanner()
+    {
+        if (_cliStatus is null)
+        {
+            _cliPill.Text = "Azure CLI 未知";
+            _cliPill.PillBackColor = BrandTheme.Surface;
+            _cliPill.PillForeColor = BrandTheme.TextSecondary;
+            _cliPill.DotColor = BrandTheme.TextMuted;
+            _cliAccountLabel.Text = "无法查询本机 Azure CLI 状态，请确认转写引擎运行正常。";
+            _cliSwitchBtn.Visible = false;
+        }
+        else if (!_cliStatus.Installed)
+        {
+            _cliPill.Text = "未安装 Azure CLI";
+            _cliPill.PillBackColor = BrandTheme.WarningSoft;
+            _cliPill.PillForeColor = BrandTheme.Warning;
+            _cliPill.DotColor = BrandTheme.Warning;
+            _cliAccountLabel.Text = "请先安装 Azure CLI（winget install Microsoft.AzureCLI），或改用 API Key。";
+            _cliAuthBtn.Text = "重新检测 CLI";
+            _cliSwitchBtn.Visible = false;
+        }
+        else if (!_cliStatus.LoggedIn)
+        {
+            _cliPill.Text = "Azure CLI 未登录";
+            _cliPill.PillBackColor = BrandTheme.BrandBlueSoft;
+            _cliPill.PillForeColor = BrandTheme.BrandBlue;
+            _cliPill.DotColor = BrandTheme.BrandBlue;
+            _cliAccountLabel.Text = "点击「Azure CLI 一键认证」将拉起浏览器登录并自动为当前服务启用 AAD 令牌。";
+            _cliAuthBtn.Text = "Azure CLI 一键认证";
+            _cliSwitchBtn.Visible = false;
+        }
+        else
+        {
+            _cliPill.Text = _cliStatus.TokenReady ? "Azure CLI 已认证" : "Azure CLI 已登录";
+            _cliPill.PillBackColor = BrandTheme.SuccessSoft;
+            _cliPill.PillForeColor = BrandTheme.SuccessText;
+            _cliPill.DotColor = BrandTheme.Success;
+            var acct = string.IsNullOrWhiteSpace(_cliStatus.Account) ? "已登录账号" : _cliStatus.Account;
+            var sub = string.IsNullOrWhiteSpace(_cliStatus.Subscription) ? "" : $" · {_cliStatus.Subscription}";
+            _cliAccountLabel.Text = $"{acct}{sub}";
+            _cliAuthBtn.Text = "一键启用 CLI 认证";
+            _cliSwitchBtn.Visible = true;
+        }
+        _cliPill.Invalidate();
     }
 
     /// <summary>
-    /// Populate the model picker from the gateway catalogue. A failure here is not an
-    /// error worth interrupting anyone with — the catalogue only exists for LiteLLM, and a
-    /// model can always be typed by hand — so it degrades to a free-text box.
+    /// One-click Azure CLI authentication flow:
+    /// 1. Check current az CLI login (or run interactive az login in browser when not logged in / switching account).
+    /// 2. Verify Cognitive Services access token minting right away.
+    /// 3. Switch the currently selected provider (default azure_speech) to auth_mode="aad" automatically.
     /// </summary>
+    private async Task AzureCliOneClickAuthAsync(bool forceInteractiveLogin)
+    {
+        var target = Selected?.Name ?? "azure_speech";
+        Report(forceInteractiveLogin
+            ? "正在打开浏览器进行 Azure CLI 登录，请在浏览器中完成授权…"
+            : "正在验证本机 Azure CLI 认证与令牌…");
+
+        var status = forceInteractiveLogin
+            ? await _queue.LoginAzureCliAsync().ConfigureAwait(true)
+            : await _queue.VerifyAzureCliAsync().ConfigureAwait(true);
+
+        if (!forceInteractiveLogin && status.Installed && (!status.LoggedIn || !status.TokenReady))
+        {
+            Report("本机 Azure CLI 未登录或会话已过期，正在打开浏览器拉起 az login…");
+            status = await _queue.LoginAzureCliAsync().ConfigureAwait(true);
+        }
+
+        _cliStatus = status;
+        UpdateAzureCliBanner();
+
+        if (!status.Installed)
+        {
+            Report("未检测到 Azure CLI。请运行 winget install Microsoft.AzureCLI 后再试。");
+            return;
+        }
+        if (!status.LoggedIn || !status.TokenReady)
+        {
+            Report("Azure CLI 令牌获取失败：" + (status.TokenDetail ?? status.Detail ?? "请重试登录"));
+            return;
+        }
+
+        // Automatically configure the selected provider to use Azure CLI AAD tokens.
+        await _queue.UpdateConfigAsync(new Dictionary<string, object?>
+        {
+            [target] = new Dictionary<string, object?> { ["auth_mode"] = "aad" }
+        }).ConfigureAwait(true);
+
+        await ReloadAsync().ConfigureAwait(true);
+        _cliStatus = status;
+        UpdateAzureCliBanner();
+        Report($"✓ Azure CLI 一键认证成功（{status.Account}），已验证令牌并将 {target} 设为 Azure CLI 认证。");
+    }
+
     private async Task LoadModelsAsync()
     {
         try { _models = await _queue.ListModelsAsync().ConfigureAwait(true); }
@@ -103,53 +366,55 @@ public sealed class ProvidersTabPage : TabPage
         var enabled = provider is not null;
         _endpoint.Enabled = _model.Enabled = _auth.Enabled = _save.Enabled = _test.Enabled = enabled;
         _setKey.Enabled = _clearKey.Enabled = provider?.UsesKey == true;
+        _enabled.Visible = provider?.Name == "ai_draft";
+        _enabled.Enabled = provider?.Name == "ai_draft";
         if (provider is null) return;
         _endpoint.Text = provider.Endpoint;
         _auth.SelectedIndex = provider.UsesKey ? 1 : 0;
+        _enabled.Checked = provider.Active;
         _model.Items.Clear();
         var catalogue = provider.Kind == "ai_draft" ? _models?.Text : _models?.Transcription;
         if (catalogue is { Count: > 0 }) _model.Items.AddRange([.. catalogue]);
         _model.Text = provider.Model;
-        // Azure Speech direct has no model; through an OpenAI-compatible gateway the model
-        // (e.g. mai-transcribe-2.5) selects the route, so the field stays editable.
     }
 
     private async Task SaveAsync()
     {
-        var provider = Selected ?? throw new InvalidOperationException("Select a provider first.");
+        var provider = Selected ?? throw new InvalidOperationException("请先选中一个服务。");
         var section = new Dictionary<string, object?>
         {
             ["endpoint"] = _endpoint.Text.Trim(),
             ["auth_mode"] = _auth.SelectedIndex == 1 ? "api_key" : "aad"
         };
-        if (!string.IsNullOrWhiteSpace(_model.Text))
+        if (provider.Name == "ai_draft") section["enabled"] = _enabled.Checked;
+        var model = _model.Text.Trim();
+        if (provider.Name == "azure_speech")
         {
-            // Azure OpenAI routes on the deployment name; the others route on the model.
-            // Sending only `model` there leaves requests pointed at the previous deployment.
-            section[provider.Name == "aoai_transcription" ? "deployment" : "model"] = _model.Text.Trim();
-            if (provider.Name == "aoai_transcription") section["model"] = _model.Text.Trim();
+            section["model"] = model;
+        }
+        else if (!string.IsNullOrWhiteSpace(model))
+        {
+            section[provider.Name == "aoai_transcription" ? "deployment" : "model"] = model;
+            if (provider.Name == "aoai_transcription") section["model"] = model;
         }
         await _queue.UpdateConfigAsync(new Dictionary<string, object?> { [provider.Name] = section }).ConfigureAwait(true);
         await ReloadAsync().ConfigureAwait(true);
-        Report($"Saved {provider.Name}.");
+        Report($"已保存 {provider.Name}。");
     }
 
     private async Task TestAsync()
     {
-        var provider = Selected ?? throw new InvalidOperationException("Select a provider first.");
-        Report($"Testing {provider.Name}…");
+        var provider = Selected ?? throw new InvalidOperationException("请先选中一个服务。");
+        Report($"正在测试 {provider.Name} 连接…");
         var result = await _queue.TestProviderAsync(provider.Name).ConfigureAwait(true);
         Report(result.Summary);
     }
 
     private async Task SetKeyAsync()
     {
-        var provider = Selected ?? throw new InvalidOperationException("Select a provider first.");
+        var provider = Selected ?? throw new InvalidOperationException("请先选中一个服务。");
         using var prompt = new SecretPromptForm(provider.Name);
         if (prompt.ShowDialog(this) != DialogResult.OK) return;
-        // A provider that has never held a key has nowhere to put one. Naming the
-        // Credential Manager entry here means "Set key" works on a fresh install instead
-        // of failing with a message about fields the user has never seen.
         if (provider.Key is not { Configured: true })
         {
             await _queue.UpdateConfigAsync(new Dictionary<string, object?>
@@ -163,16 +428,16 @@ public sealed class ProvidersTabPage : TabPage
         }
         await _queue.WriteProviderKeyAsync(provider.Name, prompt.Secret).ConfigureAwait(true);
         await ReloadAsync().ConfigureAwait(true);
-        Report($"Key stored for {provider.Name} in Windows Credential Manager.");
+        Report($"已将 {provider.Name} 的 Key 存入 Windows 凭据管理器。");
     }
 
     private async Task ClearKeyAsync()
     {
-        var provider = Selected ?? throw new InvalidOperationException("Select a provider first.");
-        if (MessageBox.Show($"Remove the stored key for {provider.Name}?", "Remove key", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        var provider = Selected ?? throw new InvalidOperationException("请先选中一个服务。");
+        if (MessageBox.Show(this, $"确认移除 {provider.Name} 已保存的 Key？", "移除 Key", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         var removed = await _queue.DeleteProviderKeyAsync(provider.Name).ConfigureAwait(true);
         await ReloadAsync().ConfigureAwait(true);
-        Report(removed ? $"Key removed for {provider.Name}." : $"No key was stored for {provider.Name}.");
+        Report(removed ? $"已移除 {provider.Name} 的 Key。" : $"{provider.Name} 尚未保存 Key。");
     }
 
     private async Task RunAsync(Func<Task> action)
@@ -186,7 +451,7 @@ public sealed class ProvidersTabPage : TabPage
 
     private void SetBusy(bool busy)
     {
-        foreach (var button in new[] { _save, _test, _setKey, _clearKey, _refresh }) button.Enabled = !busy;
+        foreach (var button in new[] { _cliAuthBtn, _cliSwitchBtn, _save, _test, _setKey, _clearKey, _refresh }) button.Enabled = !busy;
         if (!busy) ShowSelection();
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
     }
@@ -194,33 +459,39 @@ public sealed class ProvidersTabPage : TabPage
     private void Report(string message) => _status.Text = message;
 }
 
-/// <summary>
-/// Collects an API key without echoing it and without leaving it anywhere. Deliberately a
-/// dialog rather than a field on the tab: a masked textbox sitting in a settings window
-/// invites the key being pasted, forgotten, and saved with everything else.
-/// </summary>
 internal sealed class SecretPromptForm : Form
 {
-    private readonly TextBox _secret = new() { Left = 16, Top = 48, Width = 420, UseSystemPasswordChar = true };
+    private readonly TextBox _secret;
 
     public SecretPromptForm(string provider)
     {
-        Text = $"API key for {provider}";
-        Width = 480;
-        Height = 170;
+        AutoScaleMode = AutoScaleMode.None;
+        var s = BrandTheme.ScaleFactor(this);
+
+        Font = BrandTheme.UiFont(9.5f);
+        Text = $"设置 {provider} 的 API Key";
+        ClientSize = BrandTheme.Sz(s, 460, 148);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
         MaximizeBox = false;
-        var ok = new Button { Text = "Store", Left = 260, Top = 88, Width = 84, DialogResult = DialogResult.OK };
-        var cancel = new Button { Text = "Cancel", Left = 352, Top = 88, Width = 84, DialogResult = DialogResult.Cancel };
-        ok.Click += (_, _) => { if (_secret.Text.Trim().Length == 0) DialogResult = DialogResult.None; };
+        BackColor = BrandTheme.Surface;
+        HandleCreated += (_, _) => BrandTheme.ApplyWindowChrome(this, BrandTheme.Surface);
+
+        _secret = new TextBox { Location = BrandTheme.Pt(s, 20, 50), Width = BrandTheme.S(s, 420), UseSystemPasswordChar = true };
+        var ok = new PillButton { Text = "保存 Key", Variant = PillButtonVariant.Primary, Location = BrandTheme.Pt(s, 260, 96), Size = BrandTheme.Sz(s, 92, 34), Font = BrandTheme.UiFont(9f, FontStyle.Bold) };
+        var cancel = new PillButton { Text = "取消", Variant = PillButtonVariant.Secondary, Location = BrandTheme.Pt(s, 360, 96), Size = BrandTheme.Sz(s, 80, 34), Font = BrandTheme.UiFont(9f) };
+        ok.Click += (_, _) =>
+        {
+            if (_secret.Text.Trim().Length == 0) return;
+            DialogResult = DialogResult.OK;
+            Close();
+        };
+        cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
         Controls.AddRange([
-            new Label { Text = "The key is written to Windows Credential Manager by the transcription engine.", Left = 16, Top = 16, Width = 430 },
+            new Label { Text = "Key 将安全存入 Windows 凭据管理器，不会写入配置文件：", Location = BrandTheme.Pt(s, 20, 20), AutoSize = true, ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface },
             _secret, ok, cancel
         ]);
-        AcceptButton = ok;
-        CancelButton = cancel;
     }
 
     public string Secret => _secret.Text.Trim();

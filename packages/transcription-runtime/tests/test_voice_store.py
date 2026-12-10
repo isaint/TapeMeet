@@ -280,6 +280,7 @@ class VoiceStoreTests(StoreFixture):
         self.assertFalse(store.path_for(PERSON).is_relative_to(vault))
         self.assertEqual(list(vault.rglob("*")), [])
 
+    @unittest.skipIf(os.name == "nt", "POSIX mode bits are not authoritative on Windows")
     def test_permissions_are_owner_only(self):
         store = self.store()
         store.put(PERSON, self.record())
@@ -400,6 +401,7 @@ class VoiceStoreTests(StoreFixture):
             fresh.get(PERSON)
 
 
+@unittest.skipUnless(voice_crypto.available(), "no vetted AEAD backend on this platform")
 class RefusalDiagnosisTests(StoreFixture):
     """The refusals that no test reached, and the one it reached by accident.
 
@@ -426,6 +428,9 @@ class RefusalDiagnosisTests(StoreFixture):
     """
 
     NOT_ROOT = os.geteuid() != 0 if hasattr(os, "geteuid") else True
+    #: On Windows chmod only sets the read-only attribute, which denies neither
+    #: reading, listing nor unlinking, so the refusals below cannot be staged.
+    CHMOD_DENIES = os.name != "nt"
 
     def seal_raw(self, plaintext: bytes, person_id=PERSON) -> Path:
         """Write a record whose *ciphertext is valid* but whose contents are not.
@@ -490,6 +495,7 @@ class RefusalDiagnosisTests(StoreFixture):
             self.store().get(PERSON)
 
     @unittest.skipUnless(NOT_ROOT, "root ignores the permission bits under test")
+    @unittest.skipUnless(CHMOD_DENIES, "chmod cannot deny access on Windows")
     def test_an_unreadable_record_is_an_error_not_an_absence(self):
         """`get` returns None for a missing record, so an unreadable one must
         not take that path: 'never enrolled' and 'cannot be read' differ."""
@@ -501,6 +507,7 @@ class RefusalDiagnosisTests(StoreFixture):
             store.get(PERSON)
 
     @unittest.skipUnless(NOT_ROOT, "root ignores the permission bits under test")
+    @unittest.skipUnless(CHMOD_DENIES, "chmod cannot deny access on Windows")
     def test_an_unlistable_store_is_an_error_not_an_empty_store(self):
         """Same distinction for enumeration, where the empty answer is worse:
         it reads as 'nobody is enrolled' and invites a re-enrolment that would
@@ -564,6 +571,7 @@ class RefusalDiagnosisTests(StoreFixture):
         )
 
     @unittest.skipUnless(NOT_ROOT, "root ignores the permission bits under test")
+    @unittest.skipUnless(CHMOD_DENIES, "chmod cannot deny access on Windows")
     def test_a_failed_delete_reports_failure_rather_than_success(self):
         """`delete` returns False for 'there was nothing to remove'. A refused
         unlink must not borrow that answer: the caller would believe a

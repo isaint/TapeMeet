@@ -364,6 +364,11 @@ class DeviceCodeEndpointTests(unittest.TestCase):
             },
         }
         (root / "vault").mkdir(parents=True)
+        # The routes build their own token source, and without a backend it
+        # falls back to the OS credential store: `forget` would delete from the
+        # developer's real one.
+        self.enterContext(mock.patch.object(
+            dc, "default_key_backend", return_value=_MemoryBackend()))
         self.server, self.thread = start_control_server(config, db_path)
         self.addCleanup(self._stop)
         self.port = self.server.server_address[1]

@@ -149,7 +149,11 @@ def _back_up(candidates: list[dict[str, Any]], vault_root: Path,
         used.add(name)
         target = directory / name
         try:
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            # O_BINARY: a Windows text-mode descriptor would write every 0x0A
+            # as 0x0D 0x0A, and the read-back check below would then refuse
+            # every backup.
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                         | getattr(os, "O_BINARY", 0), 0o600)
             try:
                 os.write(fd, original)
                 os.fsync(fd)

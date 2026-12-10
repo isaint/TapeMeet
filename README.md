@@ -1,4 +1,4 @@
-# AIME 公开版（AI Meeting Assistant）
+# AIMeet 公开版（AI Meeting Assistant，原名 AIME）
 
 开源、跨平台（macOS + Windows）的本地会议录音、实时双语字幕、共享屏幕解读、说话人分离转写与 AI 会议纪要工具。
 
@@ -9,7 +9,7 @@
 | 目录 | 说明 | 构建环境 |
 |---|---|---|
 | `apps/recorder` | **macOS 菜单栏应用**（Swift / SwiftUI / ScreenCaptureKit / WebRTC AEC3） | macOS（Xcode 16+ / Swift 6） |
-| `apps/windows` | **Windows 托盘程序**（.NET 9 WinForms）+ 安装包脚本 | Windows（.NET 9 SDK + Python 3.12） |
+| `apps/windows` | **Windows 应用**（.NET 9 WinForms，主窗口 + 托盘）+ 安装包 / 便携版脚本 | Windows（.NET 9 SDK + Python 3.12） |
 | `packages/transcription-runtime` | 转写与纪要运行时（Python 3.12），由 Windows 应用托管 | 随 Windows 安装包打包 |
 | `packages/contracts` | 跨端共享的数据协议（JSON Schema）与契约测试 | 通用 |
 
@@ -34,7 +34,7 @@
 ```bash
 cd apps/recorder
 swift test                 # 运行全部单元测试
-./package.sh               # 生成公开版安装包 dist/AIME-Public-<版本>.dmg
+./package.sh               # 生成公开版安装包 dist/AIME-Public-<版本>.dmg（Mac 包名在 Mac 上验证后再改为 AIMeet）
 ```
 
 > 默认自动签名（优先使用本机证书，否则自动 ad-hoc 签名）；如需正式分发与公证，传入环境变量：
@@ -53,9 +53,9 @@ swift test                 # 运行全部单元测试
    brew install azure-cli
    az login
    ```
-2. 打开 AIME → **设置 → 连接**，选择 **Azure CLI (Entra ID / AAD)**。
+2. 打开 AIMeet → **设置 → 连接**，选择 **Azure CLI (Entra ID / AAD)**。
 3. 确认已登录账号并选择目标 **Azure 订阅**，点击 **「加载 / 刷新 Azure 资源」**。
-4. AIME 会通过 ARM 只读接口自动列出该订阅下的 Cognitive Services / AI Foundry / OpenAI / Speech 资源与模型部署，并归类为 4 个能力桶：
+4. AIMeet 会通过 ARM 只读接口自动列出该订阅下的 Cognitive Services / AI Foundry / OpenAI / Speech 资源与模型部署，并归类为 4 个能力桶：
    - **Speech 实时流式**：Azure Speech Universal v2 / MAI Streaming / OpenAI Realtime
    - **快速转录 / 说话人分离**：Azure Speech Fast Transcription / Audio Transcriptions
    - **AI 文本与推理**：Claude（自动走 `/anthropic/v1/messages`）、GPT / DeepSeek 等（走 `/openai/v1/chat/completions`）
@@ -68,19 +68,34 @@ swift test                 # 运行全部单元测试
 
 适合使用自建或第三方 OpenAI 兼容网关（如 LiteLLM / OneAPI / Azure APIM）：
 
-1. 打开 AIME → **设置 → 连接**，选择 **API 网关 (Key)**。
+1. 打开 AIMeet → **设置 → 连接**，选择 **API 网关 (Key)**。
 2. 填写你的网关地址（例如 `https://your-gateway.example.com`）并输入 Bearer API Key（仅保存在 macOS 系统钥匙串，不写入配置文件）。
-3. 点击 **「测试连接并加载模型」**，AIME 会读取 `/v1/models` 并自动将可用模型归类到上述 4 个能力桶中供选择。
+3. 点击 **「测试连接并加载模型」**，AIMeet 会读取 `/v1/models` 并自动将可用模型归类到上述 4 个能力桶中供选择。
 
 ---
 
 ## 快速开始：Windows
 
-Windows 版的详细构建、依赖与安装包制作步骤见 [BUILD-WINDOWS.md](BUILD-WINDOWS.md)。
+### 1. 下载哪个包
 
-Windows 端支持在托盘设置中配置 OpenAI 兼容网关地址与 Key（或配合 `packages/transcription-runtime` 配置文件使用），并将会议音频、带说话人分离的转写文本和 Markdown 总结保存在本机目录。
+构建产物按用途分类放在 `apps/windows/dist/AIMeet-<版本>/`：
 
----
+| 分类 | 文件 | 适合 |
+|---|---|---|
+| `Windows-x64-Installer` | `AIMeet-Setup-<版本>-x64.exe` | **推荐**。标准安装：默认装到当前用户、无需管理员（向导里可改为所有用户），带开始菜单、开机自启（可选）、卸载入口；旧版 AIMeetings 直接覆盖升级，设置 / 录音 / Key 保留 |
+| `Windows-x64-Portable` | `AIMeet-<版本>-x64-Portable.zip` | 免安装：解压后运行 `AIMeet\app\AIMeet.exe`，适合试用或不能运行安装程序的电脑 |
+| — | `SHA256SUMS.txt`、`README.txt` | 校验和与选择说明 |
+
+两种包内容相同：AIMeet 应用 + 内嵌 Python 3.12 转写引擎 + LGPL FFmpeg。构建步骤见 [BUILD-WINDOWS.md](BUILD-WINDOWS.md)。
+
+### 2. 连接（与 Mac 同一套两种方式）
+
+打开 AIMeet 主窗口 → **连接 Azure / 网关**（设置 → 连接）：
+
+- **Azure CLI（Entra ID，免 Key，推荐）**：`winget install Microsoft.AzureCLI` 后点 **「一键连接 Azure」**：浏览器登录 → 选订阅 → 通过 ARM 自动发现资源与部署，按能力分为 *实时字幕 / 会后转写 / AI 文本（含看屏幕）* 并预选推荐项 → **「应用并测试」**。
+- **API 网关（Key）**：填网关地址与 Key，点 **「测试连接并加载模型」**（读取 `/v1/models` 并归类），再 **「应用并测试」**。Key 只存 Windows 凭据管理器。
+
+Windows 端目前的差异：实时字幕只支持 Azure Speech 资源（网关上的 MAI / OpenAI 流式模型会列出但标注「Windows 暂不支持」）；看屏幕使用 AI 文本模型（选标注「可看屏幕」的模型）。
 
 ## 隐私与安全说明
 

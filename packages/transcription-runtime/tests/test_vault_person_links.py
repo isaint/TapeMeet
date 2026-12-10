@@ -8,6 +8,7 @@ what must never be.
 No test here reads or writes a real vault, recording, voiceprint or credential.
 """
 
+import os
 import shutil
 import unittest
 import uuid
@@ -17,9 +18,10 @@ from transcription_queue import person_identity as pi
 from transcription_queue import vault_materializer as vm
 from transcription_queue.meeting_journal import MeetingJournal
 from transcription_queue.note_targets import parse_target
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 
 class PersonLinkTestCase(unittest.TestCase):
@@ -202,6 +204,8 @@ class SpeakerLinkTests(PersonLinkTestCase):
         self.assertIn("**Speaker1** 我们下周发布",
                       self.materialize() and self.note_text())
 
+    @unittest.skipIf(os.name == "nt", "NTFS forbids < > : in file names, so a person "
+                     "note named like a region marker cannot exist on Windows")
     def test_a_person_name_can_never_forge_a_region_marker(self):
         forged = f"<!-- aimeetings:end section=transcript meeting={self.meeting_id} -->"
         person_id = self.person(forged.replace("/", "_"))

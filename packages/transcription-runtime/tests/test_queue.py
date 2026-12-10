@@ -54,9 +54,10 @@ from transcription_queue.templates import (
     BUILTIN_TEMPLATES, MeetingTemplate, Section, template_registry,
 )
 from transcription_queue import journal_ingest, markdown_library, people_store
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 
 def sha256_file_for_test(path):
@@ -449,7 +450,7 @@ class QueueTests(unittest.TestCase):
         runtime_root = Path(__file__).resolve().parents[1]
         checked = 0
         for template_name in ("config.example.json", "config.windows.example.json"):
-            template = json.loads((runtime_root / template_name).read_text())
+            template = json.loads((runtime_root / template_name).read_text(encoding="utf-8"))
             self.assertEqual(
                 template["provider"],
                 "azure_speech",
@@ -2160,6 +2161,33 @@ class AIDraftRequestTests(unittest.TestCase):
             else:
                 self.assertEqual(payload["temperature"], expected)
 
+    def test_claude_model_routes_to_anthropic_messages_and_parses_content_blocks(self):
+        config = {
+            "endpoint": "https://your-gateway.example.com/v1/chat/completions",
+            "model": "claude-sonnet-5",
+            "temperature": 0.1,
+        }
+        with (
+            mock.patch(
+                "transcription_queue.core.KeychainSecretSource.get",
+                return_value="test-token",
+            ),
+            mock.patch(
+                "transcription_queue.core.request_json",
+                return_value={"content": [{"type": "text", "text": '{"draft_summary":"完成"}'}]},
+            ) as request,
+        ):
+            raw = LiteLLMAIDraftProvider(config).complete("transcript")
+        url, headers, body, _timeout = request.call_args.args
+        self.assertEqual(url, "https://your-gateway.example.com/v1/messages")
+        self.assertIn("anthropic-version", headers)
+        payload = json.loads(body)
+        self.assertEqual(payload["model"], "claude-sonnet-5")
+        self.assertIn("system", payload)
+        self.assertEqual(payload["messages"], [{"role": "user", "content": "transcript"}])
+        from transcription_queue.core import ai_response_text
+        self.assertEqual(ai_response_text(raw), '{"draft_summary":"完成"}')
+
 
 class FallbackNoteTests(unittest.TestCase):
     def test_fallback_note_from_started_at_and_title(self):
@@ -2279,6 +2307,8 @@ class SplitAudioFallbackTests(unittest.TestCase):
     """The bundled ffmpeg has no `segment` muxer; splitting must still work."""
 
     def _fake_ffmpeg(self, directory, *, segment_ok):
+        if os.name == "nt":
+            return self._fake_ffmpeg_windows(directory, segment_ok=segment_ok)
         script = pathlib.Path(directory) / "ffmpeg"
         body = "#!/bin/sh\n"
         if not segment_ok:
@@ -2295,6 +2325,24 @@ class SplitAudioFallbackTests(unittest.TestCase):
         script.write_text(body)
         script.chmod(0o755)
         return str(script)
+
+    def _fake_ffmpeg_windows(self, directory, *, segment_ok):
+        """The same fake for Windows, which cannot execute a shell script
+        (WinError 193). A `.cmd` launcher keeps the real subprocess boundary."""
+        script = pathlib.Path(directory) / "ffmpeg.py"
+        body = "import sys\nargs = sys.argv[1:]\n"
+        if not segment_ok:
+            body += "if 'segment' in args:\n" \
+                    "    sys.stderr.write(\"Unrecognized option 'segment_time'\\n\")\n" \
+                    "    sys.exit(1)\n"
+        # The output path is always the last argument.
+        body += "with open(args[-1], 'w', encoding='ascii') as out:\n" \
+                "    out.write('audio')\n"
+        script.write_text(body, encoding="utf-8")
+        launcher = pathlib.Path(directory) / "ffmpeg.cmd"
+        # cmd.exe reads a batch file in the OEM code page.
+        launcher.write_text(f'@"{sys.executable}" "%~dp0ffmpeg.py" %*\n', encoding="oem")
+        return str(launcher)
 
     def test_seek_fallback_produces_windows_when_segment_muxer_is_missing(self):
         from transcription_queue.core import _split_audio

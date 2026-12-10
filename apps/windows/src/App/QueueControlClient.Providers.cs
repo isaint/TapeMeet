@@ -83,6 +83,16 @@ public sealed record RealtimeToken(string Token, string Region, IReadOnlyList<st
 /// <summary>The gateway's model catalogue, split into what each picker can offer.</summary>
 public sealed record ModelCatalogue(IReadOnlyList<string> Transcription, IReadOnlyList<string> Text, IReadOnlyList<string> All);
 
+/// <summary>Local Azure CLI sign-in and Cognitive Services token readiness (never carries raw tokens).</summary>
+public sealed record AzureCliAuthStatus(
+    bool Installed,
+    bool LoggedIn,
+    string? Account,
+    string? Subscription,
+    string? Detail,
+    bool TokenReady = false,
+    string? TokenDetail = null);
+
 /// <summary>Raised when the queue answers an admin call with something other than success.</summary>
 public sealed class QueueApiException : Exception
 {
@@ -151,6 +161,38 @@ public sealed partial class QueueControlClient
         var payload = await GetJsonAsync("v1/models", cancellationToken).ConfigureAwait(false);
         return new ModelCatalogue(Strings(payload, "transcription"), Strings(payload, "text"), Strings(payload, "all"));
     }
+
+    /// <summary>Check local Azure CLI installation and signed-in account without prompting.</summary>
+    public async Task<AzureCliAuthStatus> GetAzureCliStatusAsync(CancellationToken cancellationToken = default)
+    {
+        var payload = await GetJsonAsync("v1/auth/azure-cli/status", cancellationToken).ConfigureAwait(false);
+        return ReadAzureCliStatus(payload);
+    }
+
+    /// <summary>Verify an existing Azure CLI session can mint a Cognitive Services bearer token.</summary>
+    public async Task<AzureCliAuthStatus> VerifyAzureCliAsync(CancellationToken cancellationToken = default)
+    {
+        using var request = Authorized(HttpMethod.Post, "v1/auth/azure-cli/verify");
+        var payload = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+        return ReadAzureCliStatus(payload);
+    }
+
+    /// <summary>Run interactive <c>az login</c> (opens system browser) and verify token minting.</summary>
+    public async Task<AzureCliAuthStatus> LoginAzureCliAsync(CancellationToken cancellationToken = default)
+    {
+        using var request = Authorized(HttpMethod.Post, "v1/auth/azure-cli/login");
+        var payload = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+        return ReadAzureCliStatus(payload);
+    }
+
+    private static AzureCliAuthStatus ReadAzureCliStatus(JsonElement payload) => new(
+        Flag(payload, "installed"),
+        Flag(payload, "loggedIn"),
+        Text(payload, "account"),
+        Text(payload, "subscription"),
+        Text(payload, "detail"),
+        Flag(payload, "tokenReady"),
+        Text(payload, "tokenDetail"));
 
     /// <summary>
     /// Merge a whitelisted update into the queue's config file. The queue validates and
@@ -221,6 +263,13 @@ public sealed partial class QueueControlClient
     {
         try
         {
+            // JsonContent streams without a length, so HttpClient sends it chunked. The engine's
+            // http.server reads only Content-Length bodies and would see an empty request
+            // (every config update / key write / connection apply silently became "{}").
+            if (request.Content is not null)
+            {
+                await request.Content.LoadIntoBufferAsync(cancellationToken).ConfigureAwait(false);
+            }
             return await _adminHttp.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

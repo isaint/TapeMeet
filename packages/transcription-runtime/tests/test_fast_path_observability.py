@@ -26,9 +26,10 @@ from pathlib import Path
 
 from transcription_queue import core, observability
 from transcription_queue.meeting_journal import MeetingJournal
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 CONTRACTS_TESTS = ROOT.parents[0] / "contracts" / "tests"
 if str(CONTRACTS_TESTS) not in sys.path:

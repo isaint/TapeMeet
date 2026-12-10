@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Build the AIMeetings for Windows installer.
+  Build the AIMeet for Windows installer and portable package.
 
 .DESCRIPTION
-  Produces dist\AIMeetings-Setup-<version>-x64.exe from a clean publish of the tray app,
+  Produces dist\AIMeet-<version>\{Windows-x64-Installer,Windows-x64-Portable} from a clean publish of the tray app,
   the shared transcription runtime, embedded Python, and an LGPL FFmpeg build.
 
   Python and FFmpeg are cached under build\vendor and reused. Pass -RefreshPython or
@@ -12,9 +12,12 @@
 [CmdletBinding()]
 param(
     [string] $Configuration = 'Release',
-    [string] $FFmpegUrl = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-24-13-10/ffmpeg-N-126262-g1019f8f036-win64-lgpl-shared.zip',
-    # BtbN Auto-Build 2026-08-24 13:10; immutable tag, asset name, and digest.
-    [string] $FFmpegSha256 = '8a0996a0973bb60153dffa72c0c6ee8147011e193ae393edcfc5976219755a74',
+    # BtbN Auto-Build 2026-12-09 12:43, FFmpeg 9.1 release branch (LGPL, shared).
+    # BtbN prunes dated autobuild tags after a few weeks (the previous 2026-08-24 pin
+    # now returns 404). The digest stays pinned: a fresh machine needs the cached
+    # build\vendor\ffmpeg-lgpl, or a deliberate re-pin to a current tag + digest.
+    [string] $FFmpegUrl = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-09-12-43/ffmpeg-n9.1-16-gc287508b84-win64-lgpl-shared-9.1.zip',
+    [string] $FFmpegSha256 = 'f280b79cf82dc5a0ef661843c986b74058b17574513b9f0fb10e694feed67e19',
     [switch] $RefreshPython,
     [switch] $RefreshFFmpeg,
     [switch] $SkipTests,
@@ -22,6 +25,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 defaults to TLS 1.0/1.1; modern hosts (PyPI / python.org / GitHub) require TLS 1.2+.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $windowsRoot = Split-Path -Parent $PSScriptRoot
 $repositoryRoot = (Resolve-Path (Join-Path $windowsRoot '..\..')).Path
 $runtimeSource = Join-Path $repositoryRoot 'packages\transcription-runtime'
@@ -54,7 +59,7 @@ $version = (Get-Content -Raw $versionFile).Trim()
 if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
     throw "Root VERSION is not plain semver: $version"
 }
-Step "Building AIMeetings $version ($Configuration)"
+Step "Building AIMeet $version ($Configuration)"
 
 # Fail before the expensive work rather than after it. Tests, a self-contained publish, and
 # the FFmpeg/Python downloads take 10-20 minutes on a cold machine, and discovering a missing
@@ -71,7 +76,7 @@ if (-not $SkipTests) {
 
     Push-Location $runtimeSource
     try {
-        python -m unittest discover -s tests
+        py -3.12 -m unittest discover -s tests
         if ($LASTEXITCODE -ne 0) { throw 'transcription runtime tests failed.' }
     } finally { Pop-Location }
 }
@@ -95,7 +100,7 @@ New-Item -ItemType Directory -Path $runtimeOut | Out-Null
 $runtimeSource = (Resolve-Path (Join-Path $repositoryRoot 'packages\transcription-runtime')).Path
 $tracked = @()
 if ((Test-Path (Join-Path $repositoryRoot '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
-    $tracked = @(git -C $repositoryRoot ls-files -- 'packages/transcription-runtime')
+    $tracked = @(git -C $repositoryRoot ls-files --cached --others --exclude-standard -- 'packages/transcription-runtime')
 }
 if ($tracked.Count -gt 0) {
     $tracked | ForEach-Object {
@@ -160,7 +165,13 @@ Copy-Item (Join-Path $ffmpegCache 'licenses\*') $runtimeFFmpegLicenses -Force
 $bundledFFmpeg = Join-Path $runtimeBin 'ffmpeg.exe'
 $bundledFFprobe = Join-Path $runtimeBin 'ffprobe.exe'
 if (-not (Test-Path $bundledFFprobe)) { throw 'Bundled FFmpeg payload has no ffprobe.exe.' }
-$buildConfiguration = (& $bundledFFmpeg -buildconf 2>&1 | Out-String)
+$previousErrorAction = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Continue'
+    $buildConfiguration = (& $bundledFFmpeg -buildconf 2>&1 | Out-String)
+} finally {
+    $ErrorActionPreference = $previousErrorAction
+}
 if ($LASTEXITCODE -ne 0) { throw 'Bundled ffmpeg.exe does not run.' }
 if ($buildConfiguration -match '--enable-(gpl|nonfree)') { throw 'Bundled FFmpeg is not LGPL-only.' }
 
@@ -186,12 +197,32 @@ if (-not (Test-Path $wheelhouse)) {
     Step 'Downloading direct hash-locked Windows Python wheels'
     New-Item -ItemType Directory -Path $wheelhouse -Force | Out-Null
     $pipWheel = Join-Path $wheelhouse $PipWheelName
-    Invoke-WebRequest -Uri $PipWheelUrl -OutFile $pipWheel
+    try {
+        Invoke-WebRequest -Uri $PipWheelUrl -OutFile $pipWheel
+    } catch {
+        # Corporate networks / mirrors that block files.pythonhosted.org still serve the exact
+        # same hash-verified wheel through the user's configured pip index.
+        py -3.12 -m pip download --no-deps --only-binary=:all: --dest $wheelhouse "pip==$PipVersion"
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $pipWheel)) { throw }
+    }
     Assert-Sha256 $pipWheel $PipWheelSha256 'pip bootstrap wheel' | Out-Null
-    # Every URL and hash is explicit; --no-deps prevents online dependency resolution.
-    python -m pip download --no-deps --require-hashes --only-binary=:all: `
-      --dest $wheelhouse --requirement $wheelSourcesLock
-    if ($LASTEXITCODE -ne 0) { throw 'downloading direct hash-locked Windows wheels failed.' }
+    # Try explicit URLs first; fall back to the hash-locked requirements file on networks
+    # where files.pythonhosted.org is blocked and pip is routed through a mirror/proxy.
+    $prevEA = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        py -3.12 -m pip download --no-deps --require-hashes --only-binary=:all: `
+          --dest $wheelhouse --requirement $wheelSourcesLock
+    } finally {
+        $ErrorActionPreference = $prevEA
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Step 'Direct PyPI host unreachable; falling back to configured pip index (still hash-verified)'
+        py -3.12 -m pip download --no-deps --require-hashes --only-binary=:all: `
+          --platform win_amd64 --python-version 312 --implementation cp `
+          --dest $wheelhouse --requirement $requirementsLock
+        if ($LASTEXITCODE -ne 0) { throw 'downloading hash-locked Windows wheels failed.' }
+    }
     Set-Content -Path $wheelStamp -Value $wantedWheelStamp -Encoding ascii
 }
 $pipWheel = Join-Path $wheelhouse $PipWheelName
@@ -260,5 +291,7 @@ Step 'Compiling the installer'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 & (Join-Path $PSScriptRoot 'compile_installer.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'installer compilation failed.' }
-$setup = Join-Path $dist "AIMeetings-Setup-$version-x64.exe"
-Step ("Done: {0} ({1:N1} MB)" -f $setup, ((Get-Item $setup).Length / 1MB))
+Step 'Sorting the release into installer / portable categories'
+& (Join-Path $PSScriptRoot 'package_release.ps1')
+if (-not $?) { throw 'release packaging failed.' }
+Step ("Done: {0}" -f (Join-Path $dist "AIMeet-$version"))

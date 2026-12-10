@@ -24,9 +24,10 @@ from transcription_queue.journal_ingest import (
 )
 from transcription_queue.meeting_journal import MeetingJournal
 from transcription_queue.vault_materializer import TRANSCRIPT_EVENT_TYPE as RENDERED_TYPE
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 MEETING = "9d2b6f14-5c83-4a17-9f0e-2c7b1d4a6e58"
 

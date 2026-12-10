@@ -25,8 +25,9 @@ from transcription_queue import (
     person_rollup,
     vault_materializer,
 )
+from tests._scratch import scratch_dir
 
-SCRATCH = Path(__file__).resolve().parent / ".test-scratch" / "person-rollup"
+SCRATCH = scratch_dir(Path(__file__).resolve().parent / ".test-scratch") / "person-rollup"
 
 
 def _uuid() -> str:

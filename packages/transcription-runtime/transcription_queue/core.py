@@ -1064,12 +1064,50 @@ class AADTokenSource:
             self._cache[key] = (token, expires_at)
         return token
 
+    @staticmethod
+    def resolve_executable(executable: str) -> str:
+        """Resolve a command name (notably ``az`` → ``az.cmd`` on Windows).
+
+        On Windows ``CreateProcess`` does not search ``PATHEXT`` for ``.cmd`` /
+        ``.bat`` wrappers when ``shell=False``, so invoking ``["az", ...]``
+        directly fails with ``[WinError 2]`` even when Azure CLI is installed
+        and on ``PATH``. Also checks the standard Azure CLI install directories
+        for GUI sessions launched with a minimal ``PATH``.
+        """
+        if not executable:
+            return executable
+        resolved = shutil.which(executable)
+        if resolved:
+            return resolved
+        if os.name == "nt" and executable.lower() in {"az", "az.cmd", "az.bat"}:
+            for base in (
+                os.environ.get("ProgramFiles"),
+                os.environ.get("ProgramFiles(x86)"),
+                os.environ.get("LOCALAPPDATA"),
+            ):
+                if not base:
+                    continue
+                for rel in (
+                    Path("Microsoft SDKs") / "Azure" / "CLI2" / "wbin" / "az.cmd",
+                    Path("Programs") / "Azure CLI" / "wbin" / "az.cmd",
+                ):
+                    candidate = Path(base) / rel
+                    if candidate.is_file():
+                        return str(candidate)
+        return executable
+
     def _mint(self, command: list[str]) -> str:
+        argv = [self.resolve_executable(command[0]), *command[1:]]
+        kwargs: dict[str, Any] = {
+            "capture_output": True,
+            "text": True,
+            "check": False,
+            "timeout": float(self.config.get("token_timeout_seconds", 30)),
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            result = subprocess.run(
-                command, capture_output=True, text=True, check=False,
-                timeout=float(self.config.get("token_timeout_seconds", 30)),
-            )
+            result = subprocess.run(argv, **kwargs)
         except subprocess.TimeoutExpired as exc:
             raise RetryableError("AAD token command timed out") from exc
         except OSError as exc:
@@ -2311,7 +2349,9 @@ def _split_audio_by_seek(source: Path, out_dir: Path, seconds: int,
 def _merge_chunk_transcripts(parts: Iterable[str]) -> str:
     """Join per-request transcripts, giving each one its own speaker numbers.
 
-    Every chunk is an independent request, so each diarizes from scratch and
+    Only the fallback for windows without timing: long recordings on a provider
+    with phrase timing go through `_transcribe_overlapping`, which links
+    speakers across the seam instead. Every chunk is an independent request, so each diarizes from scratch and
     starts numbering at 1. Concatenating those labels verbatim claims that
     chunk 2's "Speaker 1" is chunk 1's "Speaker 1" — an identity nothing
     established, and usually false. Renumbering keeps one person split across
@@ -2450,6 +2490,127 @@ def _chunk_transcript(provider: Any, chunk: Path,
     return text
 
 
+def _split_audio_windows(source: Path, out_dir: Path,
+                         plan: Sequence[tuple[float, float]],
+                         config: dict[str, Any]) -> list[Path]:
+    """Cut overlapping windows with `-ss/-t` trims (every bundled build has them)."""
+    ffmpeg = resolve_tool(config, "ffmpeg")
+    if not ffmpeg:
+        return []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    parts: list[Path] = []
+    for index, (start, length) in enumerate(plan):
+        part = out_dir / f"window{index:03d}{source.suffix}"
+        result = subprocess.run(
+            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(source),
+             "-c", "copy", str(part)],
+            capture_output=True, check=False,
+        )
+        if result.returncode or not part.is_file() or part.stat().st_size == 0:
+            part.unlink(missing_ok=True)
+            return []
+        parts.append(part)
+    return parts
+
+
+def _window_part(provider: Any, window: Path, start: float, length: float,
+                 config: dict[str, Any]) -> Any:
+    """One window as a `speaker_alignment.Part`, reusing an earlier attempt.
+
+    The raw response is cached (not the rendered text) because linking needs
+    the phrase timing. A window the provider keeps failing on degrades to the
+    halving path's text, whose speakers then cannot be linked."""
+    from . import speaker_alignment
+
+    cache = window.with_suffix(".response.json")
+    try:
+        cached = json.loads(cache.read_text(encoding="utf-8"))
+        return speaker_alignment.Part(start, length, speaker_alignment.pieces(cached["response"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        response = provider.transcribe(window)
+    except EmptyTranscript:
+        # A silent window contributes nothing, as in `_transcribe_chunk`.
+        response = {"phrases": []}
+    except PermanentError:
+        raise
+    except Exception:  # noqa: BLE001 - degrade like `_transcribe_chunk`
+        return speaker_alignment.text_part(start, length, _transcribe_chunk(provider, window, config))
+    try:
+        atomic_text(json.dumps({"response": response}, ensure_ascii=False), cache)
+    except OSError:
+        pass
+    return speaker_alignment.Part(start, length, speaker_alignment.pieces(response))
+
+
+def _transcribe_overlapping(provider: Any, source: Path, stage: Path,
+                            config: dict[str, Any], total: float | None,
+                            capabilities: Any,
+                            lease_guard: Callable[[], bool] | None = None) -> Any:
+    """Long recordings as overlapping windows with linked speakers.
+
+    Port of the macOS 2.56 long-meeting path: windows of up to 80 minutes,
+    neighbours sharing 180 seconds, speakers matched by how long they coincide
+    in the shared stretch (`speaker_alignment`). Returns `None` when the
+    recording cannot be cut, so the caller falls back to plain windows."""
+    from . import speaker_alignment
+
+    if not total:
+        return None
+    upload = config.get("upload", {})
+    seconds = float(upload.get("long_chunk_seconds", speaker_alignment.LONG_CHUNK_SECONDS))
+    overlap = float(upload.get("long_overlap_seconds", speaker_alignment.LONG_OVERLAP_SECONDS))
+    if capabilities is not None:
+        # Leave a margin under the declared ceilings for container rounding:
+        # a window must fit both the duration and the upload size.
+        seconds = min(seconds, float(capabilities.max_audio_duration_seconds) - 60.0)
+        try:
+            size = source.stat().st_size
+        except OSError:
+            size = 0
+        if size > 0 and capabilities.max_audio_bytes:
+            seconds = min(seconds, total * capabilities.max_audio_bytes / size * 0.9)
+    if seconds <= overlap:
+        return None
+    plan = speaker_alignment.window_plan(total, seconds, overlap)
+    window_dir = stage / "windows"
+    fingerprint = {**_chunk_fingerprint(source, int(seconds)), "overlap": overlap,
+                   "plan": [[round(start, 3), round(length, 3)] for start, length in plan]}
+    windows: list[Path] = []
+    try:
+        recorded = json.loads((window_dir / "manifest.json").read_text(encoding="utf-8"))
+        if recorded.get("fingerprint") == fingerprint:
+            windows = [window_dir / str(name) for name in recorded.get("parts", [])]
+            if len(windows) != len(plan) or not all(p.is_file() and p.stat().st_size for p in windows):
+                windows = []
+    except (OSError, ValueError, AttributeError):
+        windows = []
+    if not windows:
+        shutil.rmtree(window_dir, ignore_errors=True)
+        windows = _split_audio_windows(source, window_dir, plan, config)
+        if not windows:
+            return None
+        try:
+            atomic_text(json.dumps({"fingerprint": fingerprint,
+                                    "parts": [p.name for p in windows]}), window_dir / "manifest.json")
+        except OSError:
+            pass
+    parts = []
+    for window, (start, length) in zip(windows, plan):
+        if lease_guard is not None and not lease_guard():
+            raise RuntimeError("lease lost during chunked transcription")
+        parts.append(_window_part(provider, window, start, length, config))
+    merged = speaker_alignment.merge(parts, overlap)
+    print(f"merged {len(parts)} overlapping window(s); "
+          f"{merged['aimeetings_merge']['speakers']} speaker(s) after linking", file=sys.stderr)
+    shutil.rmtree(window_dir, ignore_errors=True)
+    if not merged["phrases"]:
+        return {"phrases": [], "combinedPhrases": []}
+    return merged
+
+
 def transcribe_chunked(provider: Any, source: Path, stage: Path,
                        config: dict[str, Any],
                        lease_guard: Callable[[], bool] | None = None) -> Any:
@@ -2471,14 +2632,19 @@ def transcribe_chunked(provider: Any, source: Path, stage: Path,
         # back as an opaque provider error, and the queue retried a request that
         # could never succeed. Splitting here is a within-path degradation to
         # the same provider — never a switch to a different one.
-        overage = exceeds_limits(capabilities, source, probe_duration(source, config))
+        total = probe_duration(source, config)
+        overage = exceeds_limits(capabilities, source, total)
         if overage is None:
             return provider.transcribe(source)
         print(
-            f"splitting oversized recording {source.name}: {overage}; speaker "
-            f"identity does not survive a chunk seam",
+            f"splitting oversized recording {source.name}: {overage}; speakers "
+            f"are linked across windows through their overlap",
             file=sys.stderr,
         )
+        merged = _transcribe_overlapping(provider, source, stage, config, total,
+                                         capabilities, lease_guard)
+        if merged is not None:
+            return merged
     chunk_seconds = int(config.get("upload", {}).get("chunk_seconds",
                                                     DEFAULT_CHUNK_SECONDS))
     if capabilities is not None:
@@ -3126,6 +3292,7 @@ def _publish_job(job: sqlite3.Row, config: dict[str, Any], provider: Any | None 
         ),
         audio_assets=canonical_assets,
     )
+    _write_local_summary(job, config, metadata, response, body, staged)
     if target is None or note is None:
         return
 
@@ -3166,6 +3333,27 @@ def _publish_job(job: sqlite3.Row, config: dict[str, Any], provider: Any | None 
         segments_sidecar,
         srt_sidecar,
     )
+
+
+def _write_local_summary(job: sqlite3.Row, config: dict[str, Any], metadata: dict[str, Any],
+                         response: Any, body: str, staged: Mapping[str, Path]) -> None:
+    """`<stem>_summary.md` in the output folder. Additive: never fails the job."""
+    from . import local_summary
+
+    if not local_summary.enabled(config):
+        return
+    try:
+        local_summary.write_from_transcription(
+            config,
+            source_hash=str(job["source_hash"]),
+            manifest_path=str(job["manifest_path"]),
+            metadata=metadata,
+            response=response,
+            body=body,
+            staged=staged if job["kind"] == "capture" else None,
+        )
+    except Exception as exc:  # noqa: BLE001 - the transcript is already published
+        print(f"local summary failed for job {job['id']}: {type(exc).__name__}", file=sys.stderr)
 
 
 AI_DRAFT_SECTIONS = tuple(
@@ -3270,25 +3458,33 @@ class LiteLLMAIDraftProvider:
             raise PermanentError(
                 f"transcript exceeds ai_draft.max_input_chars ({limit})"
             )
-        payload = {
-            "model": self.model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": self.system_prompt(candidates, speakers),
-                },
-                {"role": "user", "content": transcript},
-            ],
+        from . import companion
+
+        ai = {**self.config, "model": self.model}
+        url, anthropic = companion.request_target(ai)
+        system = self.system_prompt(candidates, speakers)
+        headers = {
+            **auth_headers(self.config, "ai_draft", "AI Draft"),
+            "Content-Type": "application/json",
         }
-        if "temperature" in self.config:
-            payload["temperature"] = float(self.config["temperature"])
+        if anthropic:
+            headers["anthropic-version"] = companion.ANTHROPIC_VERSION
+            payload = companion.request_body(ai, system, transcript, 6000, True)
+        else:
+            payload = {
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": transcript},
+                ],
+            }
+            temperature = companion.temperature_for(self.config)
+            if temperature is not None:
+                payload["temperature"] = temperature
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         return request_json(
-            self.config["endpoint"],
-            {
-                **auth_headers(self.config, "ai_draft", "AI Draft"),
-                "Content-Type": "application/json",
-            },
+            url,
+            headers,
             body,
             int(self.config.get("timeout_seconds", 300)),
         )
@@ -3311,6 +3507,16 @@ def ai_response_text(value: Any) -> str:
             message = choices[0].get("message")
             if isinstance(message, dict) and isinstance(message.get("content"), str):
                 return message["content"].strip()
+        content = value.get("content")
+        if isinstance(content, list):
+            texts = [
+                str(block.get("text") or "")
+                for block in content
+                if isinstance(block, dict) and block.get("type", "text") == "text"
+            ]
+            joined = "".join(texts).strip()
+            if joined:
+                return joined
         if isinstance(value.get("output_text"), str):
             return value["output_text"].strip()
         if isinstance(value.get("text"), str):
@@ -3346,24 +3552,31 @@ def ask_transcript(config: dict[str, Any], transcript: str, question: str) -> st
         f" Write the answer in {language}." if language
         else " Write the answer in the transcript's dominant language."
     )
-    payload = {
-        "model": settings["model"],
-        "messages": [
-            {"role": "system", "content": system},
-            {
-                "role": "user",
-                "content": f"Transcript:\n\n{transcript}\n\nQuestion: {question}",
-            },
-        ],
+    from . import companion
+
+    url, anthropic = companion.request_target(settings)
+    user = f"Transcript:\n\n{transcript}\n\nQuestion: {question}"
+    headers = {
+        **auth_headers(settings, "ai_draft", "AI Draft"),
+        "Content-Type": "application/json",
     }
-    if "temperature" in settings:
-        payload["temperature"] = float(settings["temperature"])
+    if anthropic:
+        headers["anthropic-version"] = companion.ANTHROPIC_VERSION
+        payload = companion.request_body(settings, system, user, 4000, True)
+    else:
+        payload = {
+            "model": settings["model"],
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        temperature = companion.temperature_for(settings)
+        if temperature is not None:
+            payload["temperature"] = temperature
     response = request_json(
-        settings["endpoint"],
-        {
-            **auth_headers(settings, "ai_draft", "AI Draft"),
-            "Content-Type": "application/json",
-        },
+        url,
+        headers,
         json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         int(settings.get("timeout_seconds", 300)),
     )
@@ -3455,6 +3668,11 @@ _DRAFT_MAX_CHARS = 500
 OBSIDIAN_TARGET = NoteTarget(
     id="default", label="default", kind="obsidian", location=Path("/"),
     dialect="obsidian",
+)
+# `<stem>_summary.md` is plain Markdown: no wikilinks, no Tasks-plugin markers.
+PLAIN_SUMMARY_TARGET = NoteTarget(
+    id="local-summary", label="local-summary", kind="markdown", location=Path("/"),
+    dialect="plain",
 )
 
 
@@ -4371,6 +4589,47 @@ def process_summary_job(job: sqlite3.Row, config: dict[str, Any],
     )
     if target.id != CANONICAL_LIBRARY_TARGET:
         _apply_inferred_speakers(config, transcript, content, candidates, target)
+    _write_local_board(job, config, content, template)
+
+
+# The built-in `general` sections carry English titles for the vault draft;
+# the local summary is Chinese like the macOS one.
+_LOCAL_SECTION_TITLES = {
+    "draft_summary": "总结", "decisions": "已定", "proposed_actions": "待办",
+    "risks": "风险", "open_questions": "未定", "unconfirmed_facts": "待核实",
+}
+_LOCAL_TODO_KEYS = {"proposed_actions"}
+
+
+def _local_ai_body(content: str, template: MeetingTemplate) -> str:
+    """The AI draft as a plain markdown section for `<stem>_summary.md`."""
+    value = _ai_object(content)
+    fallback_key = template.sections[0].key
+    out = ["## AI 总结（按会后转写整理，待核对）", ""]
+    for section in template.sections:
+        raw = value.get(section.key) if value else (content if section.key == fallback_key else [])
+        rendered = _render_section(section, raw, PLAIN_SUMMARY_TARGET)
+        if section.key in _LOCAL_TODO_KEYS:
+            rendered = [re.sub(r"^- (?!\[ \])", "- [ ] ", line) for line in rendered]
+        if rendered:
+            title = _LOCAL_SECTION_TITLES.get(section.key, section.title)
+            out += [f"### {title}", "", *rendered, ""]
+    return "\n".join(out).rstrip() + "\n" if len(out) > 2 else ""
+
+
+def _write_local_board(job: sqlite3.Row, config: dict[str, Any], content: str,
+                       template: MeetingTemplate) -> None:
+    """Board JSON, overview PNG and the summary's AI section. Never fails the job."""
+    from . import companion, local_summary
+
+    if not local_summary.enabled(config):
+        return
+    try:
+        companion.post_meeting(config, str(job["source_hash"]),
+                               fallback_body=_local_ai_body(content, template))
+    except Exception as exc:  # noqa: BLE001 - the draft is already published
+        print(f"meeting board failed for summary job {job['id']}: {type(exc).__name__}",
+              file=sys.stderr)
 
 
 def _apply_inferred_speakers(config: dict[str, Any], transcript: Path,

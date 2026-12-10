@@ -461,7 +461,11 @@ class VoiceStore:
         self._ensure_directory()
         partial = path.with_name("." + path.name + ".partial")
         try:
-            fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            # O_BINARY: on Windows a plain os.open is a text-mode descriptor
+            # whose write turns every 0x0A in the ciphertext into 0x0D 0x0A, so
+            # the record fails authentication on the next read.
+            fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                         | getattr(os, "O_BINARY", 0), 0o600)
             try:
                 os.write(fd, blob)
                 os.fsync(fd)

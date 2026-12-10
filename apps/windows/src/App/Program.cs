@@ -8,10 +8,14 @@ namespace AIMeetings.App;
 internal static class Program
 {
     private const string MutexName = "AIMeetings.Windows.Tray.Singleton";
+    internal const string ActivateEventName = "AIMeetings.Windows.Tray.Activate";
 
     [STAThread]
     private static async Task<int> Main(string[] args)
     {
+        if (OverviewRenderCommand.IsRequested(args))
+            return OverviewRenderCommand.Handle(args, Console.Error);
+
         var paths = AppPaths.Default();
         paths.EnsureDirectories();
         var settings = AppSettings.Load(paths);
@@ -29,14 +33,28 @@ internal static class Program
         using var mutex = new Mutex(initiallyOwned: true, MutexName, out var created);
         if (!created)
         {
-            MessageBox.Show("AIMeetings is already running.", "AIMeetings", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (TrySignalRunningInstance())
+                return 0;
+            MessageBox.Show($"{Brand.ProductName} 已经在运行（可在任务栏右下角托盘图标打开）。", Brand.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }
 
+        var startMinimized = args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
         ApplicationConfiguration.Initialize();
         await using var runtime = RuntimeSupervisor.CreateProduction(runtimeBundle, paths, settings, logger);
-        Application.Run(new TrayApplicationContext(paths, settings, logger, runtime));
+        Application.Run(new TrayApplicationContext(paths, settings, logger, runtime, showMainWindowOnStart: !startMinimized));
         return 0;
+    }
+
+    private static bool TrySignalRunningInstance()
+    {
+        try
+        {
+            using var wake = EventWaitHandle.OpenExisting(ActivateEventName);
+            return wake.Set();
+        }
+        catch (WaitHandleCannotBeOpenedException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 }
 
