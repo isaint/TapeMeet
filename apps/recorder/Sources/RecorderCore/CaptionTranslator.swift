@@ -64,10 +64,12 @@ public struct TranslationSettings: Sendable, Equatable {
         return llmModel(model)?.api ?? (model.lowercased().contains("claude") ? "anthropic" : "openai")
     }
 
-    /// openai：要不要带 reasoning_effort；anthropic：thinking.type。不在表里的：gpt-5.x / gpt-6 带 none，claude 不带，其它不带。
+    /// openai：要不要带 reasoning_effort；anthropic：thinking.type。
+    /// gpt-6.2* 不支持 "none"（Azure 返回 HTTP 400），统一用 "low"；gpt-5* / gpt-6-* 用 "none"；claude 及其他不带。
     public static func effort(for model: String) -> String? {
         if let m = llmModel(model) { return m.effort }
         let low = model.lowercased()
+        if low.hasPrefix("gpt-6.2") { return "low" }
         return low.hasPrefix("gpt-5") || low.hasPrefix("gpt-6-") ? "none" : nil
     }
 
@@ -365,7 +367,7 @@ public actor CaptionTranslator {
             if let e = effort { b["thinking"] = ["type": e] }                     // 不思考：快
             return b
         }
-        var b: [String: Any] = ["model": model, "max_completion_tokens": 300,
+        var b: [String: Any] = ["model": model, "max_completion_tokens": 800,
                                 "messages": [["role": "system", "content": system], ["role": "user", "content": user]]]
         if let e = effort { b["reasoning_effort"] = e }
         return b

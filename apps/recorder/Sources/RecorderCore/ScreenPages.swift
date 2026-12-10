@@ -410,7 +410,7 @@ public enum ScreenReader {
             if let e = effort { b["thinking"] = ["type": e] }
             return b
         }
-        var b: [String: Any] = ["model": model, "max_completion_tokens": 1000, "response_format": ["type": "json_object"],
+        var b: [String: Any] = ["model": model, "max_completion_tokens": 1400, "response_format": ["type": "json_object"],
                                 "messages": [["role": "system", "content": system],
                                              ["role": "user", "content": [
                                                  ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + b64, "detail": "high"]],

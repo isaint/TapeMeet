@@ -1508,4 +1508,579 @@ public enum AzureResourceDiscovery {
             return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
         }
     }
+
+    // MARK: Live Per-Bucket Connectivity Verification
+
+    /// 单个能力桶（或 Translator）的真实端到端连通性探测结果。
+    public struct LiveProbeResult: Sendable, Equatable {
+        public let ok: Bool
+        public let statusCode: Int?
+        public let seconds: Double
+        /// 简短徽章文案（如 `0.9s`、`400 unknown_model`、`403 RBAC`）
+        public let summary: String
+        /// 详细诊断或通过说明（用于 UI 悬停或错误提示行）
+        public let detail: String
+
+        public init(ok: Bool, statusCode: Int? = nil, seconds: Double, summary: String, detail: String) {
+            self.ok = ok
+            self.statusCode = statusCode
+            self.seconds = seconds
+            self.summary = summary
+            self.detail = detail
+        }
+    }
+
+    /// 整套连接验证汇总结果。
+    public struct LiveVerificationReport: Sendable, Equatable {
+        public var buckets: [CapabilityBucket: LiveProbeResult] = [:]
+        public var translator: LiveProbeResult? = nil
+
+        public init(buckets: [CapabilityBucket: LiveProbeResult] = [:], translator: LiveProbeResult? = nil) {
+            self.buckets = buckets
+            self.translator = translator
+        }
+
+        public var passedCount: Int { buckets.values.filter(\.ok).count }
+        public var failedCount: Int { buckets.values.filter { !$0.ok }.count }
+        public var totalCount: Int { buckets.count }
+    }
+
+    private static let probeSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 25
+        cfg.httpCookieStorage = nil
+        cfg.urlCredentialStorage = nil
+        return URLSession(configuration: cfg)
+    }()
+
+    /// 生成 0.25 秒 16kHz 单声道静音 PCM WAV（8,044 字节），用于真实 Fast Transcription / Audio Transcriptions 探测。
+    public static func tinySilentWAV() -> Data {
+        let sampleRate: UInt32 = 16_000
+        let numChannels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let numSamples: UInt32 = 4_000 // 0.25s
+        let dataSize = numSamples * UInt32(numChannels) * UInt32(bitsPerSample / 8)
+        let byteRate = sampleRate * UInt32(numChannels) * UInt32(bitsPerSample / 8)
+        let blockAlign = numChannels * (bitsPerSample / 8)
+
+        var out = Data(capacity: 44 + Int(dataSize))
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+        }
+        out.append(contentsOf: "RIFF".utf8)
+        appendLE(UInt32(36 + dataSize))
+        out.append(contentsOf: "WAVE".utf8)
+        out.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1)) // PCM
+        appendLE(numChannels)
+        appendLE(sampleRate)
+        appendLE(byteRate)
+        appendLE(blockAlign)
+        appendLE(bitsPerSample)
+        out.append(contentsOf: "data".utf8)
+        appendLE(dataSize)
+        out.append(Data(count: Int(dataSize)))
+        return out
+    }
+
+    /// 8×8 纯紫色合法 PNG（74 字节，经 zlib CRC 校验；用于真实多模态视觉探活，无需 AppKit/CoreGraphics）。
+    public static let tinyProbePNGBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGOIsliAFTEMLQkA0vtMgVLgObYAAAAASUVORK5CYII="
+
+    /// 从 Azure / OpenAI / Anthropic HTTP 错误体中提取结构化错误码与人类可读建议。
+    public static func parseHTTPError(status: Int, data: Data) -> (short: String, detail: String) {
+        var code = ""
+        var message = ""
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let err = obj["error"] as? [String: Any] {
+                code = (err["code"] as? String ?? err["type"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                message = (err["message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if let errStr = obj["error"] as? String {
+                message = errStr
+            } else if let msg = obj["message"] as? String {
+                message = msg
+            }
+        } else if let raw = String(data: data, encoding: .utf8) {
+            message = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let cleanMsg = message.replacingOccurrences(of: "\n", with: " ").prefix(140)
+        switch status {
+        case 401:
+            return ("401 未认证", "身份令牌被拒绝，请重新运行 az login 或检查 API Key。")
+        case 403:
+            let suffix = cleanMsg.isEmpty ? "" : "（\(cleanMsg)）"
+            return ("403 缺少权限", "缺少数据面 RBAC 权限：请在资源上授予 Cognitive Services User / OpenAI User / Speech User\(suffix)")
+        case 404:
+            return ("404 不存在", code.isEmpty ? "端点或模型部署不可用，请刷新资源或更换模型。" : "\(code)：\(cleanMsg)")
+        case 429:
+            return ("429 限流", "触发配额或速率限制，请稍后重试或切换其他部署。")
+        default:
+            let short = code.isEmpty ? "HTTP \(status)" : "\(status) \(code)"
+            if code.lowercased() == "unknown_model" {
+                return (short, "ARM 列出了该部署但数据面无法路由（unknown_model），请改选其他模型。")
+            }
+            let detail = cleanMsg.isEmpty ? "请求返回 HTTP \(status)" : String(cleanMsg)
+            return (short, detail)
+        }
+    }
+
+    /// 并行验证所有已配置能力桶（以及 Azure Translator 端点）的真实端到端连通性。
+    public static func verifyAll(bindings: [CapabilityBucket: RoleBinding],
+                                 scope: RoleSelectionStore.Scope,
+                                 subscription: String = "",
+                                 gatewayKey: String? = nil,
+                                 translatorEndpoint: String = "") async -> LiveVerificationReport {
+        // Azure 模式下先统一取一次 Cognitive Services 令牌（复用缓存，避免 5 个并发任务重复拉起 az）
+        var prefetchedToken: String? = nil
+        var tokenError: String? = nil
+        if scope == .azure {
+            do {
+                prefetchedToken = try await AzureCLIToken.shared.token(subscription: subscription)
+            } catch {
+                tokenError = error.localizedDescription
+            }
+        }
+
+        let configured = CapabilityBucket.allCases.compactMap { bucket -> (CapabilityBucket, RoleBinding)? in
+            guard let b = bindings[bucket], b.isConfigured else { return nil }
+            return (bucket, b)
+        }
+
+        var report = LiveVerificationReport()
+        await withTaskGroup(of: (CapabilityBucket?, LiveProbeResult).self) { group in
+            for (bucket, binding) in configured {
+                group.addTask {
+                    if scope == .azure, let err = tokenError {
+                        return (bucket, LiveProbeResult(ok: false, seconds: 0, summary: "令牌失败", detail: err))
+                    }
+                    let res = await verifyBinding(bucket: bucket, binding: binding, scope: scope,
+                                                  subscription: subscription, accessToken: prefetchedToken,
+                                                  gatewayKey: gatewayKey)
+                    return (bucket, res)
+                }
+            }
+            if scope == .azure, !translatorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                group.addTask {
+                    if let err = tokenError {
+                        return (nil, LiveProbeResult(ok: false, seconds: 0, summary: "令牌失败", detail: err))
+                    }
+                    let res = await verifyTranslator(endpoint: translatorEndpoint, subscription: subscription,
+                                                     accessToken: prefetchedToken)
+                    return (nil, res)
+                }
+            }
+            for await (bucket, res) in group {
+                if let bucket {
+                    report.buckets[bucket] = res
+                } else {
+                    report.translator = res
+                }
+            }
+        }
+        return report
+    }
+
+    /// 真实端到端探测单个能力桶绑定。
+    public static func verifyBinding(bucket: CapabilityBucket,
+                                     binding: RoleBinding,
+                                     scope: RoleSelectionStore.Scope,
+                                     subscription: String = "",
+                                     accessToken: String? = nil,
+                                     gatewayKey: String? = nil) async -> LiveProbeResult {
+        let t0 = Date()
+        let base = AzureEndpointHelper.resourceBase(binding.endpoint)
+        guard !base.isEmpty else {
+            return LiveProbeResult(ok: false, seconds: 0, summary: "无端点", detail: "未配置有效 Endpoint 地址")
+        }
+
+        let bearer: String
+        if scope == .gateway {
+            guard let k = gatewayKey, !k.isEmpty else {
+                return LiveProbeResult(ok: false, seconds: 0, summary: "缺少 Key", detail: "请先保存 API 网关 Key")
+            }
+            bearer = k
+        } else {
+            if let accessToken, !accessToken.isEmpty {
+                bearer = accessToken
+            } else {
+                do {
+                    bearer = try await AzureCLIToken.shared.token(subscription: subscription)
+                } catch {
+                    return LiveProbeResult(ok: false, seconds: Date().timeIntervalSince(t0),
+                                           summary: "令牌失败", detail: error.localizedDescription)
+                }
+            }
+        }
+
+        switch bucket {
+        case .speechStreaming:
+            return await probeSpeechStreaming(base: base, binding: binding, scope: scope, bearer: bearer, startedAt: t0)
+        case .fastTranscription:
+            return await probeFastTranscription(base: base, binding: binding, scope: scope, bearer: bearer, startedAt: t0)
+        case .aiText:
+            return await probeAIText(base: base, binding: binding, scope: scope, bearer: bearer, startedAt: t0)
+        case .aiVision:
+            return await probeAIVision(base: base, binding: binding, scope: scope, bearer: bearer, startedAt: t0)
+        }
+    }
+
+    /// 真实探测 Azure Translator 快译端点（/translator/text/v3.0/translate）。
+    public static func verifyTranslator(endpoint: String,
+                                        subscription: String = "",
+                                        accessToken: String? = nil) async -> LiveProbeResult {
+        let t0 = Date()
+        let base = AzureEndpointHelper.resourceBase(endpoint)
+        guard let url = URL(string: base + "/translator/text/v3.0/translate?api-version=3.0&to=zh-Hans") else {
+            return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "Translator Endpoint 格式无效")
+        }
+        let bearer: String
+        if let accessToken, !accessToken.isEmpty {
+            bearer = accessToken
+        } else {
+            do { bearer = try await AzureCLIToken.shared.token(subscription: subscription) }
+            catch { return LiveProbeResult(ok: false, seconds: Date().timeIntervalSince(t0), summary: "令牌失败", detail: error.localizedDescription) }
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [["Text": "OK"]])
+        do {
+            let (data, resp) = try await probeSession.data(for: req)
+            let secs = Date().timeIntervalSince(t0)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 200 {
+                return LiveProbeResult(ok: true, statusCode: 200, seconds: secs,
+                                       summary: String(format: "%.1fs", secs),
+                                       detail: "Translator v3.0 快译连通正常")
+            }
+            let (short, detail) = parseHTTPError(status: code, data: data)
+            return LiveProbeResult(ok: false, statusCode: code, seconds: secs, summary: short, detail: detail)
+        } catch {
+            let secs = Date().timeIntervalSince(t0)
+            return LiveProbeResult(ok: false, seconds: secs, summary: "网络失败", detail: error.localizedDescription)
+        }
+    }
+
+    // MARK: Private Live Probe Implementations
+
+    private static func probeSpeechStreaming(base: String, binding: RoleBinding, scope: RoleSelectionStore.Scope,
+                                             bearer: String, startedAt t0: Date) async -> LiveProbeResult {
+        if scope == .gateway {
+            guard let url = URL(string: base + "/v1/models") else {
+                return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "网关地址无效")
+            }
+            var req = URLRequest(url: url)
+            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+            do {
+                let (data, resp) = try await probeSession.data(for: req)
+                let secs = Date().timeIntervalSince(t0)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 200 else {
+                    let (short, detail) = parseHTTPError(status: code, data: data)
+                    return LiveProbeResult(ok: false, statusCode: code, seconds: secs, summary: short, detail: detail)
+                }
+                return LiveProbeResult(ok: true, statusCode: 200, seconds: secs,
+                                       summary: String(format: "%.1fs", secs),
+                                       detail: "网关 Realtime 模型「\(binding.model)」可用")
+            } catch {
+                return LiveProbeResult(ok: false, seconds: Date().timeIntervalSince(t0), summary: "网络失败", detail: error.localizedDescription)
+            }
+        }
+
+        if binding.wireFormat == .speechUniversalV2 {
+            // 1) 真实换取 Speech STS 令牌（POST /sts/v1.0/issueToken）
+            guard let stsURL = URL(string: base + "/sts/v1.0/issueToken") else {
+                return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "Speech Endpoint 无效")
+            }
+            var stsReq = URLRequest(url: stsURL)
+            stsReq.httpMethod = "POST"
+            stsReq.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+            stsReq.httpBody = Data()
+            do {
+                let (data, resp) = try await probeSession.data(for: stsReq)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 200, let sts = String(data: data, encoding: .utf8), sts.hasPrefix("ey") else {
+                    let secs = Date().timeIntervalSince(t0)
+                    let (short, detail) = parseHTTPError(status: code, data: data)
+                    return LiveProbeResult(ok: false, statusCode: code, seconds: secs, summary: short, detail: detail)
+                }
+                // 2) 真实 WebSocket 握手测试（wss://<host>/stt/speech/universal/v2，含 301 重定向跟随）
+                guard var comps = URLComponents(string: base) else {
+                    return LiveProbeResult(ok: false, seconds: Date().timeIntervalSince(t0), summary: "地址无效", detail: "无法构造 WebSocket 地址")
+                }
+                comps.scheme = "wss"
+                comps.path = "/stt/speech/universal/v2"
+                comps.queryItems = [URLQueryItem(name: "language", value: "zh-CN")]
+                var wsReq = URLRequest(url: comps.url!)
+                wsReq.setValue("Bearer \(sts)", forHTTPHeaderField: "Authorization")
+                wsReq.setValue(AzureSpeechUSP.requestID(), forHTTPHeaderField: "X-ConnectionId")
+                let ws = probeSession.webSocketTask(with: wsReq)
+                ws.resume()
+                defer { ws.cancel(with: .normalClosure, reason: nil) }
+                try await ws.send(.data(AzureSpeechUSP.speechConfigFrame(requestID: AzureSpeechUSP.requestID())))
+                let secs = Date().timeIntervalSince(t0)
+                return LiveProbeResult(ok: true, statusCode: 101, seconds: secs,
+                                       summary: String(format: "%.1fs", secs),
+                                       detail: "STS 令牌 + Universal v2 WebSocket 握手通过")
+            } catch {
+                let secs = Date().timeIntervalSince(t0)
+                return LiveProbeResult(ok: false, seconds: secs, summary: "WS 握手失败", detail: error.localizedDescription)
+            }
+        }
+
+        // MAI Realtime / OpenAI Realtime 部署：验证数据面端点与 Entra 权限
+        guard var comps = URLComponents(string: base) else {
+            return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "Realtime Endpoint 无效")
+        }
+        comps.scheme = "wss"
+        if binding.wireFormat == .maiRealtime {
+            comps.path = "/openai/realtime"
+            comps.queryItems = [URLQueryItem(name: "api-version", value: "2025-04-01-preview"),
+                                URLQueryItem(name: "deployment", value: binding.model)]
+        } else {
+            comps.path = "/openai/realtime"
+            comps.queryItems = [URLQueryItem(name: "api-version", value: "2025-04-01-preview"),
+                                URLQueryItem(name: "intent", value: "transcription"),
+                                URLQueryItem(name: "deployment", value: binding.model)]
+        }
+        var wsReq = URLRequest(url: comps.url!)
+        wsReq.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let ws = probeSession.webSocketTask(with: wsReq)
+        ws.resume()
+        defer { ws.cancel(with: .normalClosure, reason: nil) }
+        do {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                ws.sendPing { err in
+                    if let err { c.resume(throwing: err) } else { c.resume() }
+                }
+            }
+            let secs = Date().timeIntervalSince(t0)
+            return LiveProbeResult(ok: true, statusCode: 101, seconds: secs,
+                                   summary: String(format: "%.1fs", secs),
+                                   detail: "Realtime WebSocket 握手通过")
+        } catch {
+            let secs = Date().timeIntervalSince(t0)
+            let http = (ws.response as? HTTPURLResponse)?.statusCode
+            if let http {
+                let (short, detail) = parseHTTPError(status: http, data: Data())
+                return LiveProbeResult(ok: false, statusCode: http, seconds: secs, summary: short, detail: detail)
+            }
+            return LiveProbeResult(ok: false, seconds: secs, summary: "WS 失败", detail: error.localizedDescription)
+        }
+    }
+
+    private static func probeFastTranscription(base: String, binding: RoleBinding, scope: RoleSelectionStore.Scope,
+                                               bearer: String, startedAt t0: Date) async -> LiveProbeResult {
+        let wav = tinySilentWAV()
+        let boundary = "TapeMeetProbe-\(UUID().uuidString)"
+        var body = Data()
+        func appendField(_ name: String, _ value: String) {
+            body.append(contentsOf: "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8)
+        }
+        func appendFile(_ name: String, filename: String, mime: String, content: Data) {
+            body.append(contentsOf: "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"; filename=\"\(filename)\"\r\nContent-Type: \(mime)\r\n\r\n".utf8)
+            body.append(content)
+            body.append(contentsOf: "\r\n".utf8)
+        }
+
+        let targetURL: URL?
+        let okLabel: String
+        if scope == .gateway {
+            if binding.wireFormat == .openaiAudio {
+                targetURL = URL(string: base + "/v1/audio/transcriptions")
+                appendField("model", binding.model)
+                appendFile("file", filename: "probe.wav", mime: "audio/wav", content: wav)
+                okLabel = "网关 Audio Transcriptions 正常"
+            } else {
+                targetURL = URL(string: base + "/v1/audio/fast-transcriptions")
+                appendField("model", binding.model)
+                appendField("definition", #"{"locales":["zh-CN"],"diarization":{"enabled":true}}"#)
+                appendFile("audio", filename: "probe.wav", mime: "audio/wav", content: wav)
+                okLabel = "网关 Fast Transcription 正常"
+            }
+        } else if binding.wireFormat == .openaiAudio {
+            targetURL = URL(string: base + "/openai/v1/audio/transcriptions")
+            appendField("model", binding.model)
+            appendFile("file", filename: "probe.wav", mime: "audio/wav", content: wav)
+            okLabel = "Azure OpenAI Audio 转录正常"
+        } else if binding.wireFormat == .fastTranscriptionStandard {
+            targetURL = URL(string: base + "/speechtotext/transcriptions:transcribe?api-version=2024-11-15")
+            appendField("definition", #"{"locales":["zh-CN"],"diarization":{"enabled":true}}"#)
+            appendFile("audio", filename: "probe.wav", mime: "audio/wav", content: wav)
+            okLabel = "标准快速转录 (2024-11-15 · 含说话人分离) 正常"
+        } else {
+            targetURL = URL(string: base + "/speechtotext/transcriptions:transcribe?api-version=2025-10-15")
+            let def: [String: Any] = [
+                "diarization": ["enabled": true],
+                "enhancedMode": [
+                    "enabled": true,
+                    "model": binding.model.isEmpty ? PostTranscript.azureModel : binding.model,
+                    "modelOptions": ["timestamps": "segment", "transcribeStyle": "clean"]
+                ]
+            ]
+            let defStr = (try? String(data: JSONSerialization.data(withJSONObject: def, options: [.sortedKeys]), encoding: .utf8)) ?? "{}"
+            appendField("definition", defStr)
+            appendFile("audio", filename: "probe.wav", mime: "audio/wav", content: wav)
+            okLabel = "增强快速转录 (2025-10-15 · 含说话人分离) 正常"
+        }
+        body.append(contentsOf: "--\(boundary)--\r\n".utf8)
+
+        guard let url = targetURL else {
+            return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "Fast Transcription Endpoint 无效")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+        do {
+            let (data, resp) = try await probeSession.data(for: req)
+            let secs = Date().timeIntervalSince(t0)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 200 {
+                return LiveProbeResult(ok: true, statusCode: 200, seconds: secs,
+                                       summary: String(format: "%.1fs", secs), detail: okLabel)
+            }
+            let (short, detail) = parseHTTPError(status: code, data: data)
+            return LiveProbeResult(ok: false, statusCode: code, seconds: secs, summary: short, detail: detail)
+        } catch {
+            return LiveProbeResult(ok: false, seconds: Date().timeIntervalSince(t0), summary: "网络失败", detail: error.localizedDescription)
+        }
+    }
+
+    private static func probeAIText(base: String, binding: RoleBinding, scope: RoleSelectionStore.Scope,
+                                    bearer: String, startedAt t0: Date) async -> LiveProbeResult {
+        let isAnthropic = binding.wireFormat == .anthropic
+            || TranslationSettings.api(for: binding.model, wireFormat: binding.wireFormat) == "anthropic"
+        let path: String
+        if scope == .gateway {
+            path = isAnthropic ? "/v1/messages" : "/v1/chat/completions"
+        } else {
+            path = isAnthropic ? "/anthropic/v1/messages" : "/openai/v1/chat/completions"
+        }
+        guard let url = URL(string: base + path) else {
+            return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "AI 文本 Endpoint 无效")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload: [String: Any]
+        if isAnthropic {
+            req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            payload = [
+                "model": binding.model,
+                "max_tokens": 16,
+                "messages": [["role": "user", "content": "Reply OK"]]
+            ]
+        } else {
+            var p: [String: Any] = [
+                "model": binding.model,
+                "max_completion_tokens": 256,
+                "messages": [["role": "user", "content": "Reply OK"]]
+            ]
+            if let eff = TranslationSettings.effort(for: binding.model) {
+                p["reasoning_effort"] = eff
+            }
+            payload = p
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        do {
+            let (data, resp) = try await probeSession.data(for: req)
+            let secs = Date().timeIntervalSince(t0)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200 else {
+                let (short, detail) = parseHTTPError(status: code, data: data)
+                return LiveProbeResult(ok: false, statusCode: code, seconds: secs, summary: short, detail: detail)
+            }
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let text = CaptionTranslator.llmText(obj)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if text.isEmpty {
+                return LiveProbeResult(ok: false, statusCode: 200, seconds: secs,
+                                       summary: "返回空内容",
+                                       detail: "HTTP 200 但返回正文为空（可能为推理模型耗尽 token），建议换用响应更快的模型。")
+            }
+            return LiveProbeResult(ok: true, statusCode: 200, seconds: secs,
+                                   summary: String(format: "%.1fs", secs),
+                                   detail: isAnthropic ? "Anthropic Messages 推理正常" : "Chat Completions 推理正常")
+        } catch {
+            return LiveProbeResult(ok: false, seconds: Date().timeIntervalSince(t0), summary: "网络失败", detail: error.localizedDescription)
+        }
+    }
+
+    private static func probeAIVision(base: String, binding: RoleBinding, scope: RoleSelectionStore.Scope,
+                                      bearer: String, startedAt t0: Date) async -> LiveProbeResult {
+        let isAnthropic = binding.wireFormat == .anthropic
+            || TranslationSettings.api(for: binding.model, wireFormat: binding.wireFormat) == "anthropic"
+        let path: String
+        if scope == .gateway {
+            path = isAnthropic ? "/v1/messages" : "/v1/chat/completions"
+        } else {
+            path = isAnthropic ? "/anthropic/v1/messages" : "/openai/v1/chat/completions"
+        }
+        guard let url = URL(string: base + path) else {
+            return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "AI 视觉 Endpoint 无效")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload: [String: Any]
+        if isAnthropic {
+            req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            payload = [
+                "model": binding.model,
+                "max_tokens": 32,
+                "messages": [[
+                    "role": "user",
+                    "content": [
+                        ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": tinyProbePNGBase64]],
+                        ["type": "text", "text": "Reply OK"]
+                    ]
+                ]]
+            ]
+        } else {
+            var p: [String: Any] = [
+                "model": binding.model,
+                "max_completion_tokens": 256,
+                "messages": [[
+                    "role": "user",
+                    "content": [
+                        ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(tinyProbePNGBase64)", "detail": "low"]],
+                        ["type": "text", "text": "Reply OK"]
+                    ]
+                ]]
+            ]
+            if let eff = TranslationSettings.effort(for: binding.model) {
+                p["reasoning_effort"] = eff
+            }
+            payload = p
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        do {
+            let (data, resp) = try await probeSession.data(for: req)
+            let secs = Date().timeIntervalSince(t0)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200 else {
+                let (short, detail) = parseHTTPError(status: code, data: data)
+                return LiveProbeResult(ok: false, statusCode: code, seconds: secs, summary: short, detail: detail)
+            }
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let text = CaptionTranslator.llmText(obj)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if text.isEmpty {
+                return LiveProbeResult(ok: false, statusCode: 200, seconds: secs,
+                                       summary: "返回空内容",
+                                       detail: "视觉请求返回 HTTP 200 但正文为空，请换用其他多模态视觉模型。")
+            }
+            return LiveProbeResult(ok: true, statusCode: 200, seconds: secs,
+                                   summary: String(format: "%.1fs", secs),
+                                   detail: "多模态视觉读图正常")
+        } catch {
+            return LiveProbeResult(ok: false, seconds: Date().timeIntervalSince(t0), summary: "网络失败", detail: error.localizedDescription)
+        }
+    }
 }

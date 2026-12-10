@@ -546,4 +546,88 @@ final class AzureResourceDiscoveryTests: XCTestCase {
         XCTAssertGreaterThan(subs.count, 0)
         XCTAssertGreaterThan(catalog.accountCount, 0)
     }
+
+    func testLiveProbeHelpersAndEffortRules() {
+        // 1. tinySilentWAV produces valid 44-byte RIFF/WAVE header + 8000 bytes 16kHz mono PCM
+        let wav = AzureResourceDiscovery.tinySilentWAV()
+        XCTAssertEqual(wav.count, 8044)
+        XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: wav.subdata(in: 8 ..< 12), encoding: .ascii), "WAVE")
+
+        // 2. tinyProbePNGBase64 decodes to a valid PNG signature
+        let png = Data(base64Encoded: AzureResourceDiscovery.tinyProbePNGBase64)
+        XCTAssertNotNil(png)
+        XCTAssertEqual(Array(png!.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+        // 3. Structured HTTP error parsing
+        let unknownModelErr = Data(#"{"error":{"code":"unknown_model","message":"Unknown model"}}"#.utf8)
+        let parsed400 = AzureResourceDiscovery.parseHTTPError(status: 400, data: unknownModelErr)
+        XCTAssertEqual(parsed400.short, "400 unknown_model")
+        XCTAssertTrue(parsed400.detail.contains("unknown_model"))
+
+        let parsed403 = AzureResourceDiscovery.parseHTTPError(status: 403, data: Data(#"{"error":{"message":"Forbidden"}}"#.utf8))
+        XCTAssertEqual(parsed403.short, "403 缺少权限")
+        XCTAssertTrue(parsed403.detail.contains("Cognitive Services User"))
+
+        let parsed429 = AzureResourceDiscovery.parseHTTPError(status: 429, data: Data())
+        XCTAssertEqual(parsed429.short, "429 限流")
+
+        // 4. Reasoning effort rules (gpt-6.2* must use "low", never "none")
+        XCTAssertEqual(TranslationSettings.effort(for: "gpt-6.2-astra"), "low")
+        XCTAssertEqual(TranslationSettings.effort(for: "gpt-6.2-sol"), "low")
+        XCTAssertEqual(TranslationSettings.effort(for: "gpt-5.5"), "none")
+        XCTAssertEqual(TranslationSettings.effort(for: "gpt-6-luna-dz"), "none")
+        XCTAssertEqual(TranslationSettings.effort(for: "claude-sonnet-5-5"), "between_tools")
+        XCTAssertNil(TranslationSettings.effort(for: "kimi-k2.6"))
+
+        // 5. LiveVerificationReport counters
+        let report = AzureResourceDiscovery.LiveVerificationReport(
+            buckets: [
+                .speechStreaming: .init(ok: true, statusCode: 101, seconds: 0.9, summary: "0.9s", detail: "ok"),
+                .fastTranscription: .init(ok: true, statusCode: 200, seconds: 0.7, summary: "0.7s", detail: "ok"),
+                .aiText: .init(ok: false, statusCode: 400, seconds: 0.5, summary: "400 unknown_model", detail: "bad"),
+                .aiVision: .init(ok: true, statusCode: 200, seconds: 1.2, summary: "1.2s", detail: "ok"),
+            ]
+        )
+        XCTAssertEqual(report.passedCount, 3)
+        XCTAssertEqual(report.failedCount, 1)
+        XCTAssertEqual(report.totalCount, 4)
+    }
+
+    /// 真实端到端 4 能力桶 + Translator 实测（仅当设置 AIME_LIVE_AZ_SMOKE=1 时执行；只输出状态码与耗时，不打印账号/订阅/资源名）。
+    func testLiveAzureCLIVerifyAllSmoke() async throws {
+        guard ProcessInfo.processInfo.environment["AIME_LIVE_AZ_SMOKE"] == "1" else {
+            throw XCTSkip("仅在 AIME_LIVE_AZ_SMOKE=1 时执行真实端到端连接验证")
+        }
+        let status = await AzureResourceDiscovery.checkCLIStatus()
+        guard case .loggedIn(let current, _) = status else {
+            return XCTFail("Azure CLI 未登录或不可用")
+        }
+        let catalog = try await AzureResourceDiscovery.discover(subscriptionId: current.id)
+        var bindings: [CapabilityBucket: RoleBinding] = [:]
+        for bucket in CapabilityBucket.allCases {
+            if let top = catalog.options(for: bucket).first {
+                bindings[bucket] = top.toBinding()
+            }
+        }
+        let report = await AzureResourceDiscovery.verifyAll(
+            bindings: bindings,
+            scope: .azure,
+            subscription: current.id,
+            translatorEndpoint: catalog.translatorEndpoint
+        )
+        for bucket in CapabilityBucket.allCases {
+            if let r = report.buckets[bucket] {
+                print("LIVE_VERIFY bucket=\(bucket.rawValue) ok=\(r.ok) status=\(r.statusCode ?? -1) summary=\(r.summary)")
+            }
+        }
+        if let tr = report.translator {
+            print("LIVE_VERIFY bucket=translator ok=\(tr.ok) status=\(tr.statusCode ?? -1) summary=\(tr.summary)")
+        }
+        XCTAssertGreaterThan(report.totalCount, 0)
+        XCTAssertEqual(report.failedCount, 0, "所有推荐能力桶均应实测通过")
+        if let tr = report.translator {
+            XCTAssertTrue(tr.ok, "自动发现的 Translator 端点应实测通过")
+        }
+    }
 }
