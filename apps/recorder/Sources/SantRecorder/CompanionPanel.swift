@@ -233,11 +233,11 @@ private struct CardView: View {
                 Spacer()
             }
         }
-        .padding(10)
-        .frame(maxWidth: m.docked ? .infinity : 320, alignment: .leading)
-        .frame(width: m.docked ? nil : 320)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.78)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.yellow.opacity(0.5), lineWidth: 1))
+        .padding(11)
+        .frame(maxWidth: m.docked ? .infinity : 328, alignment: .leading)
+        .frame(width: m.docked ? nil : 328)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(BrandPalette.deep.opacity(0.92)))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(BrandPalette.adaptiveAccent.opacity(0.60), lineWidth: 1.2))
     }
 
     private var mentionCard: some View {
@@ -245,15 +245,15 @@ private struct CardView: View {
             HStack(spacing: 6) {
                 Text("🔔").font(.system(size: 13))
                 Text("\(mention.who) · \(MeetingCompanion.clock(mention.at)) \(mention.verb)")
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.88))
                 if mention.count > 1 { Text("连问 \(mention.count) 次").font(.system(size: 11)).foregroundStyle(.orange) }
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
                     .buttonStyle(.plain).foregroundStyle(.white.opacity(0.6))
             }
-            Text(mention.ask).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+            Text(mention.ask).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(.white)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("「\(mention.quote)」").font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
+            Text("「\(mention.quote)」").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.65)).lineLimit(2)
             HStack {
                 Button(mention.answered ? "已答 ✓" : "标为已答") { m.onAnswered(mention.id, !mention.answered); close() }
                     .controlSize(.small)
@@ -265,10 +265,10 @@ private struct CardView: View {
             }
         }
         .padding(12)
-        .frame(maxWidth: m.docked ? .infinity : 340, alignment: .leading)
-        .frame(width: m.docked ? nil : 340)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.78)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.orange.opacity(0.7), lineWidth: 1.5))
+        .frame(maxWidth: m.docked ? .infinity : 344, alignment: .leading)
+        .frame(width: m.docked ? nil : 344)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(BrandPalette.deep.opacity(0.92)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color(red: 0.961, green: 0.620, blue: 0.043).opacity(0.75), lineWidth: 1.5))
     }
 }
 
@@ -319,6 +319,7 @@ private struct AssistantView: View {
             if g.size.width < 760 { narrow } else { wide }
         }
         .frame(minWidth: 420, idealWidth: 860, minHeight: 360, idealHeight: 600)
+        .tint(BrandPalette.adaptiveAccent)
     }
 
     private var wide: some View {
@@ -424,10 +425,20 @@ private struct TranscriptView: View {
     @State private var hoverID: Int?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Image(systemName: m.active ? "waveform" : "waveform.slash").foregroundStyle(m.active ? .red : .secondary)
-                Text(m.active || m.live.isEmpty ? "实时字幕" : "上一场字幕").font(.headline)
-                Text(m.elapsed).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                AppBrandIcon(size: 18)
+                Circle()
+                    .fill(m.active ? (m.paused ? Color.orange : Color(red: 0.937, green: 0.267, blue: 0.267)) : Color.secondary.opacity(0.4))
+                    .frame(width: 7, height: 7)
+                Text(m.active || m.live.isEmpty ? "实时字幕" : "上一场字幕")
+                    .font(.system(size: 13.5, weight: .semibold))
+                if !m.elapsed.isEmpty {
+                    Text(m.elapsed)
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(BrandPalette.adaptiveAccent)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Capsule().fill(BrandPalette.adaptiveSoftFill))
+                }
                 if !m.cost.isEmpty {
                     Text("AI " + m.cost).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         .help("这场到现在的 AI 成本：真实用量 × 2026-11 公开价（估算，不是账单）")
@@ -438,13 +449,13 @@ private struct TranscriptView: View {
                     Button { m.onTogglePause() } label: {
                         Label(m.paused ? "继续录入" : "闲聊·暂停", systemImage: m.paused ? "play.fill" : "pause.fill")
                     }
-                    .controlSize(.small).tint(m.paused ? .orange : nil)
+                    .controlSize(.small).tint(m.paused ? .orange : BrandPalette.adaptiveAccent)
                     .help(m.paused ? "继续录（⌃⌥P）" : "暂停录入（⌃⌥P）：这段闲聊写成静音，不出字幕、不进纪要，计时照走")
                 }
                 if m.follow { Toggle("跟随", isOn: $m.follow).toggleStyle(.checkbox).controlSize(.small) }
                 else { Button("回到最新 ↓") { m.follow = true }.controlSize(.small) }
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(.horizontal, 14).padding(.vertical, 9)
             Divider()
             speakerStrip
             ScrollViewReader { proxy in
@@ -478,7 +489,7 @@ private struct TranscriptView: View {
                                         Button("马上帮我答这句") { m.onAnswerLine(l.who, l.text, l.at) }
                                         Button("复制") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(l.text, forType: .string) }
                                     }
-                                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(flash == l.id ? 0.16 : 0)))
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(BrandPalette.adaptiveAccent.opacity(flash == l.id ? 0.16 : 0)))
                                     .id(l.id)
                             case .page(let p):
                                 PageMarker(p: p)
@@ -531,11 +542,11 @@ private struct TranscriptView: View {
                                     Text("\(v.lines)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(Capsule().fill((v.who == "我" ? Color.accentColor : Self.color(v.who)).opacity(Self.unsure(v.who) ? 0.22 : 0.12)))
+                                .background(Capsule().fill((v.who == "我" ? BrandPalette.adaptiveAccent : Self.color(v.who)).opacity(Self.unsure(v.who) ? 0.22 : 0.12)))
                                 .overlay(Capsule().stroke(Self.unsure(v.who) ? Color.orange.opacity(0.6) : .clear, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(v.who == "我" ? Color.accentColor : Self.color(v.who))
+                            .foregroundStyle(v.who == "我" ? BrandPalette.adaptiveAccent : Self.color(v.who))
                             .help("说了 \(v.lines) 句 · 点一下标是谁")
                         }
                     }
@@ -557,7 +568,7 @@ private struct TranscriptView: View {
     private func line(_ l: LiveLine, final: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                let color = l.me ? Color.accentColor : Self.color(l.who)
+                let color = l.me ? BrandPalette.adaptiveAccent : Self.color(l.who)
                 if let v = l.voice, final, m.canLabel {
                     Button { popSpeaker(v, l.source) } label: {
                         Text(l.who).font(.caption.weight(.semibold)).foregroundStyle(color)
@@ -577,10 +588,18 @@ private struct TranscriptView: View {
                     .help("马上帮我答这句：几秒出快稿，联网 + WorkIQ 版随后替换")
                 }
             }
-            Text(l.text).foregroundStyle(final ? .primary : .secondary).textSelection(.enabled)
+            Text(l.text)
+                .font(.system(size: 13))
+                .lineSpacing(3)
+                .foregroundStyle(final ? .primary : .secondary)
+                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if m.bilingual, let tr = l.tr, !tr.isEmpty {
-                Text(tr).foregroundStyle(Color.teal.opacity(final ? 1 : 0.7)).textSelection(.enabled)
+                Text(tr)
+                    .font(.system(size: 12.5))
+                    .lineSpacing(2.5)
+                    .foregroundStyle(Color.teal.opacity(final ? 1 : 0.72))
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -604,8 +623,8 @@ private struct PageMarker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Image(systemName: "rectangle.on.rectangle").font(.caption).foregroundStyle(.blue)
-                Text("屏幕 · 第 \(p.no) 页\(p.revisit ? "（回到这页）" : "")").font(.caption.weight(.semibold)).foregroundStyle(.blue)
+                Image(systemName: "rectangle.on.rectangle").font(.caption).foregroundStyle(BrandPalette.adaptiveAccent)
+                Text("屏幕 · 第 \(p.no) 页\(p.revisit ? "（回到这页）" : "")").font(.caption.weight(.semibold)).foregroundStyle(BrandPalette.adaptiveAccent)
                 Text(MeetingCompanion.clock(p.at)).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
                 if !p.points.isEmpty {
@@ -632,8 +651,8 @@ private struct PageMarker: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.blue.opacity(0.07)))
-        .overlay(alignment: .leading) { Rectangle().fill(Color.blue.opacity(0.5)).frame(width: 3) }
+        .background(RoundedRectangle(cornerRadius: 8).fill(BrandPalette.adaptiveAccent.opacity(0.08)))
+        .overlay(alignment: .leading) { Rectangle().fill(BrandPalette.adaptiveAccent.opacity(0.55)).frame(width: 3) }
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
@@ -731,13 +750,13 @@ enum MindStyle {
     static func adaptive(_ light: NSColor, _ dark: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light })
     }
-    static let rootFill = adaptive(rgb(0x3370FF), rgb(0x4C88FF))
-    static let topicFill = adaptive(rgb(0xE1EAFF), rgb(0x3370FF, 0.22))
-    static let topicStroke = adaptive(rgb(0xBACEFD), rgb(0x4C88FF, 0.45))
-    static let topicText = adaptive(rgb(0x1F2329), rgb(0xEBEBEB))
-    static let leafText = adaptive(rgb(0x1F2329), rgb(0xDEE0E3))
-    static let line = adaptive(rgb(0xA6BCF5), rgb(0x5B6B8C))
-    static let paper = adaptive(rgb(0xFFFFFF), rgb(0x1F1F1F))
+    static let rootFill = adaptive(rgb(0x5B3DB8), rgb(0x7C5CFF))
+    static let topicFill = adaptive(rgb(0xEEE9FC), rgb(0x5B3DB8, 0.24))
+    static let topicStroke = adaptive(rgb(0xC7BDDF), rgb(0xA78BFA, 0.45))
+    static let topicText = adaptive(rgb(0x19142B), rgb(0xEFEBF9))
+    static let leafText = adaptive(rgb(0x19142B), rgb(0xDDD8EB))
+    static let line = adaptive(rgb(0xB4A4E3), rgb(0x6D5E99))
+    static let paper = adaptive(rgb(0xFFFFFF), rgb(0x1B1826))
 
     static func font(_ depth: Int) -> NSFont {
         switch depth {
@@ -885,17 +904,17 @@ enum BoardStyle {
     static let line = c(0xDEE0E3, 0x3A3C42)
     static let text = c(0x1F2329, 0xE6E7EA)
     static let sub = c(0x646A73, 0xA3A6AD)
-    /// 话题色（飞书画板的几组纯色）：(色头底, 深色字 / 圆点, 暗色色头底)
+    /// 话题色（TapeMeet 皇家紫领衔的和谐画板色）：(色头底, 深色字 / 圆点, 暗色色头底)
     static let sets: [(Int, Int, Int)] = [
-        (0xE1EAFF, 0x245BDB, 0x22315A), (0xD9F5EE, 0x0B7A61, 0x173F37), (0xFEEAD2, 0xB35A00, 0x4A3220),
-        (0xFBE1EC, 0xB3215D, 0x4A2233), (0xECE2FE, 0x6A3CC8, 0x35295A), (0xFFF5C2, 0x8F6A00, 0x473F1C),
+        (0xEEE9FC, 0x5B3DB8, 0x2F2258), (0xD9F5EE, 0x0B7A61, 0x173F37), (0xFEEAD2, 0xB35A00, 0x4A3220),
+        (0xE1EAFF, 0x245BDB, 0x22315A), (0xFBE1EC, 0xB3215D, 0x4A2233), (0xFFF5C2, 0x8F6A00, 0x473F1C),
     ]
     static func bar(_ tone: Int) -> Color {
         switch tone {
-        case BoardLayout.header: return c(0x245BDB, 0x2B4C9C)
+        case BoardLayout.header: return c(0x5B3DB8, 0x432B8C)
         case BoardLayout.decided: return c(0xD9F5EE, 0x173F37)
         case BoardLayout.open: return c(0xFEEAD2, 0x4A3220)
-        case BoardLayout.todo: return c(0xE1EAFF, 0x22315A)
+        case BoardLayout.todo: return c(0xEEE9FC, 0x2F2258)
         default: let s = sets[tone % sets.count]; return c(s.0, s.2)
         }
     }
@@ -904,7 +923,7 @@ enum BoardStyle {
         case BoardLayout.header: return c(0xFFFFFF, 0xFFFFFF)
         case BoardLayout.decided: return c(0x0B7A61, 0x5FD1B4)
         case BoardLayout.open: return c(0xB35A00, 0xF2A65A)
-        case BoardLayout.todo: return c(0x245BDB, 0x8AAEFF)
+        case BoardLayout.todo: return c(0x5B3DB8, 0xA78BFA)
         default: let v = sets[tone % sets.count].1; return MindStyle.adaptive(MindStyle.rgb(v), MindStyle.rgb(v).blended(withFraction: 0.5, of: .white) ?? MindStyle.rgb(v))
         }
     }
@@ -1742,15 +1761,16 @@ private struct NewDot: View {
 
 /// 总结页配色（飞书 UD 色：蓝 3370FF、绿 2EA121、橙 DE7802、紫 7F3BF5）。
 private enum Recap {
-    static let blue = MindStyle.adaptive(MindStyle.rgb(0x3370FF), MindStyle.rgb(0x6E97FF))
-    static let green = MindStyle.adaptive(MindStyle.rgb(0x2EA121), MindStyle.rgb(0x5DC255))
-    static let orange = MindStyle.adaptive(MindStyle.rgb(0xDE7802), MindStyle.rgb(0xF5A04B))
-    static let violet = MindStyle.adaptive(MindStyle.rgb(0x7F3BF5), MindStyle.rgb(0xA98BF8))
-    static let red = MindStyle.adaptive(MindStyle.rgb(0xF54A45), MindStyle.rgb(0xF76964))
-    static let blueBg = MindStyle.adaptive(MindStyle.rgb(0xE1EAFF), MindStyle.rgb(0x3370FF, 0.18))
-    static let greenBg = MindStyle.adaptive(MindStyle.rgb(0xE4F5E2), MindStyle.rgb(0x2EA121, 0.16))
-    static let orangeBg = MindStyle.adaptive(MindStyle.rgb(0xFEF1E1), MindStyle.rgb(0xDE7802, 0.16))
-    static let violetBg = MindStyle.adaptive(MindStyle.rgb(0xEFE6FE), MindStyle.rgb(0x7F3BF5, 0.18))
+    // 对齐 TapeMeet 品牌皇家紫（与 Windows BrandTheme.cs #5B3DB8 / #EEE9FC 保持一致）
+    static let blue = MindStyle.adaptive(MindStyle.rgb(0x5B3DB8), MindStyle.rgb(0xA78BFA))
+    static let green = MindStyle.adaptive(MindStyle.rgb(0x10B981), MindStyle.rgb(0x34D399))
+    static let orange = MindStyle.adaptive(MindStyle.rgb(0xD97706), MindStyle.rgb(0xF5A04B))
+    static let violet = MindStyle.adaptive(MindStyle.rgb(0x7C5CFF), MindStyle.rgb(0xA98BF8))
+    static let red = MindStyle.adaptive(MindStyle.rgb(0xDC2626), MindStyle.rgb(0xF76964))
+    static let blueBg = MindStyle.adaptive(MindStyle.rgb(0xEEE9FC), MindStyle.rgb(0x7C5CFF, 0.20))
+    static let greenBg = MindStyle.adaptive(MindStyle.rgb(0xE6F9F1), MindStyle.rgb(0x10B981, 0.16))
+    static let orangeBg = MindStyle.adaptive(MindStyle.rgb(0xFEF3C7), MindStyle.rgb(0xD97706, 0.16))
+    static let violetBg = MindStyle.adaptive(MindStyle.rgb(0xEFE6FE), MindStyle.rgb(0x7C5CFF, 0.20))
 }
 
 @MainActor
@@ -1961,7 +1981,7 @@ final class CompanionPanel: NSObject, NSWindowDelegate {
                 }
             }
             .frame(width: screen.width - pw)
-            Rectangle().fill(Color.accentColor.opacity(0.6)).frame(width: 2)
+            Rectangle().fill(BrandPalette.adaptiveAccent.opacity(0.65)).frame(width: 2)
             AssistantView(m: model).frame(width: pw - 2)
                 .background(Color(nsColor: .windowBackgroundColor))
         }

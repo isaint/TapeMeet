@@ -81,7 +81,9 @@ def recording_stem(manifest_path: str | os.PathLike[str]) -> str:
     ``<stem>_mix.wav`` etc., so the stem is the manifest name minus the sidecar
     suffix. Intake manifests use ``<stem>.intake.json``.
     """
-    name = Path(manifest_path).name
+    raw = os.fspath(manifest_path)
+    # Handle both POSIX '/' and Windows '\' separators when tested or run cross-platform.
+    name = re.split(r"[\\/]", raw)[-1] if raw else ""
     for suffix in ("_meta.json", ".intake.json", ".json"):
         if name.lower().endswith(suffix):
             return name[: -len(suffix)] or "meeting"

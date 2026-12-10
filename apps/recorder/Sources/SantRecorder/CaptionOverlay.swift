@@ -158,10 +158,10 @@ final class CaptionOverlay: NSObject, NSWindowDelegate {
 
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 3.5
-        dot.layer?.backgroundColor = NSColor.systemRed.cgColor
-        header.font = .systemFont(ofSize: 11, weight: .medium)
+        dot.layer?.backgroundColor = NSColor(srgbRed: 0.937, green: 0.267, blue: 0.267, alpha: 1).cgColor
+        header.font = .systemFont(ofSize: 11.5, weight: .medium)
         header.lineBreakMode = .byTruncatingTail
-        hint.font = .systemFont(ofSize: 10)
+        hint.font = .systemFont(ofSize: 10.5, weight: .regular)
         hint.alphaValue = 0
         grip.alphaValue = 0
         grip.onDrag = { [weak self] dx, dy, phase in self?.gripDragged(dx: dx, dy: dy, phase: phase) }
@@ -200,14 +200,14 @@ final class CaptionOverlay: NSObject, NSWindowDelegate {
 
     @objc func mouseEntered(with _: NSEvent) {
         guard !appearance.locked else { return }
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; hint.animator().alphaValue = 0.7; grip.animator().alphaValue = 0.8 }
-        tint.layer?.borderColor = NSColor.white.withAlphaComponent(0.35).cgColor
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; hint.animator().alphaValue = 0.78; grip.animator().alphaValue = 0.85 }
+        tint.layer?.borderColor = NSColor(srgbRed: 0.655, green: 0.545, blue: 0.980, alpha: 0.52).cgColor
     }
 
     @objc func mouseExited(with _: NSEvent) {
         guard !userResizing else { return }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.25; hint.animator().alphaValue = 0; grip.animator().alphaValue = 0 }
-        tint.layer?.borderColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        tint.layer?.borderColor = NSColor(srgbRed: 0.655, green: 0.545, blue: 0.980, alpha: appearance.backgroundOpacity < 0.05 ? 0 : 0.22).cgColor
     }
 
     // MARK: 外观
@@ -215,13 +215,14 @@ final class CaptionOverlay: NSObject, NSWindowDelegate {
     func apply() {
         appearance = CaptionAppearance()
         let bgA = appearance.backgroundOpacity
-        // 背景透明度 0 = 完全透明（没有毛玻璃），其它按比例叠暗色。
+        // TapeMeet v3 深紫夜玻璃底（bgA < 0.05 时完全透明无毛玻璃），提高浅色桌面上的字幕对比度。
         blur.isHidden = bgA < 0.05
-        tint.layer?.backgroundColor = NSColor.black.withAlphaComponent(bgA * 0.75).cgColor
-        tint.layer?.borderColor = NSColor.white.withAlphaComponent(bgA < 0.05 ? 0 : 0.10).cgColor
+        let glassAlpha = bgA < 0.05 ? 0 : min(0.95, bgA * 0.92 + 0.24)
+        tint.layer?.backgroundColor = NSColor(srgbRed: 0.075, green: 0.051, blue: 0.149, alpha: glassAlpha).cgColor
+        tint.layer?.borderColor = NSColor(srgbRed: 0.655, green: 0.545, blue: 0.980, alpha: bgA < 0.05 ? 0 : 0.28).cgColor
         panel.hasShadow = bgA >= 0.05
         let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(bgA < 0.3 ? 0.9 : 0.4)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(bgA < 0.3 ? 0.9 : 0.45)
         shadow.shadowBlurRadius = bgA < 0.3 ? 3 : 1.5
         shadow.shadowOffset = NSSize(width: 0, height: -1)
         for f in [header, hint] as [NSView] { f.shadow = shadow }
@@ -232,8 +233,8 @@ final class CaptionOverlay: NSObject, NSWindowDelegate {
             let r = w.convertToScreen(NSRect(origin: self.lines.convert(p, to: nil), size: .zero))
             pick(v, src, r.origin)
         }
-        header.textColor = NSColor.white.withAlphaComponent(0.72)
-        hint.textColor = NSColor.white
+        header.textColor = NSColor(srgbRed: 0.914, green: 0.890, blue: 0.996, alpha: 0.82)
+        hint.textColor = NSColor(srgbRed: 0.914, green: 0.890, blue: 0.996, alpha: 0.85)
         panel.isMovableByWindowBackground = !appearance.locked
         panel.styleMask = appearance.locked ? [.nonactivatingPanel, .borderless] : [.nonactivatingPanel, .borderless, .resizable]
         grip.isHidden = appearance.locked
@@ -553,6 +554,10 @@ final class CaptionOverlay: NSObject, NSWindowDelegate {
         header.stringValue = ([titleText, statusText, screenText, speakersFlash.isEmpty ? speakersText : speakersFlash] + tr)
             .filter { !$0.isEmpty }.joined(separator: "  ·  ")
         dot.isHidden = titleText.isEmpty
+        let isPreviewOrListen = titleText.contains("预览") || titleText.contains("实时字幕")
+        dot.layer?.backgroundColor = isPreviewOrListen
+            ? NSColor(srgbRed: 0.655, green: 0.545, blue: 0.980, alpha: 1).cgColor   // Royal Violet #A78BFA
+            : NSColor(srgbRed: 0.937, green: 0.267, blue: 0.267, alpha: 1).cgColor   // Coral Red #EF4444
     }
 
     /// 翻译连续失败、正在退避：标题栏提示一下（不再整场停掉）。

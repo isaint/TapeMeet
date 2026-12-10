@@ -1,0 +1,16 @@
+# Default maintainer across the TapeMeet monorepo
+* @isaint
+
+# Platform apps
+/apps/recorder/ @isaint
+/apps/windows/ @isaint
+/apps/android/ @isaint
+
+# Shared packages & cross-platform contracts
+/packages/contracts/ @isaint
+/packages/transcription-runtime/ @isaint
+/tests/fixtures/ @isaint
+
+# Brand assets & CI governance
+/assets/logo/ @isaint
+/.github/ @isaint

@@ -1,0 +1,84 @@
+name: TapeMeet CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  leak-scan:
+    name: Privacy & Public Source Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Scan repository for private hosts, secrets, and personal identifiers
+        run: python3 apps/windows/scripts/scan_public_source.py .
+
+  contracts-and-runtime:
+    name: Shared Contracts & Transcription Runtime (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install contract & runtime test dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "jsonschema[format]"
+          python3 -m pip install -e ./packages/transcription-runtime
+      - name: Run cross-platform contract tests
+        working-directory: packages/contracts
+        run: python3 -m unittest discover -s tests -v
+      - name: Run transcription runtime & Azure discovery parity tests
+        working-directory: packages/transcription-runtime
+        run: python3 -m unittest discover -s tests
+
+  macos:
+    name: macOS App & RecorderCore (Swift)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Swift toolchain
+        run: swift --version
+      - name: Run RecorderCore & parity unit tests
+        working-directory: apps/recorder
+        run: swift test
+      - name: Build SantRecorder macOS executable
+        working-directory: apps/recorder
+        run: swift build --product SantRecorder
+
+  windows:
+    name: Windows App & Capture Libraries (.NET 9)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Ensure FFmpeg & FFprobe are on PATH for Audio.Tests
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --no-progress -y
+          }
+          ffmpeg -version | Select-Object -First 1
+      - name: Restore & Build Windows solution
+        run: dotnet build apps/windows/src/AIMeetings.Win.sln -c Release
+      - name: Run Windows unit tests (excluding live audio hardware smoke)
+        run: |
+          dotnet test apps/windows/src/AIMeetings.Captions.Tests/AIMeetings.Captions.Tests.csproj -c Release --no-build
+          dotnet test apps/windows/src/AIMeetings.Detection.Tests/AIMeetings.Detection.Tests.csproj -c Release --no-build
+          dotnet test apps/windows/src/AIMeetings.Audio.Tests/AIMeetings.Audio.Tests.csproj -c Release --no-build --filter "FullyQualifiedName!~HardwareSmoke"
+          dotnet test apps/windows/src/AIMeetings.App.Tests/AIMeetings.App.Tests.csproj -c Release --no-build

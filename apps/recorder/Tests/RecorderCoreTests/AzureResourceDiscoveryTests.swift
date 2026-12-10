@@ -1,4 +1,7 @@
+import AudioTapLib
+import CoreGraphics
 import Foundation
+import ImageIO
 import XCTest
 @testable import RecorderCore
 
@@ -684,5 +687,189 @@ final class AzureResourceDiscoveryTests: XCTestCase {
                 XCTAssertEqual(passed, opts.count, "aiVision 中所有发现选项（含 grok-4.6）均应 100% 实测通过")
             }
         }
+    }
+
+    /// 全链路真实功能端到端验证（仅当设置 AIME_LIVE_E2E=1 时执行；不打印任何订阅/账号/资源名）：
+    /// 1. 实时字幕流式识别（AzureCaptioner 真实语音流）
+    /// 2. 实时双语翻译（CaptionTranslator：Azure Translator 快译 + LLM 上下文精译）
+    /// 3. 会后精转（PostTranscript：MAI-Transcribe-2.5 + whisper 部署级路由）
+    /// 4. 会中 AI 助手（MeetingCompanion：到哪了/章节/脑图 + 自由追问 Q&A）
+    /// 5. 共享屏幕视觉解读（ScreenReader：本机 OCR + Azure Vision 识图）
+    /// 6. 会议纪要导出与原话检索（MeetingSummary Markdown）
+    func testLiveTapeMeetFullFeaturePipeline() async throws {
+        guard ProcessInfo.processInfo.environment["AIME_LIVE_E2E"] == "1" else {
+            throw XCTSkip("仅在 AIME_LIVE_E2E=1 时执行全链路真实功能端到端测试")
+        }
+        let status = await AzureResourceDiscovery.checkCLIStatus()
+        guard case .loggedIn(let current, _) = status else {
+            return XCTFail("Azure CLI 未登录")
+        }
+        let catalog = try await AzureResourceDiscovery.discover(subscriptionId: current.id)
+        let speechOpt = try XCTUnwrap(catalog.speechStreaming.first { $0.wireFormat == .speechUniversalV2 })
+        let maiOpt = try XCTUnwrap(catalog.fastTranscription.first { $0.wireFormat == .fastTranscription })
+        let whisperOpt = catalog.fastTranscription.first { $0.wireFormat == .openaiAudio }
+        let textOpt = try XCTUnwrap(catalog.aiText.first)
+        let visionOpt = try XCTUnwrap(catalog.aiVision.first)
+        let translatorEp = try XCTUnwrap(catalog.translatorEndpoint)
+
+        // 生成一段真实英语朗读 16kHz mono WAV（用 macOS say + afconvert）
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("tapemeet-e2e-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let aiffURL = tmpDir.appendingPathComponent("speech.aiff")
+        let wavURL = tmpDir.appendingPathComponent("speech16k.wav")
+        let flacURL = tmpDir.appendingPathComponent("speech16k.flac")
+        func runTool(_ path: String, _ args: [String]) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: path)
+            p.arguments = args
+            try p.run(); p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus, 0, "\(path) exited \(p.terminationStatus)")
+        }
+        try runTool("/usr/bin/say", ["-v", "Samantha", "-o", aiffURL.path,
+                                      "Hello TapeMeet. Next quarter we will ship the Android client and finalize the budget."])
+        try runTool("/usr/bin/afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiffURL.path, wavURL.path])
+        try runTool("/usr/bin/afconvert", ["-f", "flac", "-d", "flac", wavURL.path, flacURL.path])
+
+        // 1. 实时字幕流式识别（AzureCaptioner）
+        actor CaptionCollector {
+            var texts: [String] = []
+            func add(_ t: String) { texts.append(t) }
+            func all() -> [String] { texts }
+        }
+        let collector = CaptionCollector()
+        let capSettings = CaptionSettings(
+            engine: "azure",
+            endpoint: AzureEndpointHelper.host(of: speechOpt.endpoint),
+            subscription: current.id,
+            locale: "en-US",
+            tokenEndpoint: nil
+        )
+        let captioner = AzureCaptioner(settings: capSettings, handler: { cap in
+            Task { await collector.add(cap.text) }
+        }, onGiveUp: { src, err in
+            print("E2E_1_CAPTION_GIVEUP src=\(src.rawValue) err=\(err.localizedDescription)")
+        })
+        try await captioner.start(settings: capSettings)
+        // Give Azure Speech WebSocket (issueToken + 301 redirect -> 101) time to establish before streaming
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        let wavData = try Data(contentsOf: wavURL)
+        let pcmData = wavData.dropFirst(44) // skip 44-byte RIFF/WAVE header
+        let samples: [Float] = pcmData.withUnsafeBytes { raw in
+            let i16 = raw.bindMemory(to: Int16.self)
+            return i16.map { Float($0) / 32768.0 }
+        }
+        let sink = captioner.sink(for: .remote)
+        let chunk = 1600 // 100ms at 16kHz
+        for start in stride(from: 0, to: samples.count, by: chunk) {
+            let end = min(start + chunk, samples.count)
+            sink(LiveAudioBuffer(samples: Array(samples[start..<end]), channelCount: 1, sampleRate: 16000, hostTime: 0))
+            try await Task.sleep(nanoseconds: 80_000_000) // near real-time 100ms chunks
+        }
+        // Append 2s silence and wait up to 8s for Azure Speech phrase finalization
+        let silence = [Float](repeating: 0, count: 1600)
+        for _ in 0..<20 {
+            sink(LiveAudioBuffer(samples: silence, channelCount: 1, sampleRate: 16000, hostTime: 0))
+            try await Task.sleep(nanoseconds: 100_000_000)
+            if !(await collector.all()).isEmpty { break }
+        }
+        for _ in 0..<40 {
+            if !(await collector.all()).isEmpty { break }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        captioner.stop()
+        let liveTexts = await collector.all()
+        print("E2E_1_LIVE_CAPTIONS count=\(liveTexts.count) sample=\(liveTexts.last ?? "<none>")")
+        XCTAssertFalse(liveTexts.isEmpty, "Azure Speech Universal v2 实时流式字幕应识别出真实语音")
+
+        // 2. 实时双语翻译（Azure Translator + LLM 精译）
+        let trSettings = TranslationSettings(
+            mode: "zh-Hans",
+            engine: "llm",
+            endpoint: AzureEndpointHelper.host(of: translatorEp),
+            llmEndpoint: textOpt.endpoint,
+            llmModel: textOpt.model,
+            llmTimeout: 10,
+            subscription: current.id
+        )
+        let translator = CaptionTranslator(settings: trSettings)
+        let probe = await translator.probe("Next quarter we will ship the Android client and finalize the budget.", to: "zh-Hans")
+        print("E2E_2_TRANSLATE quick=\(probe.quick ?? "<nil>") refined=\(probe.refined ?? "<nil>") quickSec=\(String(format: "%.2f", probe.quickSeconds)) refinedSec=\(String(format: "%.2f", probe.refinedSeconds)) err=\(probe.error ?? "none")")
+        XCTAssertNotNil(probe.quick, "Azure Translator 快译应返回译文")
+        XCTAssertNotNil(probe.refined, "Azure LLM 上下文精译应返回译文")
+
+        // 3. 会后精转（MAI-Transcribe-2.5 + whisper）
+        var azOpts = PostTranscript.AzureOptions()
+        azOpts.host = AzureEndpointHelper.host(of: maiOpt.endpoint)
+        azOpts.subscription = current.id
+        let maiHeard = try await PostTranscript.azure(azOpts, phrases: ["TapeMeet", "Android"])(wavURL)
+        print("E2E_3a_MAI_FAST pieces=\(maiHeard.pieces.count) text=\(maiHeard.text)")
+        XCTAssertFalse(maiHeard.text.isEmpty, "MAI-Transcribe-2.5 应对真实音频返回转写文本")
+
+        if let wOpt = whisperOpt, let wURL = PostTranscript.azureOpenAIAudioURL(endpoint: wOpt.endpoint, deployment: wOpt.model) {
+            let wHeard = try await PostTranscript.openAIAudio(url: wURL, model: wOpt.model, phrases: ["TapeMeet"]) {
+                try await AzureCLIToken.shared.token(subscription: current.id)
+            }(wavURL)
+            print("E2E_3b_WHISPER pieces=\(wHeard.pieces.count) text=\(wHeard.text)")
+            XCTAssertFalse(wHeard.text.isEmpty, "Azure OpenAI whisper 部署应对真实音频返回转写文本")
+        }
+
+        // 4. 会中 AI 助手（到哪了 + 脑图 + 自由追问 Q&A）
+        let compSettings = CompanionSettings(
+            mentions: true,
+            notify: false,
+            endpoint: textOpt.endpoint,
+            model: textOpt.model,
+            subscription: current.id,
+            recapModel: textOpt.model,
+            autoAnswer: true,
+            searchModel: textOpt.model
+        )
+        let companion = MeetingCompanion(settings: compSettings, names: ["Alex"], title: "TapeMeet 跨平台规划评审", attendees: ["Alex", "周明", "李娜"])
+        let sampleLines: [(Bool, String, String)] = [
+            (false, "周明", "目前 macOS 和 Windows 已经统一为 TapeMeet 品牌，支持 Azure AAD 零 Key 登录。"),
+            (true, "我", "对，接下来我们要规划 Android 客户端，复用同一套 Azure 发现和转写协议。"),
+            (false, "李娜", "Android 版预计需要多久可以出 Beta？预算大概怎么安排？"),
+            (true, "我", "Android Beta 预计 6 周内完成，我本周五把技术方案和预算表发给大家。")
+        ]
+        for (i, (me, who, txt)) in sampleLines.enumerated() {
+            _ = await companion.add(Caption(source: me ? .me : .remote, text: txt, isFinal: true, seconds: 2, speaker: me ? nil : who), at: Double(i) * 30 + 10)
+        }
+        let state = await companion.refresh(force: true)
+        print("E2E_4a_COMPANION topic=\(state.topic) chapters=\(state.chapters.count) decided=\(state.decided.count) todos=\(state.todos.count) hasMap=\(state.map != nil)")
+        XCTAssertFalse(state.topic.isEmpty || state.brief.isEmpty, "会中助手应产出真实主题与概要")
+        let qa = await companion.askQuestion("Android Beta 预计多久完成？谁来发方案？")
+        print("E2E_4b_COMPANION_QA answer=\(qa.answer.prefix(120))")
+        XCTAssertFalse(qa.answer.isEmpty, "会中助手 Q&A 应产出真实回答")
+
+        // 5. 共享屏幕视觉解读（本机 OCR + Azure Vision AI）
+        let slideW = 640, slideH = 360
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: slideW, height: slideH, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(red: 0.14, green: 0.08, blue: 0.28, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: slideW, height: slideH))
+        ctx.setFillColor(red: 0.96, green: 0.95, blue: 1.0, alpha: 1)
+        ctx.fill(CGRect(x: 40, y: 40, width: 560, height: 280))
+        ctx.setFillColor(red: 0.36, green: 0.24, blue: 0.72, alpha: 1)
+        ctx.fill(CGRect(x: 60, y: 240, width: 220, height: 50))
+        let cgImg = try XCTUnwrap(ctx.makeImage())
+        let jpeg = try XCTUnwrap(ScreenReader.jpeg(cgImg, maxSide: 640, quality: 0.85))
+        let look = ScreenReader.azure(model: visionOpt.model, endpoint: visionOpt.endpoint, subscription: current.id)
+        let visionRaw = try await look(ScreenReader.system, ScreenReader.userText(meeting: "TapeMeet 规划", previous: nil, ocr: "TapeMeet Architecture", captions: "我们在评审跨端方案"), jpeg)
+        print("E2E_5_SCREEN_VISION reply=\(visionRaw.prefix(160))")
+        var page = ScreenPage(id: 1, no: 1, at: 10, file: "p1.jpg", ocr: "TapeMeet Architecture")
+        XCTAssertTrue(ScreenReader.parse(visionRaw, into: &page), "ScreenReader 视觉模型应输出可解析的 JSON 页面结构")
+
+        // 6. 会议纪要 Markdown 导出
+        let summaryBody = await companion.summarySection(post: true) + "\n\n" + (await companion.qaSection())
+        let segs: [PostTranscript.Segment] = maiHeard.pieces.isEmpty
+            ? [.init(at: 0, me: false, who: "对方", text: maiHeard.text)]
+            : maiHeard.pieces.map { .init(at: $0.offset, me: false, who: $0.speaker.map { "说话人\($0)" } ?? "对方", text: $0.text) }
+        let mdURL = try XCTUnwrap(MeetingSummary.write(title: "TapeMeet 跨平台规划评审", app: "Microsoft Teams", started: Date(), stem: "20261210_e2e", dir: tmpDir, body: summaryBody, post: segs, live: []))
+        let mdContent = try String(contentsOf: mdURL, encoding: .utf8)
+        print("E2E_6_SUMMARY_MD bytes=\(mdContent.utf8.count) hasSummary=\(mdContent.contains("TapeMeet"))")
+        XCTAssertTrue(mdContent.contains("TapeMeet"))
+        XCTAssertGreaterThan(mdContent.utf8.count, 100)
     }
 }

@@ -1389,40 +1389,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let iconColors: [String: NSColor] = ["red": .systemRed, "blue": .systemBlue, "orange": .systemOrange,
                                                         "yellow": .systemYellow, "green": .systemGreen]
 
-    /// 缓存的 TapeMeet 单色菜单栏模板图标（18×18pt，来自 Resources/MenuBarIcon.png）。
+    /// 缓存的 TapeMeet 单色菜单栏模板图标（18×18pt，来自 Resources/MenuBarIcon.png，支持 .app 与开发裸跑）。
     private static let brandMenuBarImage: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
+        guard let url = BrandPalette.resourceURL(name: "MenuBarIcon", ext: "png"),
               let img = NSImage(contentsOf: url) else { return nil }
         img.size = NSSize(width: 18, height: 18)
         img.isTemplate = true
         return img
     }()
 
-    /// 菜单栏图标：空闲时使用 TapeMeet 品牌单色磁带模板图标，其余状态使用带语义色的 SF Symbol；开发版右下角加一个橙色小点。
+    /// 菜单栏图标：直接调用 RecorderCore 的 TapeMeetMenuBarIcon（与 iconshot 共享同一渲染器），
+    /// 所有状态统一保持 TapeMeet v3 磁带气泡轮廓 + 右下角语义状态点。
     private func statusImage(_ icon: RecorderIcon) -> NSImage? {
+        if let brand = Self.brandMenuBarImage {
+            return TapeMeetMenuBarIcon.render(brand: brand, icon: icon, isDev: flavor.isDev)
+        }
         let color = Self.iconColors[icon.colorName ?? ""]
-        let sym: NSImage
-        if icon == .idle, let brand = Self.brandMenuBarImage {
-            sym = brand.copy() as! NSImage   // swiftlint:disable:this force_cast
-        } else {
-            var cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-            if let color { cfg = cfg.applying(.init(hierarchicalColor: color)) }
-            guard let sf = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: icon.label)?.withSymbolConfiguration(cfg) else { return nil }
-            sym = sf
-        }
-        guard flavor.isDev else { sym.isTemplate = color == nil; return sym }
-        let size = NSSize(width: sym.size.width + 3, height: max(sym.size.height, 15))
-        let out = NSImage(size: size, flipped: false) { r in
-            let tint = color ?? NSColor.labelColor
-            let t = sym.copy() as! NSImage   // swiftlint:disable:this force_cast
-            if color == nil { t.isTemplate = false; tint.set() }
-            t.draw(in: NSRect(x: 0, y: (r.height - sym.size.height) / 2, width: sym.size.width, height: sym.size.height))
-            NSColor.systemOrange.setFill()
-            NSBezierPath(ovalIn: NSRect(x: r.width - 6, y: 0, width: 6, height: 6)).fill()
-            return true
-        }
-        out.isTemplate = false
-        return out
+        var cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        if let color { cfg = cfg.applying(.init(hierarchicalColor: color)) }
+        let sf = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: icon.label)?.withSymbolConfiguration(cfg)
+        sf?.isTemplate = color == nil
+        return sf
     }
 
     static func clock(_ t: TimeInterval) -> String {

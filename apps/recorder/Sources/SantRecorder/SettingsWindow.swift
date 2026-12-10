@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import CoreGraphics
 import RecorderCore
 import ServiceManagement
 import SwiftUI
@@ -19,33 +21,73 @@ final class SettingsModel: ObservableObject {
 
 // MARK: 品牌色彩与共用组件
 
-private enum BrandPalette {
-    static let primary = Color(red: 0.353, green: 0.220, blue: 0.627)    // #5A38A0
+enum BrandPalette {
+    static let primary = Color(red: 0.357, green: 0.239, blue: 0.722)    // #5B3DB8 (synced with Windows BrandTheme)
     static let secondary = Color(red: 0.176, green: 0.831, blue: 0.749)  // #2DD4BF
-    static let deep = Color(red: 0.102, green: 0.059, blue: 0.220)       // #1A0F38
-    /// 自适应主色：浅色模式下用品牌深紫，深色模式下提亮为柔和紫罗兰以保证 WCAG AA 对比度。
+    static let deep = Color(red: 0.118, green: 0.067, blue: 0.271)       // #1E1145
+    /// 自适应主色：浅色模式下用皇家紫 #5B3DB8，深色模式下提亮为柔和紫罗兰 #A78BFA 以保证 WCAG AA 对比度。
     static let adaptiveAccent = Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return isDark
             ? NSColor(red: 0.655, green: 0.545, blue: 0.980, alpha: 1.0) // #A78BFA
-            : NSColor(red: 0.353, green: 0.220, blue: 0.627, alpha: 1.0) // #5A38A0
+            : NSColor(red: 0.357, green: 0.239, blue: 0.722, alpha: 1.0) // #5B3DB8
+    })
+    /// 选中态 / 柔底填充色（浅色 #EEE9FC，深色 #7C5CFF @ 20%）。
+    static let adaptiveSoftFill = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark
+            ? NSColor(red: 0.486, green: 0.361, blue: 1.000, alpha: 0.20)
+            : NSColor(red: 0.933, green: 0.914, blue: 0.988, alpha: 1.0)  // #EEE9FC
+    })
+    static let adaptiveSoftBorder = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark
+            ? NSColor(red: 0.655, green: 0.545, blue: 0.980, alpha: 0.32)
+            : NSColor(red: 0.357, green: 0.239, blue: 0.722, alpha: 0.24)
     })
     static let gradient = LinearGradient(
         colors: [primary, deep],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
+
+    /// 定位应用资源文件：优先读取 `.app` Bundle；开发裸跑（`.build/debug/SantRecorder`）时向上查找 `Resources/` 目录。
+    static func resourceURL(name: String, ext: String) -> URL? {
+        if let u = Bundle.main.url(forResource: name, withExtension: ext) { return u }
+        let fm = FileManager.default
+        if let exec = Bundle.main.executableURL?.resolvingSymlinksInPath() {
+            var dir = exec.deletingLastPathComponent()
+            for _ in 0 ..< 6 {
+                let candidate = dir.appendingPathComponent("Resources/\(name).\(ext)")
+                if fm.fileExists(atPath: candidate.path) { return candidate }
+                let parent = dir.deletingLastPathComponent()
+                if parent.path == dir.path { break }
+                dir = parent
+            }
+        }
+        return nil
+    }
+}
+
+/// TapeMeet 统一字号与排版阶梯（中英文混排清晰易读，避免 10pt 挤压感）。
+enum BrandType {
+    static let pageTitle = Font.system(size: 17, weight: .semibold)
+    static let pageSubtitle = Font.system(size: 12, weight: .regular)
+    static let sectionTitle = Font.system(size: 13, weight: .semibold)
+    static let rowTitle = Font.system(size: 13, weight: .medium)
+    static let footnote = Font.system(size: 11.5, weight: .regular)
+    static let badge = Font.system(size: 10.5, weight: .semibold)
 }
 
 private struct Badge: View {
     let text: String
-    var color: Color = .accentColor
-    init(_ text: String, _ color: Color = .accentColor) { self.text = text; self.color = color }
+    var color: Color = BrandPalette.adaptiveAccent
+    init(_ text: String, _ color: Color = BrandPalette.adaptiveAccent) { self.text = text; self.color = color }
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
+            .font(BrandType.badge)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 2.5)
             .background(Capsule().fill(color.opacity(0.14)))
             .foregroundStyle(color)
     }
@@ -56,12 +98,12 @@ private struct StatusPill: View {
     let color: Color
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(.caption.weight(.medium)).foregroundStyle(color)
+            Circle().fill(color).frame(width: 6.5, height: 6.5)
+            Text(text).font(.system(size: 11.5, weight: .medium)).foregroundStyle(color)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 9.5)
         .padding(.vertical, 3.5)
-        .background(Capsule().fill(color.opacity(0.12)))
+        .background(Capsule().fill(color.opacity(0.13)))
     }
 }
 
@@ -70,8 +112,14 @@ private struct SectionHeader: View {
     let icon: String
     init(_ title: String, icon: String) { self.title = title; self.icon = icon }
     var body: some View {
-        Label(title, systemImage: icon)
-            .font(.subheadline.weight(.semibold))
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(BrandPalette.adaptiveAccent)
+            Text(title)
+                .font(BrandType.sectionTitle)
+                .foregroundStyle(.primary)
+        }
     }
 }
 
@@ -87,7 +135,7 @@ private struct ChoiceRow<Trailing: View>: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected ? BrandPalette.adaptiveAccent : Color.secondary)
                     .padding(.top, 1.5)
                 VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 6) {
@@ -115,11 +163,11 @@ extension ChoiceRow where Trailing == EmptyView {
     }
 }
 
-/// TapeMeet 真实应用图标（优先从 `.app` Bundle 加载 `AppIcon.icns`，非 `.app` 裸运行或缺失时降级为品牌渐变徽标，避免 macOS 默认文件夹图标）。
-private struct AppBrandIcon: View {
+/// TapeMeet v3 真实应用图标（优先加载 `AppIcon.icns`，涵盖 `.app` 与开发版 `Resources/`；缺失时绘制 TapeMeet 磁带气泡矢量图标，绝不退回系统文件夹图标）。
+struct AppBrandIcon: View {
     var size: CGFloat = 56
     private static let cachedBundleIcon: NSImage? = {
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+        if let url = BrandPalette.resourceURL(name: "AppIcon", ext: "icns"),
            let img = NSImage(contentsOf: url), img.isValid {
             return img
         }
@@ -138,12 +186,28 @@ private struct AppBrandIcon: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
             } else {
+                // TapeMeet v3 磁带气泡矢量兜底
                 ZStack {
                     RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
                         .fill(BrandPalette.gradient)
-                    Image(systemName: "waveform")
-                        .font(.system(size: size * 0.44, weight: .semibold))
-                        .foregroundStyle(.white)
+                    VStack(spacing: size * 0.08) {
+                        RoundedRectangle(cornerRadius: size * 0.12, style: .continuous)
+                            .fill(Color.white.opacity(0.95))
+                            .frame(width: size * 0.72, height: size * 0.50)
+                            .overlay {
+                                HStack(spacing: size * 0.14) {
+                                    Circle().stroke(BrandPalette.deep, lineWidth: max(2, size * 0.055))
+                                        .frame(width: size * 0.18, height: size * 0.18)
+                                    Circle().stroke(BrandPalette.deep, lineWidth: max(2, size * 0.055))
+                                        .frame(width: size * 0.18, height: size * 0.18)
+                                }
+                            }
+                        HStack(spacing: size * 0.04) {
+                            Capsule().fill(BrandPalette.secondary).frame(width: size * 0.18, height: max(2.5, size * 0.06))
+                            Capsule().fill(Color(red: 0.478, green: 0.659, blue: 1.0)).frame(width: size * 0.24, height: max(2.5, size * 0.06))
+                            Capsule().fill(Color(red: 1.0, green: 0.690, blue: 0.125)).frame(width: size * 0.10, height: max(2.5, size * 0.06))
+                        }
+                    }
                 }
             }
         }
@@ -184,6 +248,7 @@ private struct ConnectionTab: View {
 
     // 实时端到端连接验证状态
     @State private var verifying = false
+    @State private var verifyingBuckets: Set<CapabilityBucket> = []
     @State private var azureReport = AzureResourceDiscovery.LiveVerificationReport()
     @State private var gatewayReport = AzureResourceDiscovery.LiveVerificationReport()
     @State private var discoveryTask: Task<Void, Never>?
@@ -299,7 +364,7 @@ private struct ConnectionTab: View {
             if activeMode == .key {
                 let norm = Connection.normalize(endpoint)
                 if saved && !norm.isEmpty {
-                    if verifying {
+                    if verifying || !verifyingBuckets.isEmpty {
                         return ("正在实测…", .blue, "API 网关模式已连接", norm)
                     }
                     if report.totalCount > 0 {
@@ -308,8 +373,8 @@ private struct ConnectionTab: View {
                         }
                         return ("\(report.passedCount)/\(report.totalCount) 通过 · \(report.failedCount) 项异常", .orange, "API 网关模式已连接", norm)
                     }
-                    let countText = configuredCount > 0 ? "\(configuredCount)/4 能力已就绪" : "已保存 Key"
-                    return (countText, configuredCount > 0 ? .green : .blue, "API 网关模式已连接", norm)
+                    let countText = configuredCount > 0 ? "已配置 \(configuredCount)/4 · 待实测" : "已保存 Key"
+                    return (countText, configuredCount > 0 ? BrandPalette.adaptiveAccent : .blue, "API 网关模式已连接", norm)
                 }
                 return ("待配置", .orange, "尚未配置 API 网关", "填写 API 地址并保存 Key 后点击「测试连接并加载模型」")
             } else {
@@ -319,7 +384,7 @@ private struct ConnectionTab: View {
                     let sub = configuredCount > 0
                         ? "Entra ID：\(userLabel) · 订阅：\(subName)"
                         : "已登录 \(userLabel) · 正在或可随时点击「加载 / 刷新 Azure 资源」"
-                    if verifying {
+                    if verifying || !verifyingBuckets.isEmpty {
                         return ("正在实测…", .blue, "Azure CLI (Entra ID / AAD)", sub)
                     }
                     if discovering {
@@ -331,8 +396,8 @@ private struct ConnectionTab: View {
                         }
                         return ("\(report.passedCount)/\(report.totalCount) 通过 · \(report.failedCount) 项异常", .orange, "Azure CLI (Entra ID / AAD)", sub)
                     }
-                    let pill = configuredCount > 0 ? "\(configuredCount)/4 能力已就绪" : "待加载资源"
-                    return (pill, configuredCount > 0 ? .green : .blue, "Azure CLI (Entra ID / AAD)", sub)
+                    let pill = configuredCount > 0 ? "已配置 \(configuredCount)/4 · 待实测" : "待加载资源"
+                    return (pill, configuredCount > 0 ? BrandPalette.adaptiveAccent : .blue, "Azure CLI (Entra ID / AAD)", sub)
                 }
                 if case .notInstalled = cliStatus {
                     return ("未安装 az", .orange, "未检测到 Azure CLI", "执行 brew install azure-cli，或切换至 API 网关模式")
@@ -669,7 +734,7 @@ private struct ConnectionTab: View {
                     }
                 } label: {
                     HStack(spacing: 7) {
-                        bucketStatusIcon(isReady: isReady, probe: probe)
+                        bucketStatusIcon(isReady: isReady, isTesting: verifying || verifyingBuckets.contains(bucket), probe: probe)
                         Label(bucket.title, systemImage: bucketIcon(bucket))
                     }
                 }
@@ -709,18 +774,22 @@ private struct ConnectionTab: View {
                     }
                 } label: {
                     HStack(spacing: 7) {
-                        bucketStatusIcon(isReady: true, probe: probe)
+                        bucketStatusIcon(isReady: true, isTesting: verifying || verifyingBuckets.contains(bucket), probe: probe)
                         Label(bucket.title, systemImage: bucketIcon(bucket))
                     }
                 }
                 if let cur = bindings.wrappedValue[bucket],
                    let opt = options.first(where: { $0.endpoint == cur.endpoint && $0.model == cur.model && $0.wireFormat == cur.wireFormat }) {
                     let metaText = opt.detail.isEmpty ? bucket.subtitle : "\(bucket.subtitle) · \(opt.detail)"
+                    let isTestingThis = verifying || verifyingBuckets.contains(bucket)
                     HStack(alignment: .center, spacing: 6) {
                         if let probe {
                             Badge(probe.ok ? "✓ 实测 \(probe.summary)" : "✗ \(probe.summary)", probe.ok ? .green : .red)
                                 .fixedSize()
                                 .help(probe.detail)
+                        } else {
+                            Badge("已配置 · 待实测", BrandPalette.adaptiveAccent)
+                                .fixedSize()
                         }
                         if opt.supportsDiarization == true {
                             Badge("说话人分离", .green)
@@ -737,8 +806,27 @@ private struct ConnectionTab: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .help(metaText)
+                        Spacer(minLength: 4)
+                        Button {
+                            guard !isDemoPreview else { return }
+                            Task { await verifySingleBucket(bucket, scope: scope) }
+                        } label: {
+                            if isTestingThis {
+                                ProgressView().controlSize(.mini).frame(width: 12, height: 12)
+                            } else if let probe, !probe.ok {
+                                Label("重试", systemImage: "arrow.clockwise")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            } else {
+                                Label(probe == nil ? "实测" : "重测", systemImage: "play.fill")
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle((probe?.ok == false) ? Color.red : BrandPalette.adaptiveAccent)
+                        .disabled(isTestingThis || discovering || testing)
+                        .help("单独实测「\(bucket.title)」所选模型的端到端连通性")
                     }
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 22)
                 }
@@ -760,8 +848,8 @@ private struct ConnectionTab: View {
     }
 
     @ViewBuilder
-    private func bucketStatusIcon(isReady: Bool, probe: AzureResourceDiscovery.LiveProbeResult?) -> some View {
-        if verifying && isReady {
+    private func bucketStatusIcon(isReady: Bool, isTesting: Bool, probe: AzureResourceDiscovery.LiveProbeResult?) -> some View {
+        if isTesting && isReady {
             ProgressView()
                 .controlSize(.mini)
                 .frame(width: 12, height: 12)
@@ -770,9 +858,32 @@ private struct ConnectionTab: View {
                 .foregroundStyle(probe.ok ? Color.green : Color.red)
                 .font(.caption)
         } else {
-            Image(systemName: isReady ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(isReady ? Color.green : Color.secondary.opacity(0.6))
+            Image(systemName: isReady ? "smallcircle.filled.circle" : "circle.dashed")
+                .foregroundStyle(isReady ? BrandPalette.adaptiveAccent : Color.secondary.opacity(0.6))
                 .font(.caption)
+        }
+    }
+
+    private func verifySingleBucket(_ bucket: CapabilityBucket, scope: RoleSelectionStore.Scope) async {
+        let bindings = scope == .gateway ? gatewayBindings : azureBindings
+        guard let binding = bindings[bucket], binding.isConfigured else { return }
+        let expectedSub = selectedSubId
+        verifyingBuckets.insert(bucket)
+        defer { verifyingBuckets.remove(bucket) }
+        let res = await AzureResourceDiscovery.verifyBinding(
+            bucket: bucket,
+            binding: binding,
+            scope: scope,
+            subscription: expectedSub,
+            gatewayKey: scope == .gateway ? WebIQ.loadKey() : nil
+        )
+        guard !Task.isCancelled else { return }
+        if scope == .gateway {
+            guard gatewayBindings[bucket] == binding else { return }
+            gatewayReport.buckets[bucket] = res
+        } else {
+            guard selectedSubId == expectedSub, azureBindings[bucket] == binding else { return }
+            azureReport.buckets[bucket] = res
         }
     }
 
@@ -1055,6 +1166,12 @@ private struct CaptionsTab: View {
     @AppStorage("captionMaxSegmentSeconds") private var maxSegment = 10.0
     @AppStorage("liveCaptionRemoteRows") private var remoteRows = 3
     @AppStorage("liveCaptionMeRows") private var meRows = 2
+    @AppStorage("liveCaptionFontSize") private var captionFontSize = 22.0
+    @AppStorage("liveCaptionTextColorHex") private var captionTextHex = "#FFFFFF"
+    @AppStorage("liveCaptionTextOpacity") private var captionTextOpacity = 1.0
+    @AppStorage("liveCaptionBackgroundOpacity") private var captionBgOpacity = 0.55
+    @AppStorage("liveCaptionShowMe") private var captionShowMe = true
+    @AppStorage("liveCaptionLocked") private var captionLocked = false
     @AppStorage("mentionAlerts") private var mentions = true
     @AppStorage("mentionNotify") private var mentionNotify = true
     @AppStorage("autoAnswerQuestions") private var autoAnswer = true
@@ -1063,15 +1180,40 @@ private struct CaptionsTab: View {
     @AppStorage("screenAuto") private var screenAuto = true
     @AppStorage("companionRecapModel") private var recapModel = CompanionSettings.defaultRecapModel
 
+    private var isDemoPreview: Bool {
+        BuildFlavor.current.isDev && UserDefaults.standard.bool(forKey: "settingsshotDemo")
+    }
     private var activeScope: RoleSelectionStore.Scope {
         Connection.current().usesKey ? .gateway : .azure
     }
+    private var boundSpeechModel: RoleBinding? {
+        if isDemoPreview {
+            return RoleBinding(endpoint: "https://demo-speech-eu.cognitiveservices.azure.com",
+                               model: "azure-speech-realtime", wireFormat: .speechUniversalV2,
+                               displayName: "Azure Speech 实时转写 (demo-speech-eu · swedencentral)",
+                               accountName: "demo-speech-eu", location: "swedencentral")
+        }
+        return RoleSelectionStore.load(.speechStreaming, scope: activeScope)
+    }
     private var boundTextModel: RoleBinding? {
-        RoleSelectionStore.load(.aiText, scope: activeScope)
+        if isDemoPreview {
+            return RoleBinding(endpoint: "https://demo-foundry-eu.services.ai.azure.com",
+                               model: "claude-sonnet-5-5", wireFormat: .anthropic,
+                               displayName: "claude-sonnet-5-5 (demo-foundry-eu · swedencentral)",
+                               accountName: "demo-foundry-eu", location: "swedencentral")
+        }
+        return RoleSelectionStore.load(.aiText, scope: activeScope)
     }
     private var boundVisionModel: RoleBinding? {
-        RoleSelectionStore.load(.aiVision, scope: activeScope)
+        if isDemoPreview {
+            return RoleBinding(endpoint: "https://demo-foundry-eu.services.ai.azure.com",
+                               model: "gpt-5.4-mini", wireFormat: .openai,
+                               displayName: "gpt-5.4-mini (demo-foundry-eu · swedencentral)",
+                               accountName: "demo-foundry-eu", location: "swedencentral")
+        }
+        return RoleSelectionStore.load(.aiVision, scope: activeScope)
     }
+    @State private var showFallbackEngines = false
 
     static let engines: [(id: String, name: String, badges: [(String, Color)], note: String)] = [
         ("mai", "MAI-Transcribe-2-Streaming", [("推荐", .accentColor), ("流式", .cyan)],
@@ -1103,19 +1245,43 @@ private struct CaptionsTab: View {
             }
 
             Section {
-                ForEach(Self.engines, id: \.id) { e in
-                    ChoiceRow(selected: m.captionEngine == e.id, title: e.name, badges: e.badges, note: e.note,
-                              action: { m.setCaptionEngine(e.id) }) {
-                        if e.id == "whisper", m.captionEngine == "whisper" {
-                            Picker("延迟", selection: $delay) { ForEach(delays, id: \.0) { Text($0.1).tag($0.0) } }
-                                .labelsHidden().fixedSize()
+                if let bound = boundSpeechModel, bound.isConfigured {
+                    LabeledContent("当前实时字幕模型") {
+                        HStack(spacing: 8) {
+                            Badge("连接页生效", .green)
+                            Text(bound.displayName.isEmpty ? bound.model : bound.displayName)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(1)
+                            Button("去连接页切换") { onOpenConnection() }
+                                .controlSize(.small)
+                        }
+                    }
+                    DisclosureGroup("兜底识别引擎（仅连接页未选定模型时生效）", isExpanded: $showFallbackEngines) {
+                        ForEach(Self.engines, id: \.id) { e in
+                            ChoiceRow(selected: m.captionEngine == e.id, title: e.name, badges: e.badges, note: e.note,
+                                      action: { m.setCaptionEngine(e.id) }) {
+                                if e.id == "whisper", m.captionEngine == "whisper" {
+                                    Picker("延迟", selection: $delay) { ForEach(delays, id: \.0) { Text($0.1).tag($0.0) } }
+                                        .labelsHidden().fixedSize()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    ForEach(Self.engines, id: \.id) { e in
+                        ChoiceRow(selected: m.captionEngine == e.id, title: e.name, badges: e.badges, note: e.note,
+                                  action: { m.setCaptionEngine(e.id) }) {
+                            if e.id == "whisper", m.captionEngine == "whisper" {
+                                Picker("延迟", selection: $delay) { ForEach(delays, id: \.0) { Text($0.1).tag($0.0) } }
+                                    .labelsHidden().fixedSize()
+                            }
                         }
                     }
                 }
             } header: {
                 SectionHeader("实时识别引擎", icon: "cpu")
             } footer: {
-                Text("首选引擎不可用时自动按顺序降级（MAI → Azure Speech → Whisper → 本机），录音与字幕不中断。")
+                Text("优先使用你在「连接与模型」页「实时字幕」桶中选定的模型；不可用时自动按顺序降级（MAI → Azure Speech → Whisper → 本机），录音与字幕不中断。")
                     .settingsFootnote()
             }
 
@@ -1136,13 +1302,117 @@ private struct CaptionsTab: View {
                     .onChange(of: remoteRows) { _, _ in onLookChanged() }
                 Stepper("浮动条显示我 \(meRows) 句", value: $meRows, in: 1 ... 8)
                     .onChange(of: meRows) { _, _ in onLookChanged() }
-                LabeledContent("颜色、字号、透明度与位置锁定") {
-                    Button("打开字幕外观预览…") { openLook() }
-                }
             } header: {
-                SectionHeader("语言与显示", icon: "textformat.size")
+                SectionHeader("识别语言与断句", icon: "textformat.size")
             } footer: {
                 Text("平时按标点和停顿自动断句；连续长句达到上限时长后切分。Azure Speech 与本机识别不支持自动语种时将回退为中文。")
+                    .settingsFootnote()
+            }
+
+            Section {
+                captionStudioPreview
+                LabeledContent("文字颜色") {
+                    HStack(spacing: 10) {
+                        ForEach(CaptionAppearance.swatches, id: \.1) { name, hex in
+                            let selected = captionTextHex.uppercased() == hex
+                            Button {
+                                captionTextHex = hex
+                                onLookChanged()
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .fill(Self.colorFromHex(hex))
+                                        .frame(width: 22, height: 22)
+                                        .overlay(Circle().stroke(Color.primary.opacity(0.22), lineWidth: 0.8))
+                                    if selected {
+                                        Circle()
+                                            .stroke(BrandPalette.adaptiveAccent, lineWidth: 2.2)
+                                            .frame(width: 28, height: 28)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help(name)
+                        }
+                    }
+                }
+                LabeledContent("字幕字号") {
+                    HStack(spacing: 8) {
+                        Slider(value: $captionFontSize, in: 12 ... 48, step: 2)
+                            .frame(width: 150)
+                            .onChange(of: captionFontSize) { _, _ in onLookChanged() }
+                        Text("\(Int(captionFontSize)) pt")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .frame(width: 40, alignment: .trailing)
+                        HStack(spacing: 4) {
+                            ForEach([(18.0, "小"), (22.0, "标准"), (28.0, "大"), (36.0, "演讲")], id: \.0) { sz, lbl in
+                                let active = abs(captionFontSize - sz) < 0.5
+                                Button(lbl) {
+                                    captionFontSize = sz
+                                    onLookChanged()
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(Capsule().fill(active ? BrandPalette.adaptiveAccent : Color.primary.opacity(0.07)))
+                                .foregroundStyle(active ? Color.white : Color.secondary)
+                            }
+                        }
+                    }
+                }
+                LabeledContent("玻璃背景深度") {
+                    Picker("", selection: $captionBgOpacity) {
+                        Text("透明").tag(0.0)
+                        Text("淡").tag(0.25)
+                        Text("标准").tag(0.55)
+                        Text("深").tag(0.75)
+                        Text("很深").tag(0.9)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 290)
+                    .onChange(of: captionBgOpacity) { _, _ in onLookChanged() }
+                }
+                LabeledContent("文字透明度") {
+                    HStack(spacing: 8) {
+                        Slider(value: $captionTextOpacity, in: 0.4 ... 1.0, step: 0.1)
+                            .frame(width: 170)
+                            .onChange(of: captionTextOpacity) { _, _ in onLookChanged() }
+                        Text("\(Int((captionTextOpacity * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                }
+                Toggle("浮动条同时显示「我」的字幕", isOn: $captionShowMe)
+                    .onChange(of: captionShowMe) { _, _ in onLookChanged() }
+                Toggle("锁定浮动条位置与大小（防止开会误拖）", isOn: $captionLocked)
+                    .onChange(of: captionLocked) { _, _ in onLookChanged() }
+                HStack(spacing: 10) {
+                    Button { openLook() } label: {
+                        Label("在桌面显示实时预览", systemImage: "macwindow.on.rectangle")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("恢复默认外观") {
+                        var look = CaptionAppearance()
+                        look.reset()
+                        captionFontSize = 22.0
+                        captionTextHex = "#FFFFFF"
+                        captionTextOpacity = 1.0
+                        captionBgOpacity = 0.55
+                        captionShowMe = true
+                        captionLocked = false
+                        remoteRows = 3
+                        meRows = 2
+                        onLookChanged()
+                    }
+                    .buttonStyle(.bordered)
+                    Spacer()
+                }
+                .padding(.top, 2)
+            } header: {
+                SectionHeader("字幕设计栏（实时生效）", icon: "paintpalette")
+            } footer: {
+                Text("调整字号、颜色与深紫夜玻璃透明度会立即同步到桌面悬浮字幕条；右键悬浮字幕条也可随时微调。")
                     .settingsFootnote()
             }
 
@@ -1208,6 +1478,75 @@ private struct CaptionsTab: View {
         }
         .formStyle(.grouped)
     }
+    private var captionStudioPreview: some View {
+        let previewFont = min(22, max(11.5, captionFontSize * 0.68))
+        let trFont = max(10.5, previewFont * 0.86)
+        let textColor = Self.colorFromHex(captionTextHex).opacity(captionTextOpacity)
+        let glassAlpha = captionBgOpacity < 0.05 ? 0.08 : min(0.95, captionBgOpacity * 0.92 + 0.24)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color(red: 0.655, green: 0.545, blue: 0.980))
+                    .frame(width: 6.5, height: 6.5)
+                Text("TapeMeet 悬浮字幕条预览 · \(Int(captionFontSize))pt · 背景 \(Int((captionBgOpacity * 100).rounded()))%")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color(red: 0.914, green: 0.890, blue: 0.996).opacity(0.82))
+                Spacer()
+                if captionLocked {
+                    Label("已锁定", systemImage: "lock.fill")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color(red: 0.655, green: 0.545, blue: 0.980))
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("▍对方")
+                    .font(.system(size: max(10.5, previewFont * 0.66), weight: .semibold))
+                    .foregroundStyle(Color(red: 0.98, green: 0.55, blue: 0.24))
+                Text("下周三前我们确认 Android 架构和发布节奏。")
+                    .font(.system(size: previewFont, weight: .semibold))
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+            }
+            Text("Let's confirm the Android architecture and release cadence before next Wednesday.")
+                .font(.system(size: trFont, weight: .medium))
+                .foregroundStyle(Color(red: 0.39, green: 0.88, blue: 0.92).opacity(captionTextOpacity))
+                .lineLimit(1)
+            if captionShowMe {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("▍我")
+                        .font(.system(size: max(10.5, previewFont * 0.66), weight: .semibold))
+                        .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.04))
+                    Text("没问题，今晚我把跨端契约和 CI 全部验证完。")
+                        .font(.system(size: max(11, previewFont * 0.84)))
+                        .foregroundStyle(textColor.opacity(0.84))
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(red: 0.075, green: 0.051, blue: 0.149).opacity(glassAlpha))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color(red: 0.655, green: 0.545, blue: 0.980).opacity(captionBgOpacity < 0.05 ? 0.35 : 0.32), lineWidth: 1)
+        )
+        .padding(.vertical, 2)
+    }
+
+    private static func colorFromHex(_ hex: String) -> Color {
+        var h = hex.trimmingCharacters(in: .whitespaces).uppercased()
+        if h.hasPrefix("#") { h.removeFirst() }
+        guard h.count == 6, let v = UInt32(h, radix: 16) else { return .white }
+        return Color(
+            red: Double((v >> 16) & 0xFF) / 255.0,
+            green: Double((v >> 8) & 0xFF) / 255.0,
+            blue: Double(v & 0xFF) / 255.0
+        )
+    }
 }
 
 // MARK: 翻译
@@ -1226,6 +1565,12 @@ private struct TranslateTab: View {
     @State private var showFallbackModels = false
 
     private var boundTextModel: RoleBinding? {
+        if BuildFlavor.current.isDev && UserDefaults.standard.bool(forKey: "settingsshotDemo") {
+            return RoleBinding(endpoint: "https://demo-foundry-eu.services.ai.azure.com",
+                               model: "claude-sonnet-5-5", wireFormat: .anthropic,
+                               displayName: "claude-sonnet-5-5 (demo-foundry-eu · swedencentral)",
+                               accountName: "demo-foundry-eu", location: "swedencentral")
+        }
         let scope: RoleSelectionStore.Scope = Connection.current().usesKey ? .gateway : .azure
         return RoleSelectionStore.load(.aiText, scope: scope)
     }
@@ -1396,6 +1741,8 @@ private struct GeneralTab: View {
     @AppStorage("dockPanelShare") private var dockShare = SideBySide.defaultShare
     @AppStorage("recordingsDir") private var savedDirPath = ""
     @State private var axTrusted = MeetingDock.trusted
+    @State private var micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    @State private var screenGranted = CGPreflightScreenCaptureAccess()
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var loginError = ""
 
@@ -1440,19 +1787,35 @@ private struct GeneralTab: View {
                 }
                 .disabled(!dockAssistant || !dockAutoTile)
 
-                LabeledContent("辅助功能权限") {
+                LabeledContent("系统权限自检") {
                     HStack(spacing: 8) {
-                        StatusPill(text: axTrusted ? "已授权" : "未授权", color: axTrusted ? .green : .orange)
-                        if !axTrusted {
-                            Button("前往授权…") {
-                                MeetingDock.requestTrust()
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { axTrusted = MeetingDock.trusted }
+                        StatusPill(text: micGranted ? "麦克风 ✓" : "麦克风未授权", color: micGranted ? .green : .orange)
+                        StatusPill(text: screenGranted ? "录屏音频 ✓" : "录屏音频未授权", color: screenGranted ? .green : .orange)
+                        StatusPill(text: axTrusted ? "辅助功能 ✓" : "辅助功能未授权", color: axTrusted ? .green : .orange)
+                        if !axTrusted || !micGranted || !screenGranted {
+                            Button("刷新 / 授权") {
+                                if !axTrusted { MeetingDock.requestTrust() }
+                                if !micGranted {
+                                    AVCaptureDevice.requestAccess(for: .audio) { ok in
+                                        DispatchQueue.main.async { micGranted = ok }
+                                    }
+                                }
+                                if !screenGranted { _ = CGRequestScreenCaptureAccess() }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                                    axTrusted = MeetingDock.trusted
+                                    micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+                                    screenGranted = CGPreflightScreenCaptureAccess()
+                                }
                             }
                             .controlSize(.small)
                         }
                     }
                 }
-                .onAppear { axTrusted = MeetingDock.trusted }
+                .onAppear {
+                    axTrusted = MeetingDock.trusted
+                    micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+                    screenGranted = CGPreflightScreenCaptureAccess()
+                }
             } header: {
                 SectionHeader("会中助手与窗口分屏", icon: "rectangle.split.2x1")
             } footer: {
@@ -1482,6 +1845,7 @@ private struct GeneralTab: View {
                             NSWorkspace.shared.open(currentDir)
                         }
                         .buttonStyle(.link)
+                        .foregroundStyle(BrandPalette.adaptiveAccent)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         Button("更改…") { pickFolder() }
@@ -1562,9 +1926,9 @@ private struct AboutTab: View {
             }
 
             Section {
-                privacyRow("internaldrive", .blue, "录音与纪要仅存本机", "所有 FLAC 音频、截图与 Markdown 总结只保存在你的本地文件夹，不自动上传私有云。")
-                privacyRow("key.fill", .green, "密钥安全隔离", "API Key 仅存入 macOS 系统钥匙串；Azure CLI 模式全程使用短期 Entra ID 令牌，零密钥落地。")
-                privacyRow("lock.shield", .cyan, "开源透明 · 零遥测", "不含任何隐藏遥测、个人账号或私域路径，可自行审计和重新编译打包。")
+                privacyRow("internaldrive", BrandPalette.adaptiveAccent, "录音与纪要仅存本机", "所有 FLAC 音频、截图与 Markdown 总结只保存在你的本地文件夹，不自动上传私有云。")
+                privacyRow("key.fill", BrandPalette.secondary, "密钥安全隔离", "API Key 仅存入 macOS 系统钥匙串；Azure CLI 模式全程使用短期 Entra ID 令牌，零密钥落地。")
+                privacyRow("lock.shield", .green, "开源透明 · 零遥测", "不含任何隐藏遥测、个人账号或私域路径，可自行审计和重新编译打包。")
             } header: {
                 SectionHeader("隐私与安全承诺", icon: "hand.raised")
             }
@@ -1635,8 +1999,9 @@ private struct AboutTab: View {
 
 private extension View {
     func settingsFootnote() -> some View {
-        font(.caption)
+        font(BrandType.footnote)
             .foregroundStyle(.secondary)
+            .lineSpacing(2.5)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1701,14 +2066,15 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-                .frame(width: 214)
+                .frame(width: 220)
                 .background(Color(nsColor: .controlBackgroundColor))
             Divider()
             detailPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
-        .frame(minWidth: 820, idealWidth: 880, minHeight: 660, idealHeight: 720)
+        .frame(minWidth: 840, idealWidth: 900, minHeight: 680, idealHeight: 740)
+        .tint(BrandPalette.adaptiveAccent)
     }
 
     private var sidebar: some View {
@@ -1768,19 +2134,19 @@ struct SettingsView: View {
         } label: {
             HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(selected ? tab.tint : tab.tint.opacity(0.15))
+                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        .fill(selected ? BrandPalette.adaptiveAccent : Color.primary.opacity(0.065))
                         .frame(width: 28, height: 28)
                     Image(systemName: tab.icon)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(selected ? .white : tab.tint)
+                        .foregroundStyle(selected ? Color.white : Color.secondary)
                 }
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(tab.title)
                         .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
+                        .foregroundStyle(selected ? BrandPalette.adaptiveAccent : Color.primary.opacity(0.88))
                     Text(tab.subtitle)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -1794,14 +2160,14 @@ struct SettingsView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.vertical, 8.5)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.13) : Color.clear)
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .fill(selected ? BrandPalette.adaptiveSoftFill : Color.clear)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(selected ? Color.accentColor.opacity(0.28) : Color.clear, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .stroke(selected ? BrandPalette.adaptiveSoftBorder : Color.clear, lineWidth: 1)
             )
             .contentShape(Rectangle())
         }
@@ -1811,16 +2177,19 @@ struct SettingsView: View {
     @ViewBuilder
     private var detailPane: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(m.tab.title)
-                    .font(.title3.weight(.semibold))
+                    .font(BrandType.pageTitle)
+                Text("·")
+                    .font(BrandType.pageSubtitle)
+                    .foregroundStyle(.tertiary)
                 Text(m.tab.subtitle)
-                    .font(.callout)
+                    .font(BrandType.pageSubtitle)
                     .foregroundStyle(.secondary)
                 Spacer()
             }
             .padding(.horizontal, 22)
-            .padding(.vertical, 13)
+            .padding(.vertical, 14)
             .background(Color(nsColor: .windowBackgroundColor))
             Divider()
             Group {
@@ -1872,8 +2241,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             let w = NSWindow(contentViewController: host)
             w.title = BuildFlavor.current.displayName + " 设置"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            w.minSize = NSSize(width: 820, height: 660)
-            w.setContentSize(NSSize(width: 880, height: 720))
+            w.minSize = NSSize(width: 840, height: 680)
+            w.setContentSize(NSSize(width: 900, height: 740))
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.center()
@@ -1889,9 +2258,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         Task { @MainActor in
             for tab in SettingsView.Tab.allCases {
                 model.tab = tab
-                let h = CGFloat(max(720, UserDefaults.standard.integer(forKey: "settingsshotHeight")))
-                let host = NSHostingView(rootView: rootView().frame(width: 880, height: h))
-                let w = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 880, height: h + 28),
+                let h = CGFloat(max(740, UserDefaults.standard.integer(forKey: "settingsshotHeight")))
+                let host = NSHostingView(rootView: rootView().frame(width: 900, height: h))
+                let w = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 900, height: h + 28),
                                  styleMask: [.titled], backing: .buffered, defer: false)
                 w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 w.contentView = host
