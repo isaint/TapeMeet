@@ -4,19 +4,24 @@
   <img src="assets/logo/tapemeet-brand-preview.png" alt="TapeMeet Brand" width="760" />
 </p>
 
-开源、跨平台（macOS + Windows）的本地会议录音、实时双语字幕、共享屏幕解读、说话人分离转写与 AI 会议纪要工具（原名 AIME / AIMeet）。
+开源、跨平台（macOS + Windows，Android 规划就绪）的本地会议录音、实时双语字幕、共享屏幕解读、说话人分离转写与 AI 会议纪要工具（原名 AIME / AIMeet）。
 
 源码**不包含**任何个人 API Key、私有 Azure 资源名、声纹服务、个人知识库路径或真实人名。所有录音、字幕与生成的 Markdown 会议总结（`<录音名>_summary.md`）均保存在本机（默认 `~/Documents/TapeMeet`）。
 
-## 仓库结构
+> 架构设计、统一视觉规范与跨端契约见 [ARCHITECTURE.md](ARCHITECTURE.md)；贡献与发版流程见 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [RELEASE.md](RELEASE.md)。
 
-| 目录 | 说明 | 构建环境 |
-|---|---|---|
-| `apps/recorder` | **macOS 菜单栏应用**（Swift / SwiftUI / ScreenCaptureKit / WebRTC AEC3） | macOS（Xcode 16+ / Swift 6） |
-| `apps/windows` | **Windows 应用**（.NET 9 WinForms，主窗口 + 托盘）+ 安装包 / 便携版脚本 | Windows（.NET 9 SDK + Python 3.12） |
-| `packages/transcription-runtime` | 转写与纪要运行时（Python 3.12），由 Windows 应用托管 | 随 Windows 安装包打包 |
-| `packages/contracts` | 跨端共享的数据协议（JSON Schema）与契约测试 | 通用 |
-| `assets/logo` | TapeMeet 品牌矢量图（SVG）、应用图标（PNG / `.ico`）与品牌预览图 | 通用 |
+## 仓库结构（Monorepo）
+
+| 目录 | 平台 / 职责 | 状态 | 构建环境 |
+|---|---|---|---|
+| `apps/recorder` | **macOS 菜单栏应用**（Swift 6 工具链 / Swift 5 语言模式 / SwiftUI / ScreenCaptureKit / WebRTC AEC3） | 正式发布 | macOS（Xcode 16+ / Swift 6） |
+| `apps/windows` | **Windows 桌面应用**（.NET 9 WinForms，主窗口 + 托盘）+ 安装包 / 便携版脚本 | 正式发布 | Windows（.NET 9 SDK + Python 3.12） |
+| `apps/android` | **Android 客户端架构与契约规范**（规划文档，尚未包含 Kotlin/Gradle 源码） | 架构规范 | 计划 Android SDK 29–35 / Gradle |
+| `packages/transcription-runtime` | 跨平台转写、说话人分离与本地纪要运行时（Python 3.12） | 正式发布 | 随 Windows 安装包打包 |
+| `packages/contracts` | 跨端共享的数据协议（JSON Schema）与契约测试 | 正式发布 | 通用 |
+| `tests/fixtures` | 跨端 Azure 资源发现 4 闸门 + 4 能力桶一致性测试基线 | 正式发布 | Swift / Python / Kotlin 共享 |
+| `assets/logo` | TapeMeet v3 磁带气泡矢量图标（SVG / PNG / `.ico` / 菜单栏模板图） | 正式发布 | 全端统一品牌资产 |
+| `.github` | 多端 GitHub Actions CI（隐私扫描 + 契约 + macOS + Windows）、PR/Issue 模板 | 已启用 | GitHub Actions |
 
 ---
 

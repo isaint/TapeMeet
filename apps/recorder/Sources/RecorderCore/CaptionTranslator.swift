@@ -424,9 +424,13 @@ public actor CaptionTranslator {
 
     private func translatorRequest(_ text: String, to: String) async throws -> String {
         let token = try await AzureCLIToken.shared.token(subscription: settings.subscription)
-        var c = URLComponents(string: settings.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/translator/text/v3.0/translate")!
+        let base = AzureEndpointHelper.resourceBase(settings.endpoint)
+        guard !base.isEmpty, var c = URLComponents(string: base + "/translator/text/v3.0/translate") else {
+            throw CaptionError.connect("translator endpoint 无效")
+        }
         c.queryItems = [URLQueryItem(name: "api-version", value: "3.0"), URLQueryItem(name: "to", value: to)]
-        var req = URLRequest(url: c.url!)
+        guard let url = c.url else { throw CaptionError.connect("translator URL 无效") }
+        var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

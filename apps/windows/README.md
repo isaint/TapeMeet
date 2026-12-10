@@ -1,8 +1,9 @@
-# TapeMeet for Windows (formerly AIMeet / AIMeetings)
+# TapeMeet for Windows
 
-The native Windows application in the AIMeetings repository. Platform-specific
-applications live under `apps/`; the macOS application lives in `apps/macos/`.
-AIMeetings is a local-first meeting recorder and transcription pipeline.
+The native Windows application in the TapeMeet monorepo. Platform-specific
+applications live under `apps/` (`apps/recorder/` for macOS, `apps/windows/` for
+Windows, `apps/android/` for the planned Android client).
+TapeMeet is a local-first meeting recorder, live captioner, and AI transcription pipeline.
 
 It captures both sides of a meeting — the audio your conferencing app plays and
 the audio your microphone hears — transcribes it with speaker diarization, and
@@ -12,7 +13,7 @@ configure and control.
 
 ## Why Windows has a native implementation
 
-The macOS capture app in `apps/macos/` is built on AppKit, SwiftUI, CoreAudio
+The macOS capture app in `apps/recorder/` is built on AppKit, SwiftUI, CoreAudio
 process taps, ScreenCaptureKit and IOKit. None of those exist on Windows, so the
 capture half was implemented natively. The shared Python transcription engine was already portable enough to run as an
 App-owned child process while preserving shared behaviour.
@@ -315,10 +316,11 @@ machine with no .NET installed.
 
 Two things still need Windows and cannot be faked:
 
-- **`AIMeetings.Audio.Tests` and `AIMeetings.App.Tests` cannot run.** They load
+- **`AIMeetings.Audio.Tests` and `AIMeetings.App.Tests` cannot run off Windows.** They load
   WindowsForms at runtime, and there is no WindowsDesktop *runtime* off Windows —
   only the targeting packs used to compile against it. They build; they will not
-  start. `Captions` and `Detection` do run, which is 142 of the tests.
+  start. `Captions` and `Detection` do run on macOS/Linux (243 tests pass, 2
+  `[WindowsOnlyFact]` tests skipped).
 - **Inno Setup does not exist off Windows**, so `Setup.exe` itself must be
   compiled there.
 
@@ -327,8 +329,9 @@ Inside `AIMeetings.Detection.Tests`, a handful of tests call the live OS —
 marked `[WindowsOnlyFact]` so they skip rather than fail elsewhere. A green run
 off Windows therefore means what it says.
 
-This matters because the repository has no Windows CI. Without it, nothing at all
-verifies that these projects still compile.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs the full Windows build and
+all four test assemblies on `windows-latest` (excluding live WASAPI audio hardware
+smoke tests); cross-compiling on macOS remains the fastest local pre-push check.
 
 ## Transcription engine lifecycle
 

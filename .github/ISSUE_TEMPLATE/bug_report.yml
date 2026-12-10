@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report a bug in TapeMeet (macOS, Windows, Android, or shared runtime)
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS (apps/recorder)
+        - Windows (apps/windows)
+        - Android (apps/android)
+        - Shared Runtime / Contracts
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TapeMeet Version & OS
+      placeholder: "e.g., TapeMeet 2.57.0 on macOS 15.4 / Windows 11 24H2"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection_mode
+    attributes:
+      label: Connection Mode
+      options:
+        - Azure CLI / Entra ID (AAD)
+        - API Gateway (Bearer Key)
+        - Local / Offline only
+        - N/A
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Please describe the bug and steps to reproduce. Do NOT paste personal API keys, subscription IDs, or private endpoints.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true

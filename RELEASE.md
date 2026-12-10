@@ -1,12 +1,13 @@
 # TapeMeet 发布标准与校验指南
 
-本文档定义了 TapeMeet 公开版（macOS + Windows）的标准构建、自检、签名、校验与发布流程。
+本文档定义了 TapeMeet 公开版（macOS + Windows，及后续 Android）的标准构建、自检、签名、校验与发布流程。
 
 ## 1. 版本号单一事实源
 
 - 根目录 `VERSION`：记录当前发布版本号（例如 `2.57.0`）。
 - macOS `apps/recorder/Resources/Info.plist`：`CFBundleShortVersionString` 与 `VERSION` 对齐，`CFBundleVersion` 单调递增。
 - Windows `apps/windows/scripts/build_installer.ps1`：自动读取根目录 `VERSION`。
+- Android（规划中）：`apps/android/app/build.gradle.kts` 从根目录 `VERSION` 读取 `versionName`。
 
 ## 2. 发布前自动检查清单
 

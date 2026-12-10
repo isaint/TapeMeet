@@ -14,12 +14,12 @@ struct OverviewView: View {
     var share: SpeakerShare? = nil
 
     private static let tints: [(ink: Int, bg: Int, line: Int, icon: String)] = [
-        (0x3370FF, 0xF0F4FF, 0xC9D7FF, "lightbulb.fill"),
+        (0x5B3DB8, 0xEEE9FC, 0xC7BDDF, "lightbulb.fill"),
         (0xD18B00, 0xFFF9E6, 0xF5DFA0, "chart.bar.fill"),
-        (0x13A35B, 0xEEFAF3, 0xB5E6CB, "person.2.fill"),
-        (0x7F3BF5, 0xF6F0FF, 0xD9C7FC, "flag.fill"),
+        (0x0D9488, 0xE6FAF7, 0xA8E6DD, "person.2.fill"),
+        (0x7C5CFF, 0xF4F0FF, 0xD4C5FC, "flag.fill"),
         (0xE0592A, 0xFFF3EE, 0xF8CDBD, "bolt.fill"),
-        (0x0F9BB5, 0xEDFAFC, 0xB3E3EC, "bubble.left.and.bubble.right.fill"),
+        (0x2563EB, 0xEFF6FF, 0xBFDBFE, "bubble.left.and.bubble.right.fill"),
     ]
     private static func c(_ v: Int, _ a: CGFloat = 1) -> NSColor { MindStyle.rgb(v, a) }
     private static func ink(_ i: Int) -> Color { let t = tints[i % tints.count]; return MindStyle.adaptive(c(t.ink), c(t.ink).blended(withFraction: 0.35, of: .white) ?? c(t.ink)) }

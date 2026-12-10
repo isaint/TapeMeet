@@ -1,0 +1,27 @@
+name: Feature Request
+description: Propose a new feature or cross-platform improvement for TapeMeet
+labels: ["enhancement"]
+body:
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Target Platforms
+      options:
+        - label: macOS
+        - label: Windows
+        - label: Android
+        - label: Shared Contracts / Runtime
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or pain point does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should this work across platforms?
+    validations:
+      required: true

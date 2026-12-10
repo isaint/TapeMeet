@@ -146,7 +146,8 @@ final class AzureCaptionLane: @unchecked Sendable {
     /// Entra 令牌 → Speech 资源的 10 分钟 Speech 令牌（issueToken；原 AIMeetings 做法，实时接口最稳）。
     private func speechToken() async throws -> String {
         let entra = try await AzureCLIToken.shared.token(subscription: settings.subscription)
-        guard let url = URL(string: settings.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/sts/v1.0/issueToken") else {
+        let base = AzureEndpointHelper.resourceBase(settings.endpoint)
+        guard !base.isEmpty, let url = URL(string: base + "/sts/v1.0/issueToken") else {
             throw CaptionError.connect("endpoint 无效")
         }
         var r = URLRequest(url: url)
@@ -162,11 +163,13 @@ final class AzureCaptionLane: @unchecked Sendable {
 
     private func connect() async throws -> URLSessionWebSocketTask {
         let token = try await speechToken()
-        guard var c = URLComponents(string: settings.endpoint) else { throw CaptionError.connect("endpoint 无效") }
+        let base = AzureEndpointHelper.resourceBase(settings.endpoint)
+        guard !base.isEmpty, var c = URLComponents(string: base) else { throw CaptionError.connect("endpoint 无效") }
         c.scheme = "wss"
         c.path = "/stt/speech/universal/v2"
         c.queryItems = [URLQueryItem(name: "language", value: settings.locale)]
-        var req = URLRequest(url: c.url!)
+        guard let url = c.url else { throw CaptionError.connect("endpoint 无效") }
+        var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue(AzureSpeechUSP.requestID(), forHTTPHeaderField: "X-ConnectionId")
         let ws = Self.session.webSocketTask(with: req)

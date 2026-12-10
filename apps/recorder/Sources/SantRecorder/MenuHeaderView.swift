@@ -40,26 +40,26 @@ final class MenuHeaderView: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 60))
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 4
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.font = .systemFont(ofSize: 13.5, weight: .semibold)
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
-        clock.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        clock.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
         clock.textColor = .labelColor
         clock.alignment = .right
-        detail.font = .systemFont(ofSize: 11)
+        detail.font = .systemFont(ofSize: 11.5)
         detail.textColor = .secondaryLabelColor
         detail.lineBreakMode = .byTruncatingTail
-        note.font = .systemFont(ofSize: 11)
+        note.font = .systemFont(ofSize: 11.5)
         note.lineBreakMode = .byTruncatingTail
         note.maximumNumberOfLines = 2
         note.cell?.wraps = true
-        for l in [remoteLabel, meLabel] { l.font = .systemFont(ofSize: 10, weight: .medium); l.textColor = .secondaryLabelColor }
-        dev.font = .systemFont(ofSize: 9, weight: .heavy)
+        for l in [remoteLabel, meLabel] { l.font = .systemFont(ofSize: 10.5, weight: .medium); l.textColor = .secondaryLabelColor }
+        dev.font = .systemFont(ofSize: 9, weight: .bold)
         dev.textColor = .white
         dev.drawsBackground = false
         dev.wantsLayer = true
-        dev.layer?.backgroundColor = NSColor.systemOrange.cgColor
-        dev.layer?.cornerRadius = 3
+        dev.layer?.backgroundColor = NSColor(srgbRed: 0.357, green: 0.239, blue: 0.722, alpha: 1).cgColor
+        dev.layer?.cornerRadius = 4
         dev.alignment = .center
 
         let top = NSStackView(views: [dot, title, dev, NSView(), clock])
@@ -121,18 +121,29 @@ final class MenuHeaderView: NSView {
     static func fraction(_ db: Double) -> CGFloat { CGFloat(max(0, min(1, (db + 60) / 60))) }
 }
 
-/// 一根细的电平条：灰色底槽 + 绿色（偏高时黄色）填充。
+/// TapeMeet 品牌电平条：浅槽 + 蓝绿→皇家紫渐变填充（削顶 > 0.85 时转为暖琥珀提醒）。
 @MainActor
 final class LevelBar: NSView {
     var level: CGFloat = 0 { didSet { needsDisplay = true } }
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 6) }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 6.5) }
     override func draw(_: NSRect) {
-        let r = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - 6) / 2))
+        let r = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - 6.5) / 2))
         NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).fill()
+        NSBezierPath(roundedRect: r, xRadius: 3.25, yRadius: 3.25).fill()
         guard level > 0.01 else { return }
-        var f = r; f.size.width = max(6, r.width * level)
-        (level > 0.85 ? NSColor.systemYellow : NSColor.systemGreen).setFill()
-        NSBezierPath(roundedRect: f, xRadius: 3, yRadius: 3).fill()
+        var f = r; f.size.width = max(6.5, r.width * level)
+        let path = NSBezierPath(roundedRect: f, xRadius: 3.25, yRadius: 3.25)
+        if level > 0.85 {
+            NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1).setFill() // #F59E0B
+            path.fill()
+        } else if let grad = NSGradient(
+            starting: NSColor(srgbRed: 0.176, green: 0.831, blue: 0.749, alpha: 1), // #2DD4BF
+            ending: NSColor(srgbRed: 0.486, green: 0.361, blue: 1.000, alpha: 1)    // #7C5CFF
+        ) {
+            grad.draw(in: path, angle: 0)
+        } else {
+            NSColor(srgbRed: 0.176, green: 0.831, blue: 0.749, alpha: 1).setFill()
+            path.fill()
+        }
     }
 }

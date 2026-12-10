@@ -18,6 +18,9 @@ apps/android/.gradle/
 apps/android/**/build/
 apps/android/local.properties
 *.dmg
+*.apk
+*.aab
+*.jks
 
 # Embedded transcription runtime development state
 packages/transcription-runtime/.venv/

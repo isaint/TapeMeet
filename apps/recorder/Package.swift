@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// AIME (Public Edition) — macOS meeting recorder, live captions, translation, screen reader & AI companion.
+// TapeMeet — macOS meeting recorder, live captions, translation, screen reader & AI companion.
 import PackageDescription
 
 let package = Package(

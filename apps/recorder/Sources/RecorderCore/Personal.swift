@@ -1,6 +1,6 @@
 import Foundation
 
-/// AIME Public Edition — zero hardcoded personal subscriptions, endpoints, or hosts.
+/// TapeMeet — zero hardcoded personal subscriptions, endpoints, or hosts.
 /// All Azure resources and gateway endpoints are discovered or configured by the user at runtime.
 public enum Personal {
     public static let isPublic = true
