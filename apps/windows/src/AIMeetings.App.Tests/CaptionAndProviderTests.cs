@@ -367,61 +367,6 @@ public sealed class QueueProviderApiTests
         Assert.True(await c.DeleteProviderKeyAsync("litellm_speech"));
     }
 
-    [Fact]
-    public async Task Azure_cli_status_parses_subscriptions()
-    {
-        const string payload = """
-            {"installed":true,"loggedIn":true,"message":"Logged in","current":{"id":"00000000-0000-0000-0000-000000000001","name":"Contoso Dev","tenantId":"00000000-0000-0000-0000-000000000099","userName":"alex@contoso.com","isDefault":true,"displayLabel":"Contoso Dev (00000000...)"},
-            "subscriptions":[{"id":"00000000-0000-0000-0000-000000000001","name":"Contoso Dev","tenantId":"00000000-0000-0000-0000-000000000099","userName":"alex@contoso.com","isDefault":true,"displayLabel":"Contoso Dev (00000000...)"}]}
-            """;
-        using var s = StubQueueServer.Start(("GET /v1/azure/status", (200, payload)));
-        using var c = Client(s.Port);
-        var status = await c.GetAzureCliStatusAsync();
-        Assert.True(status.Installed && status.LoggedIn);
-        Assert.Single(status.Subscriptions);
-        Assert.Equal("alex@contoso.com", status.Current?.UserName);
-    }
-
-    [Fact]
-    public async Task Azure_discovery_parses_four_capability_buckets()
-    {
-        const string payload = """
-            {
-              "accountCount": 2,
-              "deploymentCount": 4,
-              "speechStreaming": [{"id":"s1","bucket":"speechStreaming","endpoint":"https://demo.services.ai.azure.com","model":"mai-transcribe-2-streaming","wireFormat":"mai_realtime","displayName":"mai-transcribe-2-streaming","accountName":"demo","location":"eastus","detail":"MAI Realtime"}],
-              "fastTranscription": [{"id":"f1","bucket":"fastTranscription","endpoint":"https://demo.cognitiveservices.azure.com","model":"MAI-Transcribe-2.5","wireFormat":"fast_transcription","displayName":"demo Fast","accountName":"demo","location":"eastus","detail":"Fast"}],
-              "aiText": [{"id":"t1","bucket":"aiText","endpoint":"https://demo.cognitiveservices.azure.com","model":"claude-sonnet-5-5","wireFormat":"anthropic","displayName":"claude-sonnet-5-5","accountName":"demo","location":"swedencentral","detail":"Anthropic"}],
-              "aiVision": [{"id":"v1","bucket":"aiVision","endpoint":"https://demo.cognitiveservices.azure.com","model":"claude-sonnet-5-5","wireFormat":"anthropic","displayName":"claude-sonnet-5-5","accountName":"demo","location":"swedencentral","detail":"Vision"}]
-            }
-            """;
-        using var s = StubQueueServer.Start(("POST /v1/azure/discover", (200, payload)));
-        using var c = Client(s.Port);
-        var catalog = await c.DiscoverAzureResourcesAsync("00000000-0000-0000-0000-000000000001");
-        Assert.Equal(2, catalog.AccountCount);
-        Assert.Single(catalog.SpeechStreaming);
-        Assert.Equal("mai_realtime", catalog.SpeechStreaming[0].WireFormat);
-        Assert.Equal("anthropic", catalog.AiText[0].WireFormat);
-        Assert.Contains("00000000-0000-0000-0000-000000000001", s.LastBody, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Apply_connection_roles_posts_selected_bindings()
-    {
-        using var s = StubQueueServer.Start(("POST /v1/connection/apply", (200, "{\"updated\":true}")));
-        using var c = Client(s.Port);
-        await c.ApplyConnectionRolesAsync(new ConnectionApplyRequest(
-            "azure",
-            "00000000-0000-0000-0000-000000000001",
-            "",
-            new Dictionary<string, RoleBindingPayload>
-            {
-                ["aiText"] = new("https://demo.cognitiveservices.azure.com", "claude-sonnet-5-5", "anthropic")
-            }));
-        Assert.Contains("claude-sonnet-5-5", s.LastBody, StringComparison.Ordinal);
-        Assert.Contains("anthropic", s.LastBody, StringComparison.Ordinal);
-    }
-
     // 404 here means "there was no key", which is a normal outcome of pressing Remove
     // twice — not an error worth an exception.
     [Fact]
@@ -510,6 +455,73 @@ public sealed class QueueProviderApiTests
         using var c = Client(s.Port);
         var ex = await Assert.ThrowsAsync<QueueApiException>(() => c.IssueRealtimeTokenAsync());
         Assert.Equal("endpoint is not configured", ex.Message);
+    }
+
+    [Fact]
+    public async Task Azure_cli_status_and_verify_parse_response()
+    {
+        using var s = StubQueueServer.Start(
+            ("GET /v1/auth/azure-cli/status", (200, "{\"installed\":true,\"loggedIn\":true,\"account\":\"davidzhang@contoso.com\",\"subscription\":\"Contoso Dev\",\"detail\":\"ok\"}")),
+            ("POST /v1/auth/azure-cli/verify", (200, "{\"installed\":true,\"loggedIn\":true,\"account\":\"davidzhang@contoso.com\",\"tokenReady\":true}")),
+            ("POST /v1/auth/azure-cli/login", (200, "{\"installed\":true,\"loggedIn\":true,\"account\":\"davidzhang@contoso.com\",\"tokenReady\":true}")));
+        using var c = Client(s.Port);
+        var status = await c.GetAzureCliStatusAsync();
+        Assert.True(status.Installed);
+        Assert.True(status.LoggedIn);
+        Assert.Equal("davidzhang@contoso.com", status.Account);
+        var verified = await c.VerifyAzureCliAsync();
+        Assert.True(verified.TokenReady);
+        var logged = await c.LoginAzureCliAsync();
+        Assert.True(logged.TokenReady);
+    }
+
+    [Fact]
+    public async Task Connection_discovery_parses_subscriptions_buckets_and_apply()
+    {
+        const string option = "{\"id\":\"aiText|https://contoso-ai.cognitiveservices.azure.com|claude-sonnet-5|anthropic\",\"bucket\":\"aiText\",\"displayName\":\"claude-sonnet-5（contoso-ai · eastus2）\",\"detail\":\"AIServices\",\"endpoint\":\"https://contoso-ai.cognitiveservices.azure.com\",\"model\":\"claude-sonnet-5\",\"wireFormat\":\"anthropic\",\"location\":\"eastus2\",\"priority\":10,\"visionCapable\":true,\"supportedOnWindows\":true}";
+        const string streaming = "{\"id\":\"s1\",\"bucket\":\"speechStreaming\",\"displayName\":\"mai\",\"endpoint\":\"https://gw.contoso.example\",\"model\":\"mai-transcribe-2.5-streaming\",\"wireFormat\":\"maiRealtime\",\"supportedOnWindows\":false}";
+        using var s = StubQueueServer.Start(
+            ("GET /v1/azure/subscriptions", (200, "{\"installed\":true,\"loggedIn\":true,\"current\":{\"id\":\"sub-1\",\"name\":\"Contoso Dev\",\"user\":\"user@contoso.example\",\"isDefault\":true},\"subscriptions\":[{\"id\":\"sub-1\",\"name\":\"Contoso Dev\",\"isDefault\":true},{\"id\":\"sub-2\",\"name\":\"Contoso Prod\"}]}")),
+            ("POST /v1/azure/discover", (200, "{\"accountCount\":1,\"deploymentCount\":3,\"aiText\":[" + option + "],\"aiVision\":[" + option + "],\"speechStreaming\":[" + streaming + "],\"fastTranscription\":[],\"recommended\":{\"aiText\":\"aiText|https://contoso-ai.cognitiveservices.azure.com|claude-sonnet-5|anthropic\",\"speechStreaming\":null}}")),
+            ("POST /v1/connection/apply", (200, "{\"updated\":true,\"keysWritten\":[]}")));
+        using var c = Client(s.Port);
+
+        var subs = await c.GetAzureSubscriptionsAsync();
+        Assert.True(subs.LoggedIn);
+        Assert.Equal(2, subs.Subscriptions.Count);
+        Assert.Equal("Contoso Dev（默认）", subs.Subscriptions[0].ToString());
+        Assert.Equal("user@contoso.example", subs.Current?.User);
+
+        var catalog = await c.DiscoverAzureAsync("sub-1");
+        Assert.Equal(1, catalog.AccountCount);
+        var text = Assert.Single(catalog.Options(CapabilityBuckets.AiText));
+        Assert.Same(text, catalog.RecommendedFor(CapabilityBuckets.AiText));
+        Assert.True(text.VisionCapable);
+        Assert.Contains("可看屏幕", text.ToString(), StringComparison.Ordinal);
+        Assert.Null(catalog.RecommendedFor(CapabilityBuckets.SpeechStreaming));
+        Assert.Contains("Windows 暂不支持", catalog.Options(CapabilityBuckets.SpeechStreaming)[0].ToString(), StringComparison.Ordinal);
+        Assert.Empty(catalog.Options(CapabilityBuckets.FastTranscription));
+
+        var written = await c.ApplyConnectionAsync("azure", new Dictionary<string, DiscoveredOption> { [CapabilityBuckets.AiText] = text }, null);
+        Assert.Empty(written);
+        // The engine's http.server reads only Content-Length bodies: a chunked request arrives empty.
+        Assert.True(s.LastContentLength > 0, $"body was sent chunked ({s.LastContentLength})");
+        Assert.Contains("\"scope\":\"azure\"", s.LastBody, StringComparison.Ordinal);
+        Assert.Contains("claude-sonnet-5", s.LastBody, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://gw.contoso.example/v1/chat/completions", "https://gw.contoso.example")]
+    [InlineData("https://YOUR-LITELLM.example/v1/chat/completions", "")]
+    [InlineData("", "")]
+    public void Gateway_base_strips_path_and_placeholders(string endpoint, string expected) =>
+        Assert.Equal(expected, ConnectionPage.GatewayBase(endpoint));
+
+    [Fact]
+    public void Product_is_named_TapeMeet()
+    {
+        Assert.Equal("TapeMeet", Brand.ProductName);
+        Assert.EndsWith("TapeMeet.exe", typeof(Brand).Assembly.Location.Replace(".dll", ".exe"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -760,6 +772,8 @@ internal sealed class StubQueueServer : IDisposable
     public int Port { get; }
     public string? LastAuthorization { get; private set; }
     public string LastBody { get; private set; } = "";
+    /// <summary>-1 when the body arrived chunked; the Python engine only reads Content-Length bodies.</summary>
+    public long LastContentLength { get; private set; }
 
     private StubQueueServer(int port, Dictionary<string, (int, string)> routes)
     {
@@ -791,6 +805,7 @@ internal sealed class StubQueueServer : IDisposable
             catch (HttpListenerException) { break; }
             catch (ObjectDisposedException) { break; }
             LastAuthorization = context.Request.Headers["Authorization"];
+            LastContentLength = context.Request.ContentLength64;
             using (var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8))
             {
                 LastBody = await reader.ReadToEndAsync();

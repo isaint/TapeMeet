@@ -16,9 +16,10 @@ from transcription_queue import vault_materializer as vm
 from transcription_queue.io_lock import SingleInstanceLock
 from transcription_queue.meeting_journal import MeetingJournal, JournalValidationError
 from transcription_queue.note_targets import NoteTargetError, parse_target
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 
 class MaterializerTestCase(unittest.TestCase):

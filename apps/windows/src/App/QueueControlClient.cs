@@ -36,7 +36,7 @@ public sealed partial class QueueControlClient : IDisposable
         // it runs every ten seconds and only answers "is the transcription engine up" — but a connection
         // test mints a credential and dials a remote endpoint with retries, and a two
         // second ceiling reports every healthy provider as broken.
-        _adminHttp = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        _adminHttp = http ?? new HttpClient { Timeout = TimeSpan.FromMinutes(4) };
         _ownsHttp = http is null;
         _logger = logger ?? new NullLogger();
         _runtimeSupervisor = runtimeSupervisor;

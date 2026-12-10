@@ -1,16 +1,14 @@
-"""Azure CLI (Entra ID / AAD) resource & deployment discovery and 4-bucket
-capability classification for TapeMeet (cross-platform parity with macOS
-`AzureResourceDiscovery.swift`).
+"""Connection discovery shared with the macOS app (``RecorderCore/AzureResourceDiscovery.swift``).
 
-4-layer discovery & filtering architecture:
-1. Account Eligibility Gate:
+4-layer discovery & filtering architecture (100% parity with macOS):
+1. **Account Eligibility Gate**:
    - Requires ``customSubDomainName`` (or custom Azure host) for Entra ID tokens;
      accounts without one are recorded in ``skippedAccounts``.
    - Flags ``publicNetworkAccess == "Disabled"`` as ``privateOnly`` (deprioritized).
    - Inspects ``properties.endpoints`` keys to distinguish Speech Universal v2,
-     Fast Transcription 2025-10-15 (MAI-Transcribe-2.5 enhanced) vs 2024-11-15
-     (standard), and Azure Translator (``TextTranslation``).
-2. 4-Gate Deployment Filtering Pipeline:
+     Fast Transcription 2025-10-15 (enhanced) vs 2024-11-15 (standard), and
+     Azure Translator (``TextTranslation``).
+2. **4-Gate Deployment Filtering Pipeline**:
    - Gate 1: Lifecycle (``provisioningState``) + SKU (exclude ``*Batch*`` SKUs).
    - Gate 2: Hard task deny-list (embeddings, rerank, image-gen, video, OCR/doc,
      decision/moderation, TTS, legacy completions) evaluated BEFORE ARM
@@ -20,28 +18,39 @@ capability classification for TapeMeet (cross-platform parity with macOS
    - Gate 4: ARM ``capabilities`` gate (``chatCompletion == "false"`` rejected;
      ``chatCompletion == "true"`` admitted even for new Foundry vendors) +
      authoritative wire format (``anthropic`` vs ``openai``) + vision check.
-
-Zero API keys are persisted in Azure CLI mode: every call uses short-lived
-Entra ID access tokens minted by ``az account get-access-token``.
+3. **Speech Taxonomy & Implicit Translator**:
+   - ``speechStreaming`` grouped into Deployed Streaming Models vs Azure Speech Native (Universal v2).
+   - ``fastTranscription`` tiered into Enhanced 2025-10-15 vs Standard 2024-11-15 vs OpenAI Audio.
+   - Auto-discovers ``translatorEndpoint`` when ``TextTranslation`` is present.
+4. **Config Update Generation**:
+   - :func:`selection_update` turns user picks into one whitelisted runtime config update.
+   - Tokens and keys never leave the process: responses carry endpoints, names, and model ids only.
 """
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-import os
-import shutil
+import re
 import subprocess
-from typing import Any, Callable
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Mapping
 
-ARM_BASE_URL = "https://management.azure.com"
+from .core import AADTokenSource, PermanentError, RetryableError
+
+ARM_BASE = "https://management.azure.com"
 ARM_API_VERSION = "2024-10-01"
+BUCKETS = ("speechStreaming", "fastTranscription", "aiText", "aiVision")
 
-CLIRunner = Callable[[list[str], float], tuple[int, bytes, bytes]]
-HTTPFetcher = Callable[[str, dict[str, str], float], tuple[int, bytes]]
+BUCKET_LABELS = {
+    "speechStreaming": "Speech 实时流式",
+    "fastTranscription": "快速转录 / 说话人分离",
+    "aiText": "AI 文本与推理",
+    "aiVision": "AI 视觉（看屏幕）",
+}
 
 FILTER_REASON_LABELS = {
     "notReady": ("Disabled / Not Ready", "Disabled"),
@@ -52,7 +61,346 @@ FILTER_REASON_LABELS = {
     "unsupportedModel": ("Unrecognized interactive model", "Unsupported"),
 }
 
-_EXCLUDED_TASK_CATEGORIES: tuple[tuple[tuple[str, ...], str], ...] = (
+#: (argv, timeout) -> (exit code, stdout, stderr)
+Runner = Callable[[list[str], float], tuple[int, str, str]]
+#: (url, bearer token) -> (HTTP status, parsed JSON or None)
+Fetcher = Callable[[str, str], tuple[int, Any]]
+
+_SUBSCRIPTION_ID = re.compile(r"^[0-9a-fA-F-]{8,64}$")
+_REGION = re.compile(r"^[a-z0-9]{2,40}$")
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def default_runner(args: list[str], timeout: float) -> tuple[int, str, str]:
+    az = AADTokenSource.resolve_executable("az")
+    if not az:
+        return 127, "", "Azure CLI not found"
+    kwargs: dict[str, Any] = {"capture_output": True, "text": True, "encoding": "utf-8",
+                              "errors": "replace", "check": False, "timeout": timeout}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        result = subprocess.run([az, *args], **kwargs)
+    except FileNotFoundError:
+        return 127, "", "Azure CLI not found"
+    except subprocess.TimeoutExpired:
+        return -2, "", "timed out"
+    except OSError as exc:
+        return 127, "", str(exc)
+    return result.returncode, result.stdout or "", result.stderr or ""
+
+
+def _last_line(text: str, fallback: str) -> str:
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    return lines[-1][:200] if lines else fallback
+
+
+def _subscription(obj: Mapping[str, Any]) -> dict[str, Any] | None:
+    sub_id = str(obj.get("id") or "").strip()
+    if not sub_id:
+        return None
+    user = obj.get("user") if isinstance(obj.get("user"), Mapping) else {}
+    return {
+        "id": sub_id,
+        "name": str(obj.get("name") or ""),
+        "tenantId": str(obj.get("tenantId") or ""),
+        "user": str(user.get("name") or ""),
+        "isDefault": bool(obj.get("isDefault", False)),
+        "state": str(obj.get("state") or "Enabled"),
+    }
+
+
+def cli_subscriptions(runner: Runner | None = None) -> dict[str, Any]:
+    """``az account show`` + ``az account list``: login state and enabled subscriptions."""
+    runner = runner or default_runner
+    code, out, err = runner(["account", "show", "-o", "json"], 15)
+    if code in (127, -1):
+        return {"installed": False, "loggedIn": False, "current": None, "subscriptions": [],
+                "detail": "未检测到 Azure CLI（winget install Microsoft.AzureCLI）"}
+    current = None
+    if code == 0:
+        try:
+            current = _subscription(json.loads(out or "{}"))
+        except ValueError:
+            current = None
+    if current is None:
+        detail = "检查登录状态超时" if code == -2 else "已安装 Azure CLI，但尚未登录（点「一键登录」）"
+        return {"installed": True, "loggedIn": False, "current": None, "subscriptions": [],
+                "detail": detail}
+    subs: list[dict[str, Any]] = []
+    code, out, _ = runner(["account", "list", "-o", "json"], 20)
+    if code == 0:
+        try:
+            items = json.loads(out or "[]")
+        except ValueError:
+            items = []
+        for item in items if isinstance(items, list) else []:
+            sub = _subscription(item) if isinstance(item, Mapping) else None
+            if sub and sub["state"].lower() in ("enabled", ""):
+                subs.append(sub)
+    if not any(s["id"] == current["id"] for s in subs):
+        subs.insert(0, current)
+    subs.sort(key=lambda s: (not s["isDefault"], s["name"].lower()))
+    return {"installed": True, "loggedIn": True, "current": current, "subscriptions": subs,
+            "detail": f"已登录 {current['user'] or 'Azure CLI'}"}
+
+
+def set_subscription(subscription_id: str, runner: Runner | None = None) -> dict[str, Any]:
+    """``az account set`` so ``az account get-access-token`` (and every AAD call) uses it."""
+    runner = runner or default_runner
+    if not _SUBSCRIPTION_ID.fullmatch(subscription_id or ""):
+        raise PermanentError("订阅 ID 无效")
+    code, _, err = runner(["account", "set", "--subscription", subscription_id], 20)
+    if code != 0:
+        raise RetryableError(f"切换订阅失败：{_last_line(err, '未知错误')}")
+    AADTokenSource.reset_cache()
+    return cli_subscriptions(runner)
+
+
+def arm_token(subscription_id: str | None, runner: Runner | None = None) -> str:
+    runner = runner or default_runner
+    args = ["account", "get-access-token", "--resource", "https://management.azure.com/", "-o", "json"]
+    if subscription_id:
+        args += ["--subscription", subscription_id]
+    code, out, err = runner(args, 25)
+    if code == 0:
+        try:
+            token = str(json.loads(out or "{}").get("accessToken") or "")
+        except ValueError:
+            token = ""
+        if token:
+            return token
+    raise RetryableError(f"获取 ARM 令牌失败：{_last_line(err, '请先 az login')}")
+
+
+# --------------------------------------------------------------------------- ARM
+
+
+def default_fetcher(url: str, token: str) -> tuple[int, Any]:
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return response.status, json.loads(response.read().decode("utf-8") or "null")
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return 0, None
+
+
+def resource_group(resource_id: str) -> str:
+    parts = resource_id.split("/")
+    for i, part in enumerate(parts[:-1]):
+        if part.lower() == "resourcegroups":
+            return parts[i + 1]
+    return ""
+
+
+def _custom_subdomain(endpoint: str, fallback: str = "") -> str:
+    if (fallback or "").strip():
+        return fallback.strip()
+    host = (urllib.parse.urlparse((endpoint or "").strip()).hostname or "").lower()
+    for suffix in (".cognitiveservices.azure.com", ".openai.azure.com", ".services.ai.azure.com"):
+        if host.endswith(suffix):
+            sub = host[: -len(suffix)]
+            if sub:
+                return sub
+    return ""
+
+
+def canonical_endpoint(account: Mapping[str, Any]) -> str:
+    """Resource base URL; AAD requires a custom sub-domain, never a regional host."""
+    endpoint = str(account.get("endpoint") or "").strip().rstrip("/")
+    custom = str(account.get("customSubDomainName") or "").strip()
+    if not _custom_subdomain(endpoint, custom):
+        return ""
+    if custom and (not endpoint or ".api.cognitive.microsoft.com" in endpoint.lower()):
+        return f"https://{custom}.cognitiveservices.azure.com"
+    return endpoint
+
+
+def _ai_foundry_endpoint(account: Mapping[str, Any]) -> str:
+    base = canonical_endpoint(account)
+    custom = _custom_subdomain(base, str(account.get("customSubDomainName") or ""))
+    if account.get("kind", "").lower() == "aiservices" and custom:
+        return f"https://{custom}.services.ai.azure.com"
+    return base
+
+
+def _is_relevant_kind(kind: str) -> bool:
+    return kind.lower() in ("aiservices", "openai", "cognitiveservices", "speechservices", "texttranslation")
+
+
+def parse_accounts(payload: Any) -> list[dict[str, Any]]:
+    values = payload.get("value") if isinstance(payload, Mapping) else None
+    accounts = []
+    for item in values if isinstance(values, list) else []:
+        if not isinstance(item, Mapping) or not item.get("id") or not item.get("name"):
+            continue
+        props = item.get("properties") if isinstance(item.get("properties"), Mapping) else {}
+        sku_obj = item.get("sku") if isinstance(item.get("sku"), Mapping) else {}
+        raw_ep = str(props.get("endpoint") or "")
+        custom = str(props.get("customSubDomainName") or "").strip()
+        raw_eps = props.get("endpoints") if isinstance(props.get("endpoints"), Mapping) else {}
+        endpoints = {str(k): str(v) for k, v in raw_eps.items() if isinstance(k, str)}
+        pub_net = str(props.get("publicNetworkAccess") or "Enabled")
+        has_sub = bool(_custom_subdomain(raw_ep, custom))
+        accounts.append({
+            "id": str(item["id"]),
+            "name": str(item["name"]),
+            "kind": str(item.get("kind") or ""),
+            "location": str(item.get("location") or ""),
+            "skuName": str(sku_obj.get("name") or ""),
+            "endpoint": raw_ep,
+            "customSubDomainName": custom,
+            "hasCustomSubdomain": has_sub,
+            "endpoints": endpoints,
+            "publicNetworkAccess": pub_net,
+            "privateOnly": pub_net.strip().lower() == "disabled",
+        })
+    return accounts
+
+
+def _parse_deployments_raw(payload: Any) -> list[dict[str, Any]]:
+    values = payload.get("value") if isinstance(payload, Mapping) else None
+    deployments = []
+    for item in values if isinstance(values, list) else []:
+        if not isinstance(item, Mapping) or not item.get("name"):
+            continue
+        props = item.get("properties") if isinstance(item.get("properties"), Mapping) else {}
+        model = props.get("model") if isinstance(props.get("model"), Mapping) else {}
+        caps = props.get("capabilities") if isinstance(props.get("capabilities"), Mapping) else {}
+        sku = item.get("sku") if isinstance(item.get("sku"), Mapping) else {}
+        deployments.append({
+            "name": str(item["name"]),
+            "modelName": str(model.get("name") or item["name"]),
+            "modelFormat": str(model.get("format") or ""),
+            "modelVersion": str(model.get("version") or ""),
+            "provisioningState": str(props.get("provisioningState") or "Succeeded"),
+            "skuName": str(sku.get("name") or ""),
+            "skuCapacity": int(sku.get("capacity") or 0),
+            "capabilities": {str(k): str(v) for k, v in caps.items()},
+        })
+    return deployments
+
+
+def parse_deployments(payload: Any) -> list[dict[str, Any]]:
+    """Parse ready, non-batch ARM deployments (kept for callers expecting pre-filtered list)."""
+    out = []
+    for dep in _parse_deployments_raw(payload):
+        state = dep["provisioningState"].lower()
+        if state not in ("", "succeeded", "accepted", "updating"):
+            continue
+        if "batch" in dep["skuName"].lower():
+            continue
+        out.append(dep)
+    return out
+
+
+def _supports_deployments(account: Mapping[str, Any]) -> bool:
+    return (account["kind"].lower() in ("aiservices", "openai", "cognitiveservices")
+            and bool(canonical_endpoint(account)))
+
+
+def _lower_endpoint_keys(account: Mapping[str, Any]) -> list[str]:
+    eps = account.get("endpoints")
+    if not isinstance(eps, Mapping):
+        return []
+    return [str(k).lower() for k in eps.keys()]
+
+
+def _supports_speech(account: Mapping[str, Any]) -> bool:
+    if not canonical_endpoint(account):
+        return False
+    kind = account["kind"].lower()
+    keys = _lower_endpoint_keys(account)
+    if keys:
+        has_stt = any("speech to text" in k or "speech services" in k for k in keys)
+        has_token = any(k == "token" or "sts" in k for k in keys)
+        return has_stt and (has_token or kind == "speechservices")
+    return kind in ("speechservices", "aiservices", "cognitiveservices")
+
+
+def _fast_transcription_tier(account: Mapping[str, Any]) -> str | None:
+    """Return ``'enhanced'`` (2025-10-15), ``'standard'`` (2024-11-15), or ``None``."""
+    if not canonical_endpoint(account):
+        return None
+    kind = account["kind"].lower()
+    keys = _lower_endpoint_keys(account)
+    if keys:
+        if any("speech to text 2025-10-15" in k for k in keys):
+            return "enhanced"
+        if any("speech to text 2024-11-15" in k or "speech to text" in k for k in keys):
+            return "standard"
+        return None
+    if kind in ("speechservices", "aiservices", "cognitiveservices"):
+        return "enhanced"
+    return None
+
+
+def _supports_translator(account: Mapping[str, Any]) -> bool:
+    if not canonical_endpoint(account):
+        return False
+    kind = account["kind"].lower()
+    if kind == "texttranslation":
+        return True
+    return any("texttranslation" in k or "translator" in k for k in _lower_endpoint_keys(account))
+
+
+def discover_azure(subscription_id: str | None = None, runner: Runner | None = None,
+                   fetcher: Fetcher | None = None) -> dict[str, Any]:
+    """List Cognitive Services accounts (+ deployments, in parallel) and classify them."""
+    runner = runner or default_runner
+    fetcher = fetcher or default_fetcher
+    if not subscription_id:
+        status = cli_subscriptions(runner)
+        if not status["loggedIn"]:
+            raise PermanentError(status["detail"])
+        subscription_id = status["current"]["id"]
+    if not _SUBSCRIPTION_ID.fullmatch(subscription_id):
+        raise PermanentError("订阅 ID 无效")
+    token = arm_token(subscription_id, runner)
+    sub = urllib.parse.quote(subscription_id, safe="")
+    code, payload = fetcher(
+        f"{ARM_BASE}/subscriptions/{sub}/providers/Microsoft.CognitiveServices/accounts"
+        f"?api-version={ARM_API_VERSION}", token)
+    if code in (401, 403):
+        raise PermanentError(f"没有权限列出资源（HTTP {code}）：需要订阅或资源组的 Reader 角色")
+    if code != 200:
+        raise RetryableError(f"查询 Cognitive Services 资源失败（HTTP {code or '网络错误'}）")
+    accounts = parse_accounts(payload)
+
+    def deployments_of(account: Mapping[str, Any]) -> tuple[str, list[dict[str, Any]], str | None]:
+        rg = resource_group(account["id"])
+        if not rg or not _supports_deployments(account):
+            return account["id"], [], None
+        url = (f"{ARM_BASE}/subscriptions/{sub}/resourceGroups/{urllib.parse.quote(rg, safe='')}"
+               f"/providers/Microsoft.CognitiveServices/accounts/"
+               f"{urllib.parse.quote(account['name'], safe='')}/deployments?api-version={ARM_API_VERSION}")
+        status, body = fetcher(url, token)
+        if status == 200:
+            return account["id"], _parse_deployments_raw(body), None
+        if status in (401, 403):
+            return account["id"], [], f"{account['name']}：无权读取部署列表（HTTP {status}，需 Reader 角色）"
+        return account["id"], [], None
+
+    by_account: dict[str, list[dict[str, Any]]] = {}
+    rbac_warnings: list[str] = []
+    if accounts:
+        with ThreadPoolExecutor(max_workers=min(8, len(accounts))) as pool:
+            for account_id, deps, warn in pool.map(deployments_of, accounts):
+                by_account[account_id] = deps
+                if warn:
+                    rbac_warnings.append(warn)
+    catalog = classify_azure(accounts, by_account, rbac_warnings=rbac_warnings)
+    catalog["subscriptionId"] = subscription_id
+    return catalog
+
+
+# ------------------------------------------------------------------- classification
+
+_EXCLUDED_CATEGORIES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("embedding", "embed-", "text-embedding", "ada-002", "bge-"), "Embedding model"),
     (("rerank",), "Rerank model"),
     (("dall-e", "dalle", "gpt-image", "mai-image", "flux", "stable-diffusion", "sdxl", "imagen"), "Image generation / editing model"),
@@ -63,7 +411,7 @@ _EXCLUDED_TASK_CATEGORIES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("text-davinci", "davinci", "curie", "babbage"), "Legacy completion model"),
 )
 
-_CHAT_MODEL_PREFIXES = (
+_CHAT_HINTS = (
     "claude", "gpt-4", "gpt-5", "gpt-6", "gpt-3.5", "gpt-35", "gpt-oss",
     "o1", "o3", "o4",
     "deepseek", "kimi", "mistral", "ministral", "codestral", "pixtral",
@@ -71,285 +419,18 @@ _CHAT_MODEL_PREFIXES = (
     "gemini", "qwen", "glm-", "command-", "jamba", "cohere", "moonshot",
 )
 
-_KNOWN_CHAT_FORMATS = (
+_CHAT_FORMATS = (
     "anthropic", "openai", "deepseek", "mistral", "meta", "xai",
     "moonshot", "cohere", "google", "fireworks",
 )
 
 
-def find_az_executable() -> str | None:
-    """Locate the Azure CLI binary across Windows, macOS, and Linux."""
-    candidates = ("az.cmd", "az.exe", "az") if os.name == "nt" else ("az",)
-    for name in candidates:
-        found = shutil.which(name)
-        if found:
-            return found
-    for fallback in ("/opt/homebrew/bin/az", "/usr/local/bin/az", "/usr/bin/az"):
-        if os.path.isfile(fallback) and os.access(fallback, os.X_OK):
-            return fallback
-    return None
-
-
-def default_cli_runner(args: list[str], timeout: float = 20.0) -> tuple[int, bytes, bytes]:
-    """Run ``az <args>`` without a shell and return ``(exit_code, stdout, stderr)``."""
-    exe = find_az_executable()
-    if not exe:
-        return (-1, b"", b"Azure CLI (az) not installed")
-    try:
-        completed = subprocess.run(
-            [exe, *args],
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
-        return (completed.returncode, completed.stdout, completed.stderr)
-    except FileNotFoundError:
-        return (-1, b"", b"Azure CLI (az) not installed")
-    except subprocess.TimeoutExpired:
-        return (124, b"", b"Azure CLI command timed out")
-
-
-def default_http_fetcher(url: str, headers: dict[str, str], timeout: float = 20.0) -> tuple[int, bytes]:
-    """Read-only HTTP GET returning ``(status_code, body_bytes)``."""
-    req = urllib.request.Request(url, headers=headers, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return (int(getattr(resp, "status", 200)), resp.read())
-    except urllib.error.HTTPError as exc:
-        body = exc.read() if exc.fp else b""
-        return (int(exc.code), body)
-
-
-def _last_stderr_line(stderr: bytes, fallback: str) -> str:
-    lines = [line.strip() for line in stderr.decode("utf-8", errors="replace").splitlines() if line.strip()]
-    return lines[-1] if lines else fallback
-
-
-def _parse_subscription(item: dict[str, Any]) -> dict[str, Any] | None:
-    sub_id = str(item.get("id") or "").strip()
-    if not sub_id:
+def _cap_flag(caps: Mapping[str, Any] | None, key: str) -> bool | None:
+    if not caps:
         return None
-    user_obj = item.get("user") if isinstance(item.get("user"), dict) else {}
-    name = str(item.get("name") or "").strip()
-    short_id = (sub_id[:8] + "...") if len(sub_id) > 8 else sub_id
-    return {
-        "id": sub_id,
-        "name": name,
-        "tenantId": str(item.get("tenantId") or ""),
-        "userName": str(user_obj.get("name") or ""),
-        "isDefault": bool(item.get("isDefault")),
-        "state": str(item.get("state") or "Enabled"),
-        "displayLabel": f"{name} ({short_id})" if name else sub_id,
-    }
-
-
-def check_cli_status(
-    *,
-    az_exists: bool | None = None,
-    runner: CLIRunner = default_cli_runner,
-) -> dict[str, Any]:
-    """Check whether Azure CLI is installed and logged in, and return enabled subscriptions."""
-    installed = (find_az_executable() is not None) if az_exists is None else az_exists
-    if not installed:
-        return {
-            "installed": False,
-            "loggedIn": False,
-            "message": "Azure CLI (az) is not installed.",
-            "current": None,
-            "subscriptions": [],
-        }
-
-    code, stdout, stderr = runner(["account", "show", "-o", "json"], 15.0)
-    if code in (-1, 127):
-        return {
-            "installed": False,
-            "loggedIn": False,
-            "message": "Azure CLI (az) is not installed.",
-            "current": None,
-            "subscriptions": [],
-        }
-    current = None
-    if code == 0:
-        try:
-            raw = json.loads(stdout.decode("utf-8"))
-            if isinstance(raw, dict):
-                current = _parse_subscription(raw)
-        except (ValueError, UnicodeDecodeError):
-            current = None
-    if current is None:
-        return {
-            "installed": True,
-            "loggedIn": False,
-            "message": _last_stderr_line(stderr, "Not logged in to Azure CLI (run `az login`)."),
-            "current": None,
-            "subscriptions": [],
-        }
-
-    list_code, list_out, _ = runner(["account", "list", "-o", "json"], 20.0)
-    subs: list[dict[str, Any]] = []
-    if list_code == 0:
-        try:
-            items = json.loads(list_out.decode("utf-8"))
-            if isinstance(items, list):
-                for entry in items:
-                    if isinstance(entry, dict):
-                        parsed = _parse_subscription(entry)
-                        if parsed and parsed["state"].lower() == "enabled":
-                            subs.append(parsed)
-        except (ValueError, UnicodeDecodeError):
-            pass
-    if not any(s["id"] == current["id"] for s in subs):
-        subs.insert(0, current)
-    subs.sort(key=lambda s: (not s["isDefault"], s["name"].lower()))
-    return {
-        "installed": True,
-        "loggedIn": True,
-        "message": f"Logged in as {current['userName'] or current['name']}",
-        "current": current,
-        "subscriptions": subs,
-    }
-
-
-def get_arm_token(
-    subscription_id: str | None = None,
-    *,
-    runner: CLIRunner = default_cli_runner,
-) -> str:
-    """Obtain a short-lived ARM access token via ``az account get-access-token``."""
-    args = [
-        "account", "get-access-token",
-        "--resource", f"{ARM_BASE_URL}/",
-        "-o", "json",
-    ]
-    if subscription_id and subscription_id.strip():
-        args.extend(["--subscription", subscription_id.strip()])
-    code, stdout, stderr = runner(args, 20.0)
-    if code != 0:
-        raise RuntimeError(_last_stderr_line(stderr, "Failed to obtain ARM access token."))
-    try:
-        payload = json.loads(stdout.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise RuntimeError("Invalid JSON from az account get-access-token") from exc
-    token = str(payload.get("accessToken") or "").strip()
-    if not token:
-        raise RuntimeError("Empty accessToken from az account get-access-token")
-    return token
-
-
-def _extract_resource_group(arm_id: str) -> str:
-    parts = arm_id.strip("/").split("/")
-    for idx, part in enumerate(parts):
-        if part.lower() == "resourcegroups" and idx + 1 < len(parts):
-            return parts[idx + 1]
-    return ""
-
-
-def normalize_resource_base(endpoint: str) -> str:
-    """Strip trailing slashes and API path suffixes to obtain the resource root URL."""
-    text = endpoint.strip()
-    if not text:
-        return ""
-    if "://" not in text:
-        text = "https://" + text
-    text = text.rstrip("/")
-    for suffix in ("/anthropic/v1/messages", "/openai/v1/chat/completions", "/openai/v1", "/v1"):
-        if text.lower().endswith(suffix):
-            text = text[: -len(suffix)]
-            break
-    return text
-
-
-def _custom_subdomain(endpoint: str, fallback: str = "") -> str:
-    if fallback.strip():
-        return fallback.strip()
-    host = (urllib.parse.urlparse(normalize_resource_base(endpoint)).hostname or "").lower()
-    for suffix in (".cognitiveservices.azure.com", ".openai.azure.com", ".services.ai.azure.com"):
-        if host.endswith(suffix):
-            sub = host[: -len(suffix)]
-            if sub:
-                return sub
-    return ""
-
-
-def _canonical_endpoint(endpoint: str, custom_subdomain: str) -> str:
-    sub = _custom_subdomain(endpoint, custom_subdomain)
-    if not sub:
-        return ""
-    trimmed = normalize_resource_base(endpoint)
-    if custom_subdomain.strip():
-        if not trimmed or ".api.cognitive.microsoft.com" in trimmed.lower():
-            return f"https://{custom_subdomain.strip()}.cognitiveservices.azure.com"
-    return trimmed
-
-
-def _parse_accounts(payload: bytes) -> list[dict[str, Any]]:
-    data = json.loads(payload.decode("utf-8"))
-    out: list[dict[str, Any]] = []
-    for item in data.get("value") or []:
-        if not isinstance(item, dict):
-            continue
-        arm_id = str(item.get("id") or "")
-        name = str(item.get("name") or "")
-        kind = str(item.get("kind") or "")
-        location = str(item.get("location") or "")
-        sku_obj = item.get("sku") if isinstance(item.get("sku"), dict) else {}
-        props = item.get("properties") if isinstance(item.get("properties"), dict) else {}
-        raw_ep = str(props.get("endpoint") or "")
-        custom_sub = str(props.get("customSubDomainName") or "").strip()
-        raw_endpoints = props.get("endpoints") if isinstance(props.get("endpoints"), dict) else {}
-        endpoints = {str(k): str(v) for k, v in raw_endpoints.items() if isinstance(k, str)}
-        pub_net = str(props.get("publicNetworkAccess") or "Enabled")
-        if not name:
-            continue
-        has_sub = bool(_custom_subdomain(raw_ep, custom_sub))
-        out.append({
-            "id": arm_id,
-            "name": name,
-            "kind": kind,
-            "location": location,
-            "skuName": str(sku_obj.get("name") or ""),
-            "resourceGroup": _extract_resource_group(arm_id),
-            "endpoint": _canonical_endpoint(raw_ep, custom_sub) if has_sub else "",
-            "customSubDomainName": custom_sub,
-            "hasCustomSubdomain": has_sub,
-            "endpoints": endpoints,
-            "publicNetworkAccess": pub_net,
-            "privateOnly": pub_net.strip().lower() == "disabled",
-        })
-    return out
-
-
-def _parse_deployments(payload: bytes) -> list[dict[str, Any]]:
-    """Parse ARM deployments (retaining non-ready deployments so classification reports them)."""
-    data = json.loads(payload.decode("utf-8"))
-    out: list[dict[str, Any]] = []
-    for item in data.get("value") or []:
-        if not isinstance(item, dict):
-            continue
-        name = str(item.get("name") or "").strip()
-        if not name:
-            continue
-        props = item.get("properties") if isinstance(item.get("properties"), dict) else {}
-        model = props.get("model") if isinstance(props.get("model"), dict) else {}
-        caps = props.get("capabilities") if isinstance(props.get("capabilities"), dict) else {}
-        sku = item.get("sku") if isinstance(item.get("sku"), dict) else {}
-        out.append({
-            "name": name,
-            "modelName": str(model.get("name") or name),
-            "modelFormat": str(model.get("format") or ""),
-            "modelVersion": str(model.get("version") or ""),
-            "provisioningState": str(props.get("provisioningState") or "Succeeded"),
-            "skuName": str(sku.get("name") or ""),
-            "skuCapacity": int(sku.get("capacity") or 0),
-            "capabilities": {str(k): str(v) for k, v in caps.items()},
-        })
-    return out
-
-
-def _cap_flag(caps: dict[str, str], key: str) -> bool | None:
     target = key.lower()
     for k, v in caps.items():
-        if k.lower() == target:
+        if str(k).lower() == target:
             low = str(v).strip().lower()
             if low == "true":
                 return True
@@ -358,109 +439,38 @@ def _cap_flag(caps: dict[str, str], key: str) -> bool | None:
     return None
 
 
-def _account_supports_speech_v2(acc: dict[str, Any]) -> bool:
-    if not acc.get("hasCustomSubdomain") or not acc.get("endpoint"):
-        return False
-    kind = acc["kind"].lower()
-    if kind not in ("speechservices", "aiservices", "cognitiveservices"):
-        return False
-    endpoints: dict[str, str] = acc.get("endpoints") or {}
-    if not endpoints:
-        return True
-    keys = [k.lower() for k in endpoints.keys()]
-    has_stt = any(k == "speech services speech to text" or "speech to text" in k for k in keys)
-    if kind == "speechservices":
-        return has_stt
-    return has_stt and ("token" in keys)
-
-
-def _account_fast_transcription_tier(acc: dict[str, Any]) -> str:
-    """Return ``'enhanced2025'``, ``'standard2024'``, or ``'none'``."""
-    if not acc.get("hasCustomSubdomain") or not acc.get("endpoint"):
-        return "none"
-    kind = acc["kind"].lower()
-    if kind not in ("speechservices", "aiservices", "cognitiveservices"):
-        return "none"
-    endpoints: dict[str, str] = acc.get("endpoints") or {}
-    if not endpoints:
-        return "enhanced2025"
-    keys = [k.lower() for k in endpoints.keys()]
-    if any("speech to text 2025-10-15" in k for k in keys):
-        return "enhanced2025"
-    if any("speech to text 2024-11-15" in k or k == "speech services speech to text" for k in keys):
-        return "standard2024"
-    return "none"
-
-
-def _account_supports_text_translation(acc: dict[str, Any]) -> bool:
-    if not acc.get("hasCustomSubdomain") or not acc.get("endpoint"):
-        return False
-    kind = acc["kind"].lower()
-    if kind == "texttranslation":
-        return True
-    if kind not in ("aiservices", "cognitiveservices"):
-        return False
-    endpoints: dict[str, str] = acc.get("endpoints") or {}
-    return any(k.lower() == "texttranslation" for k in endpoints.keys())
-
-
-def _excluded_task_reason(model_low: str, combined: str) -> str | None:
-    for tokens, reason in _EXCLUDED_TASK_CATEGORIES:
-        if any(tok in model_low or tok in combined for tok in tokens):
-            return reason
+def _excluded_reason(combined_lower: str) -> str | None:
+    for needles, detail in _EXCLUDED_CATEGORIES:
+        if any(k in combined_lower for k in needles):
+            return detail
     return None
 
 
-def _is_mai_streaming(n: str) -> bool:
-    return ("mai-transcribe" in n or "mai_transcribe" in n) and "stream" in n
-
-
-def _is_pure_openai_realtime_stt(n: str) -> bool:
-    if "gpt-live-transcribe" in n:
+def _is_vision(n: str, fmt: str, caps: Mapping[str, Any] | None = None) -> bool:
+    if _cap_flag(caps, "vision") is True:
         return True
-    return "realtime" in n and ("whisper" in n or "transcribe" in n)
+    if "claude" in n or "anthropic" in fmt:
+        return True
+    if any(k in n for k in ("gpt-4o", "gpt-4.1", "gpt-4-1", "gpt-4-turbo", "gpt-4-vision", "gpt-5", "gpt-6")) \
+            and "codex" not in n:
+        return True
+    if ("o3" in n and "o3-mini" not in n) or "o4-mini" in n:
+        return True
+    if "gemini" in n:
+        return True
+    if "llama-4-maverick" in n or "llama-4-scout" in n or ("llama" in n and "vision" in n):
+        return True
+    if "phi" in n and ("vision" in n or "multimodal" in n):
+        return True
+    return any(k in n for k in ("pixtral", "-vl", "grok-2-vision", "grok-4"))
 
 
-def _is_fast_transcription_model(n: str) -> bool:
-    if any(tok in n for tok in ("stream", "realtime", "live-transcribe")):
-        return False
-    return any(tok in n for tok in ("mai-transcribe", "mai_transcribe", "transcribe", "whisper"))
-
-
-def _is_chat_or_reasoning_model(n: str, fmt: str) -> bool:
-    if any(p in n for p in _CHAT_MODEL_PREFIXES):
-        return True
-    return any(f in fmt for f in _KNOWN_CHAT_FORMATS)
-
-
-def _is_vision_capable(model_low: str, combined: str, fmt: str) -> bool:
-    if "codex" in model_low or "codex" in combined:
-        return False
-    if "claude" in model_low or "claude" in combined or "anthropic" in fmt:
-        return True
-    if any(k in model_low for k in ("gpt-4o", "gpt-4.1", "gpt-4-1", "gpt-4-turbo", "gpt-4-vision", "gpt-5", "gpt-6")):
-        return True
-    if ("o3" in model_low and "o3-mini" not in model_low) or "o4-mini" in model_low:
-        return True
-    if "gemini" in model_low:
-        return True
-    if "llama-4-maverick" in model_low or "llama-4-scout" in model_low or ("llama" in model_low and "vision" in model_low):
-        return True
-    if "phi-4-multimodal" in model_low or ("phi" in model_low and ("vision" in model_low or "multimodal" in model_low)):
-        return True
-    if any(k in model_low for k in ("pixtral", "-vl", "grok-2-vision", "grok-4")):
-        return True
-    return False
-
-
-def _text_priority(n: str, wf: str) -> int:
+def _text_priority(n: str, anthropic: bool) -> int:
     if "claude-sonnet" in n:
         return 10
     if "claude-opus" in n:
         return 12
-    if "gpt-6" in n:
-        return 14
-    if any(k in n for k in ("gpt-5.4", "gpt-5-4", "gpt-5.5")):
+    if any(k in n for k in ("gpt-5.4", "gpt-5-4", "gpt-5.5", "gpt-5-5", "gpt-6")):
         return 15
     if "gpt-5" in n:
         return 18
@@ -468,19 +478,17 @@ def _text_priority(n: str, wf: str) -> int:
         return 20
     if "claude-haiku" in n:
         return 22
-    if wf == "anthropic":
+    if anthropic:
         return 24
     if any(k in n for k in ("deepseek", "kimi", "gemini", "grok")):
         return 28
     return 35
 
 
-def _vision_priority(n: str, wf: str) -> int:
+def _vision_priority(n: str) -> int:
     if "claude-sonnet" in n:
         return 10
-    if "gpt-6" in n:
-        return 13
-    if any(k in n for k in ("gpt-5.4", "gpt-5-4", "gpt-5.5")):
+    if any(k in n for k in ("gpt-5.4", "gpt-5-4", "gpt-5.5", "gpt-5-5", "gpt-6")):
         return 14
     if any(k in n for k in ("gpt-4.1", "gpt-4-1", "gpt-4o")):
         return 18
@@ -490,650 +498,542 @@ def _vision_priority(n: str, wf: str) -> int:
         return 22
     if "claude-haiku" in n:
         return 24
-    if "gemini" in n or "grok-4" in n:
+    if "gemini" in n:
         return 26
     return 32
 
 
-def _classify_deployment(dep: dict[str, Any]) -> tuple[list[dict[str, Any]], tuple[str, str] | None]:
-    """Run the 4-gate deployment filter. Returns ``(matches, filtered_reason_tuple)``."""
-    dep_name = dep["name"]
-    model_name = dep.get("modelName") or dep_name
-    fmt = (dep.get("modelFormat") or "").lower()
-    sku_name = dep.get("skuName") or ""
-    state = (dep.get("provisioningState") or "Succeeded").strip().lower()
-    caps: dict[str, str] = dep.get("capabilities") or {}
+def _evaluate_model(
+    model_id: str,
+    model_name: str = "",
+    fmt: str = "",
+    capabilities: Mapping[str, Any] | None = None,
+    provisioning_state: str = "Succeeded",
+    sku_name: str = "",
+) -> tuple[list[tuple[str, str, int, bool | None]], tuple[str, str] | None]:
+    """4-gate classifier returning ``(matches, filtered_tuple_or_None)``.
 
-    model_low = model_name.lower()
-    combined = f"{model_name} {dep_name}".lower()
+    Each match is ``(bucket, wireFormat, priority, supportsDiarization)``.
+    """
+    state = (provisioning_state or "Succeeded").strip().lower()
+    if state not in ("", "succeeded", "accepted", "updating"):
+        return [], ("notReady", f"provisioningState={provisioning_state}")
 
-    # Gate 1: Lifecycle & Batch SKU
-    if state and state not in ("succeeded", "accepted", "updating"):
-        return ([], ("notReady", f"Provisioning state is {dep.get('provisioningState')}"))
-    if "batch" in sku_name.lower():
-        return ([], ("batchSku", f"SKU {sku_name} is async batch-only"))
+    if "batch" in (sku_name or "").lower():
+        return [], ("batchSku", f"SKU={sku_name}")
 
-    # Gate 2: Hard task deny-list (evaluated BEFORE capabilities)
-    task_reason = _excluded_task_reason(model_low, combined)
-    if task_reason:
-        return ([], ("excludedTask", task_reason))
+    base_name = model_name or model_id
+    n = f"{model_id} {base_name}".lower()
+    fmt_l = (fmt or "").lower()
 
-    # Gate 3: Speech & Audio deployments
-    if _is_mai_streaming(combined):
-        prio = 5 if ("2.5" in combined or "2-5" in combined) else 8
-        return ([{
-            "bucket": "speechStreaming",
-            "wireFormat": "mai_realtime",
-            "priority": prio,
-            "group": "Deployed Streaming Models (MAI / OpenAI)",
-            "tags": ["Low latency", "Intermediate captions", "Auto language"],
-            "supportsDiarization": False,
-        }], None)
+    if re.search(r"(^|[-_ ])batch($|[-_ ])", n):
+        return [], ("batchSku", "Batch deployment name")
 
-    if _is_pure_openai_realtime_stt(combined):
-        prio = 18 if "whisper" in combined else 22
-        return ([{
-            "bucket": "speechStreaming",
-            "wireFormat": "openai_realtime",
-            "priority": prio,
-            "group": "Deployed Streaming Models (MAI / OpenAI)",
-            "tags": ["Low latency", "Glossary prompt"],
-            "supportsDiarization": False,
-        }], None)
+    # Gate 2: hard task deny-list BEFORE capabilities (catches dirty ARM metadata like Cohere-rerank)
+    excl = _excluded_reason(n)
+    if excl:
+        return [], ("excludedTask", excl)
 
-    if _cap_flag(caps, "realtime") is True or "realtime" in combined:
-        return ([], ("conversationalRealtime", "Full-duplex conversational realtime model (not pure STT)"))
+    # Gate 3: Speech & Audio separation
+    mai = "mai-transcribe" in n or "mai_transcribe" in n
+    if mai and "stream" in n:
+        return [("speechStreaming", "maiRealtime", 5 if ("2.5" in n or "2-5" in n) else 8, None)], None
 
-    if _cap_flag(caps, "audioTranscriptions") is True or _is_fast_transcription_model(combined):
-        is_mai = "mai-transcribe" in combined or "mai_transcribe" in combined
-        has_diarize = is_mai or ("diarize" in combined)
-        if "mai-transcribe-2.5" in combined or "mai-transcribe-2-5" in combined:
-            prio, group, tags = 8, "Enhanced Fast Transcription (Diarization)", ["Recommended", "Diarization", "Auto language"]
-        elif is_mai:
-            prio, group, tags = 14, "Enhanced Fast Transcription (Diarization)", ["Diarization"]
-        elif "diarize" in combined:
-            prio, group, tags = 18, "Audio Model Deployments (Diarization)", ["Diarization", "diarized_json"]
-        elif "transcribe" in combined:
-            prio, group, tags = 26, "Audio Model Deployments (No Diarization)", ["No diarization", "Text only"]
+    if "gpt-live-transcribe" in n or ("realtime" in n and any(k in n for k in ("whisper", "transcribe"))):
+        prio = 18 if "whisper" in n else 22 if "live-transcribe" in n else 25
+        return [("speechStreaming", "openaiRealtime", prio, None)], None
+
+    if "realtime" in n or _cap_flag(capabilities, "realtime") is True:
+        return [], ("conversationalRealtime", "Conversational realtime model (not pure STT)")
+
+    is_batch_audio = (
+        not any(k in n for k in ("stream", "realtime", "live-transcribe"))
+        and (mai or "transcribe" in n or "whisper" in n or _cap_flag(capabilities, "audioTranscriptions") is True)
+    )
+    if is_batch_audio:
+        diarize = mai or ("diarize" in n)
+        if "mai-transcribe-2.5" in n or "mai-transcribe-2-5" in n:
+            prio = 8
+        elif mai:
+            prio = 14
+        elif diarize:
+            prio = 18
+        elif "transcribe" in n:
+            prio = 22
         else:
-            prio, group, tags = 30, "Audio Model Deployments (No Diarization)", ["No diarization", "Text + timestamps"]
-        return ([{
-            "bucket": "fastTranscription",
-            "wireFormat": "fast_transcription" if is_mai else "openai_audio",
-            "priority": prio,
-            "group": group,
-            "tags": tags,
-            "supportsDiarization": has_diarize,
-        }], None)
+            prio = 28
+        return [("fastTranscription", "fastTranscription" if mai else "openaiAudio", prio, diarize)], None
 
-    # Gate 4: ARM capabilities gate + WireFormat + Vision
-    if _cap_flag(caps, "embeddings") is True:
-        return ([], ("excludedTask", "Embedding model"))
-    if (_cap_flag(caps, "imageGenerations") is True or _cap_flag(caps, "imageEdits") is True) and _cap_flag(caps, "chatCompletion") is not True:
-        return ([], ("excludedTask", "Image generation / editing model"))
-    if _cap_flag(caps, "chatCompletion") is False:
-        detail = (
-            "Responses API only (chatCompletion=false)"
-            if _cap_flag(caps, "responses") is True
-            else "ARM capabilities reports chatCompletion=false"
-        )
-        return ([], ("nonChatCapability", detail))
+    # Gate 4: ARM capabilities gate + chat model admission
+    chat_cap = _cap_flag(capabilities, "chatCompletion")
+    if chat_cap is False:
+        return [], ("nonChatCapability", "ARM capabilities.chatCompletion=false")
 
-    chat_ok = (_cap_flag(caps, "chatCompletion") is True) or _is_chat_or_reasoning_model(combined, fmt)
-    if not chat_ok:
-        return ([], ("unsupportedModel", "Not a chat or reasoning model"))
+    if "codex" in n and chat_cap is not True:
+        return [], ("nonChatCapability", "Codex / non-chat model")
 
-    wf = "anthropic" if ("anthropic" in fmt or "claude" in model_low or "claude" in dep_name.lower()) else "openai"
-    group = "Anthropic (Claude)" if wf == "anthropic" else "OpenAI / AI Foundry"
-    text_tags = ["Anthropic Messages"] if wf == "anthropic" else ["Chat Completions"]
-    matches: list[dict[str, Any]] = [{
-        "bucket": "aiText",
-        "wireFormat": wf,
-        "priority": _text_priority(combined, wf),
-        "group": group,
-        "tags": text_tags,
-        "supportsDiarization": None,
-    }]
+    chat_admitted = (
+        chat_cap is True
+        or any(k in n for k in _CHAT_HINTS)
+        or any(k in fmt_l for k in _CHAT_FORMATS)
+    )
+    if not chat_admitted:
+        return [], ("unsupportedModel", f"format={fmt or 'unknown'}")
 
-    vision_cap = (_cap_flag(caps, "vision") is True) or (_cap_flag(caps, "multimodal") is True)
-    if vision_cap or _is_vision_capable(model_low, combined, fmt):
-        matches.append({
-            "bucket": "aiVision",
-            "wireFormat": wf,
-            "priority": _vision_priority(combined, wf),
-            "group": group,
-            "tags": ["Vision"] + text_tags,
-            "supportsDiarization": None,
-        })
-    return (matches, None)
+    anthropic = "claude" in n or "anthropic" in fmt_l
+    wire = "anthropic" if anthropic else "openai"
+    tier = 3 if re.search(r"[-_](mini|nano)(?![a-z0-9])", n) else 0
+    matches: list[tuple[str, str, int, bool | None]] = [
+        ("aiText", wire, _text_priority(n, anthropic) + tier, None),
+    ]
+    if _is_vision(base_name.lower(), fmt_l, capabilities):
+        matches.append(("aiVision", wire, _vision_priority(base_name.lower()) + tier, None))
+    return matches, None
 
 
-def _make_option(
+def classify_model(model_id: str, model_name: str = "", fmt: str = "") -> list[tuple[str, str, int]]:
+    """``[(bucket, wireFormat, priority)]`` for one deployment / gateway model id."""
+    matches, _ = _evaluate_model(model_id, model_name, fmt)
+    return [(b, w, p) for b, w, p, _ in matches]
+
+
+_WIRE_NOTES = {
+    "anthropic": "Anthropic Messages",
+    "openai": "OpenAI Chat",
+    "speechUniversalV2": "Speech Universal v2",
+    "maiRealtime": "MAI Realtime WebSocket",
+    "openaiRealtime": "OpenAI Realtime WebSocket",
+    "fastTranscription": "Fast Transcription 2025-10-15 + 说话人分离",
+    "fastTranscriptionStandard": "Fast Transcription 2024-11-15（标准）+ 说话人分离",
+    "openaiAudio": "Audio Transcriptions",
+}
+
+#: Wire formats this Windows build can drive per bucket. Windows live captions
+#: speak the Azure Speech WebSocket only; the rest are listed but flagged.
+_WINDOWS_WIRES = {
+    "speechStreaming": {"speechUniversalV2"},
+    "fastTranscription": {"fastTranscription", "fastTranscriptionStandard", "openaiAudio"},
+    "aiText": {"openai", "anthropic"},
+    "aiVision": {"openai", "anthropic"},
+}
+
+
+def _option(
     bucket: str,
+    wire: str,
+    priority: int,
+    *,
+    display: str,
+    detail: str,
     endpoint: str,
     model: str,
-    wire_format: str,
-    display_name: str,
-    *,
-    model_name: str = "",
-    account_name: str = "",
-    account_kind: str = "",
-    location: str = "",
-    detail: str = "",
-    priority: int = 50,
+    model_name: str,
+    account: Mapping[str, Any] | None = None,
+    vision: bool = False,
     group: str = "",
     sku_name: str = "",
-    tags: list[str] | None = None,
     supports_diarization: bool | None = None,
     private_only: bool = False,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     return {
-        "id": f"{bucket}|{wire_format}|{endpoint}|{model}",
+        "id": f"{bucket}|{endpoint}|{model}|{wire}",
         "bucket": bucket,
+        "displayName": display,
+        "detail": detail,
         "endpoint": endpoint,
         "model": model,
-        "modelName": model_name or model,
-        "wireFormat": wire_format,
-        "displayName": display_name,
-        "accountName": account_name,
-        "accountKind": account_kind,
-        "location": location,
-        "detail": detail,
+        "modelName": model_name,
+        "wireFormat": wire,
+        "accountName": (account or {}).get("name", ""),
+        "accountKind": (account or {}).get("kind", ""),
+        "location": (account or {}).get("location", ""),
         "priority": priority,
+        "visionCapable": vision,
+        "supportedOnWindows": wire in _WINDOWS_WIRES[bucket],
         "group": group,
         "skuName": sku_name,
-        "tags": list(tags or []),
         "supportsDiarization": supports_diarization,
         "privateOnly": private_only,
+        "tags": list(tags or []),
     }
 
 
-def _sort_and_dedupe(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    seen: set[str] = set()
-    unique: list[dict[str, Any]] = []
-    for item in items:
-        oid = item["id"]
-        if oid not in seen:
-            seen.add(oid)
-            unique.append(item)
-    unique.sort(key=lambda o: (o.get("priority", 50), o["displayName"].lower()))
-    return unique
+def _finish(
+    buckets: dict[str, list[dict[str, Any]]],
+    accounts: int,
+    deployments: int,
+    *,
+    translator_endpoint: str | None = None,
+    filtered_deployments: list[dict[str, Any]] | None = None,
+    skipped_accounts: list[dict[str, Any]] | None = None,
+    rbac_warnings: list[str] | None = None,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "accountCount": accounts,
+        "deploymentCount": deployments,
+        "translatorEndpoint": translator_endpoint,
+        "filteredDeployments": list(filtered_deployments or []),
+        "skippedAccounts": list(skipped_accounts or []),
+        "rbacWarnings": list(rbac_warnings or []),
+    }
+    for bucket in BUCKETS:
+        seen: set[str] = set()
+        unique = [o for o in buckets[bucket] if not (o["id"] in seen or seen.add(o["id"]))]
+        unique.sort(key=lambda o: (not o["supportedOnWindows"], o["priority"], o["displayName"].lower()))
+        out[bucket] = unique
+    out["recommended"] = {
+        bucket: next((o["id"] for o in out[bucket] if o["supportedOnWindows"]), None) for bucket in BUCKETS
+    }
+    return out
 
 
-def _build_filtered_summary(filtered: list[dict[str, Any]], skipped: list[dict[str, Any]]) -> str:
-    counts: dict[str, int] = {}
-    for item in filtered:
-        r = item["reason"]
-        counts[r] = counts.get(r, 0) + 1
-    parts: list[str] = []
-    for key, (_, short_lbl) in FILTER_REASON_LABELS.items():
-        if counts.get(key):
-            parts.append(f"{short_lbl} {counts[key]}")
-    if skipped:
-        parts.append(f"Skipped accounts {len(skipped)}")
-    return " · ".join(parts)
-
-
-def classify_azure_resources(
+def classify_azure(
     accounts: list[dict[str, Any]],
-    deployments_by_account: dict[str, list[dict[str, Any]]],
+    deployments_by_account: Mapping[str, list[dict[str, Any]]],
     *,
     rbac_warnings: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Classify ARM Cognitive Services accounts & deployments into the 4 capability buckets."""
-    speech_streaming: list[dict[str, Any]] = []
-    fast_transcription: list[dict[str, Any]] = []
-    ai_text: list[dict[str, Any]] = []
-    ai_vision: list[dict[str, Any]] = []
+    buckets: dict[str, list[dict[str, Any]]] = {b: [] for b in BUCKETS}
     filtered_deployments: list[dict[str, Any]] = []
     skipped_accounts: list[dict[str, Any]] = []
     translator_candidates: list[tuple[int, str]] = []
-    total_deployments = 0
+    total_ready_deployments = 0
 
-    for acc in accounts:
-        kind_low = acc["kind"].lower()
-        relevant = kind_low in ("aiservices", "openai", "cognitiveservices", "speechservices", "texttranslation")
-        has_sub = acc.get("hasCustomSubdomain")
-        if has_sub is None:
-            has_sub = bool(_custom_subdomain(acc.get("endpoint", ""), acc.get("customSubDomainName", "")))
-            acc["hasCustomSubdomain"] = has_sub
-        if not has_sub:
-            if relevant:
+    for account in accounts:
+        endpoint = canonical_endpoint(account)
+        if not endpoint:
+            if _is_relevant_kind(account.get("kind", "")):
                 skipped_accounts.append({
-                    "name": acc["name"],
-                    "kind": acc["kind"],
-                    "location": acc.get("location", ""),
-                    "reason": "No customSubDomainName (required for Entra ID tokens)",
+                    "name": account["name"],
+                    "kind": account.get("kind", ""),
+                    "location": account.get("location", ""),
+                    "reason": "未开启自定义域名（Entra ID / AAD 鉴权需要自定义域名）",
                 })
             continue
 
-        endpoint = acc.get("endpoint") or ""
-        if not endpoint:
-            continue
-        acc_name = acc["name"]
-        loc = acc.get("location") or ""
-        sub = _custom_subdomain(endpoint, acc.get("customSubDomainName", ""))
-        private_only = bool(acc.get("privateOnly"))
+        private_only = bool(account.get("privateOnly"))
         priv_penalty = 100 if private_only else 0
-        priv_tags = ["Private only"] if private_only else []
+        tag = f"{account['name']} · {account['location']}" if account.get("location") else account["name"]
+        if private_only:
+            tag += " · 仅内网"
 
-        # 0. Implicit Azure Translator endpoint discovery
-        if _account_supports_text_translation(acc):
-            t_prio = (10 if kind_low == "texttranslation" else 20) + priv_penalty
+        if _supports_translator(account):
+            t_prio = (0 if account["kind"].lower() == "texttranslation" else 10) + priv_penalty
             translator_candidates.append((t_prio, endpoint))
 
-        # 1. Native Speech Universal v2 (gated by properties.endpoints)
-        if _account_supports_speech_v2(acc):
-            speech_streaming.append(_make_option(
-                "speechStreaming",
-                endpoint,
-                "azure-speech-v2",
-                "speech_universal_v2",
-                f"{acc_name} · Speech Universal v2 ({loc})" + (" · Private" if private_only else ""),
-                account_name=acc_name,
-                account_kind=acc["kind"],
-                location=loc,
-                detail=" · ".join([acc["kind"], loc, "No deployment", "Diarization"] + priv_tags),
-                priority=(28 if kind_low == "speechservices" else 30) + priv_penalty,
-                group="Azure Speech Native Service (No Deployment)",
-                sku_name=acc.get("skuName", ""),
-                tags=["No deployment", "Diarization", "Phrase list"] + priv_tags,
-                supports_diarization=True,
+        if _supports_speech(account):
+            speech_prio = (28 if account["kind"].lower() == "speechservices" else 30) + priv_penalty
+            buckets["speechStreaming"].append(_option(
+                "speechStreaming", "speechUniversalV2", speech_prio,
+                display=f"Azure Speech 实时转写（{tag}）",
+                detail=f"{account['kind']} · Universal v2 WebSocket · Entra ID",
+                endpoint=endpoint, model="azure-speech-v2", model_name="azure-speech-v2",
+                account=account, group="Azure Speech 原生服务（免部署）",
                 private_only=private_only,
+                tags=["仅内网"] if private_only else [],
             ))
 
-        # 2. Native Fast Transcription (2025-10-15 enhanced vs 2024-11-15 standard)
-        tier = _account_fast_transcription_tier(acc)
-        if tier == "enhanced2025":
-            fast_transcription.append(_make_option(
-                "fastTranscription",
-                endpoint,
-                "MAI-Transcribe-2.5",
-                "fast_transcription",
-                f"{acc_name} · MAI-Transcribe-2.5 ({loc})" + (" · Private" if private_only else ""),
-                account_name=acc_name,
-                account_kind=acc["kind"],
-                location=loc,
-                detail=" · ".join([acc["kind"], loc, "Enhanced 2025-10-15", "Diarization"] + priv_tags),
-                priority=(10 if kind_low == "aiservices" else 12) + priv_penalty,
-                group="Enhanced Fast Transcription (Diarization)",
-                sku_name=acc.get("skuName", ""),
-                tags=["Recommended", "Diarization", "Auto language"] + priv_tags,
-                supports_diarization=True,
-                private_only=private_only,
+        fast_tier = _fast_transcription_tier(account)
+        if fast_tier == "enhanced":
+            f_prio = (10 if account["kind"].lower() == "aiservices" else 12) + priv_penalty
+            buckets["fastTranscription"].append(_option(
+                "fastTranscription", "fastTranscription", f_prio,
+                display=f"Azure Speech 快速转录 · 增强 2025-10-15（{tag}）",
+                detail=f"{account['kind']} · Fast Transcription 2025-10-15（MAI-Transcribe-2.5）+ 说话人分离",
+                endpoint=endpoint, model="", model_name="MAI-Transcribe-2.5",
+                account=account, group="Azure Speech 增强（2025-10-15）",
+                supports_diarization=True, private_only=private_only,
+                tags=["说话人分离"] + (["仅内网"] if private_only else []),
             ))
-        elif tier == "standard2024":
-            fast_transcription.append(_make_option(
-                "fastTranscription",
-                endpoint,
-                "azure-speech-fast",
-                "fast_transcription_standard",
-                f"{acc_name} · Fast Transcription Standard ({loc})" + (" · Private" if private_only else ""),
-                account_name=acc_name,
-                account_kind=acc["kind"],
-                location=loc,
-                detail=" · ".join([acc["kind"], loc, "Standard 2024-11-15", "Diarization"] + priv_tags),
-                priority=(16 if kind_low == "speechservices" else 18) + priv_penalty,
-                group="Standard Fast Transcription (Diarization)",
-                sku_name=acc.get("skuName", ""),
-                tags=["Diarization", "Standard 2024-11-15"] + priv_tags,
-                supports_diarization=True,
-                private_only=private_only,
+        elif fast_tier == "standard":
+            f_prio = (15 if account["kind"].lower() == "speechservices" else 16) + priv_penalty
+            buckets["fastTranscription"].append(_option(
+                "fastTranscription", "fastTranscriptionStandard", f_prio,
+                display=f"Azure Speech 快速转录 · 标准 2024-11-15（{tag}）",
+                detail=f"{account['kind']} · Fast Transcription 2024-11-15（标准）+ 说话人分离",
+                endpoint=endpoint, model="", model_name="azure-speech-fast",
+                account=account, group="Azure Speech 标准（2024-11-15）",
+                supports_diarization=True, private_only=private_only,
+                tags=["说话人分离"] + (["仅内网"] if private_only else []),
             ))
 
-        # 3. Account model deployments
-        deps = deployments_by_account.get(acc["id"], [])
-        total_deployments += len(deps)
+        deps = deployments_by_account.get(account["id"], [])
+        # Count same modelName occurrences in this account to surface SKU differentiator
+        model_counts: dict[str, int] = {}
         for dep in deps:
-            matches, filtered = _classify_deployment(dep)
-            if filtered is not None:
+            state = str(dep.get("provisioningState") or "Succeeded").lower()
+            sku_l = str(dep.get("skuName") or "").lower()
+            if state in ("", "succeeded", "accepted", "updating") and "batch" not in sku_l:
+                key = str(dep.get("modelName") or dep["name"]).lower()
+                model_counts[key] = model_counts.get(key, 0) + 1
+
+        for dep in deps:
+            state = str(dep.get("provisioningState") or "Succeeded")
+            sku_name = str(dep.get("skuName") or "")
+            is_ready_non_batch = (
+                state.lower() in ("", "succeeded", "accepted", "updating")
+                and "batch" not in sku_name.lower()
+            )
+            if is_ready_non_batch:
+                total_ready_deployments += 1
+
+            matches, filtered = _evaluate_model(
+                dep["name"],
+                dep.get("modelName") or dep["name"],
+                dep.get("modelFormat") or "",
+                capabilities=dep.get("capabilities"),
+                provisioning_state=state,
+                sku_name=sku_name,
+            )
+            if filtered:
                 reason, detail = filtered
                 filtered_deployments.append({
                     "deploymentName": dep["name"],
                     "modelName": dep.get("modelName") or dep["name"],
-                    "modelFormat": dep.get("modelFormat") or "",
-                    "skuName": dep.get("skuName") or "",
-                    "accountName": acc_name,
-                    "location": loc,
+                    "accountName": account["name"],
+                    "skuName": sku_name,
                     "reason": reason,
-                    "reasonDetail": detail,
+                    "detail": detail,
                 })
                 continue
 
-            dep_name = dep["name"]
-            model_name = dep.get("modelName") or dep_name
-            sku_name = dep.get("skuName") or ""
-            base_label = dep_name if dep_name.lower() == model_name.lower() else f"{dep_name} [{model_name}]"
-
-            for m in matches:
-                wf = m["wireFormat"]
-                opt_ep = endpoint
-                if wf == "mai_realtime" and sub:
-                    opt_ep = f"https://{sub}.services.ai.azure.com"
-                elif wf == "openai_realtime" and sub:
-                    opt_ep = f"https://{sub}.openai.azure.com"
-
-                meta_parts = [p for p in (acc_name, loc, sku_name) if p]
-                if private_only:
-                    meta_parts.append("Private")
-                no_diar = " · No diarization" if m["supportsDiarization"] is False else ""
-                disp = f"{base_label}{no_diar} ({' · '.join(meta_parts)})"
-                tags = list(m["tags"]) + ([sku_name] if sku_name else []) + priv_tags
-                opt = _make_option(
-                    m["bucket"],
-                    opt_ep,
-                    dep_name,
-                    wf,
-                    disp,
-                    model_name=model_name,
-                    account_name=acc_name,
-                    account_kind=acc["kind"],
-                    location=loc,
-                    detail=" · ".join([p for p in [acc["kind"], dep.get("modelFormat") or "", sku_name, *m["tags"], *priv_tags] if p]),
-                    priority=m["priority"] + priv_penalty,
-                    group=m["group"],
-                    sku_name=sku_name,
-                    tags=tags,
-                    supports_diarization=m["supportsDiarization"],
-                    private_only=private_only,
+            vision = any(b == "aiVision" for b, _, _, _ in matches)
+            model_name = dep.get("modelName") or dep["name"]
+            show_sku = bool(sku_name) and model_counts.get(model_name.lower(), 0) > 1
+            for bucket, wire, prio, supports_diar in matches:
+                ep = _ai_foundry_endpoint(account) if wire == "maiRealtime" else endpoint
+                base_label = (
+                    dep["name"]
+                    if dep["name"].lower() == model_name.lower()
+                    else f"{dep['name']} [{model_name}]"
                 )
-                if m["bucket"] == "speechStreaming":
-                    speech_streaming.append(opt)
-                elif m["bucket"] == "fastTranscription":
-                    fast_transcription.append(opt)
-                elif m["bucket"] == "aiText":
-                    ai_text.append(opt)
-                elif m["bucket"] == "aiVision":
-                    ai_vision.append(opt)
+                if show_sku:
+                    base_label += f" · {sku_name}"
+                label = f"{base_label}（{tag}）"
 
-    translator_candidates.sort(key=lambda pair: (pair[0], pair[1]))
-    translator_ep = translator_candidates[0][1] if translator_candidates else ""
+                if bucket == "speechStreaming":
+                    group = "已部署流式模型（MAI / OpenAI）"
+                elif bucket == "fastTranscription":
+                    if wire == "fastTranscription":
+                        group = "Azure Speech 增强（2025-10-15）"
+                    elif supports_diar:
+                        group = "OpenAI Audio（支持说话人分离）"
+                    else:
+                        group = "OpenAI Audio（无说话人分离）"
+                elif wire == "anthropic":
+                    group = "Anthropic Claude（/anthropic/v1/messages）"
+                else:
+                    group = f"{dep.get('modelFormat') or 'OpenAI'} Chat"
 
-    reason_order = {k: idx for idx, k in enumerate(FILTER_REASON_LABELS.keys())}
-    filtered_deployments.sort(key=lambda item: (reason_order.get(item["reason"], 99), item["deploymentName"].lower()))
+                tags: list[str] = []
+                if supports_diar is True:
+                    tags.append("说话人分离")
+                elif supports_diar is False:
+                    tags.append("无说话人分离")
+                if sku_name and show_sku:
+                    tags.append(sku_name)
+                if private_only:
+                    tags.append("仅内网")
 
-    return {
-        "accountCount": len(accounts),
-        "deploymentCount": total_deployments,
-        "speechStreaming": _sort_and_dedupe(speech_streaming),
-        "fastTranscription": _sort_and_dedupe(fast_transcription),
-        "aiText": _sort_and_dedupe(ai_text),
-        "aiVision": _sort_and_dedupe(ai_vision),
-        "translatorEndpoint": translator_ep,
-        "filteredDeployments": filtered_deployments,
-        "filteredSummary": _build_filtered_summary(filtered_deployments, skipped_accounts),
-        "skippedAccounts": skipped_accounts,
-        "rbacWarnings": sorted(rbac_warnings or []),
-    }
+                detail_parts = [account["kind"], dep.get("modelFormat") or "", _WIRE_NOTES.get(wire, wire)]
+                if sku_name:
+                    detail_parts.append(sku_name)
+                detail = " · ".join(x for x in detail_parts if x)
 
+                buckets[bucket].append(_option(
+                    bucket, wire, prio + priv_penalty,
+                    display=label, detail=detail, endpoint=ep,
+                    model=dep["name"], model_name=model_name,
+                    account=account, vision=vision, group=group,
+                    sku_name=sku_name, supports_diarization=supports_diar,
+                    private_only=private_only, tags=tags,
+                ))
 
-def discover_azure_resources(
-    subscription_id: str,
-    *,
-    arm_token: str | None = None,
-    runner: CLIRunner = default_cli_runner,
-    fetcher: HTTPFetcher = default_http_fetcher,
-) -> dict[str, Any]:
-    """Discover Cognitive Services / AI Foundry / OpenAI / Speech accounts and
-    deployments in parallel under ``subscription_id``."""
-    sub = subscription_id.strip()
-    if not sub:
-        raise ValueError("subscriptionId is required")
-    token = arm_token or get_arm_token(sub, runner=runner)
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-    enc_sub = urllib.parse.quote(sub, safe="")
-    accounts_url = (
-        f"{ARM_BASE_URL}/subscriptions/{enc_sub}"
-        f"/providers/Microsoft.CognitiveServices/accounts?api-version={ARM_API_VERSION}"
+    translator_candidates.sort(key=lambda x: x[0])
+    translator_ep = translator_candidates[0][1] if translator_candidates else None
+
+    return _finish(
+        buckets,
+        len(accounts),
+        total_ready_deployments,
+        translator_endpoint=translator_ep,
+        filtered_deployments=filtered_deployments,
+        skipped_accounts=skipped_accounts,
+        rbac_warnings=rbac_warnings,
     )
-    status, body = fetcher(accounts_url, headers, 20.0)
-    if status == 403:
-        raise RuntimeError(
-            "Permission denied listing Cognitive Services accounts (HTTP 403). "
-            "Ensure your Entra ID user has Reader permission on the subscription or resource group."
-        )
-    if status != 200:
-        raise RuntimeError(f"ARM accounts query failed (HTTP {status})")
-    accounts = _parse_accounts(body)
-
-    deployable = [
-        acc for acc in accounts
-        if acc["kind"].lower() in ("aiservices", "openai", "cognitiveservices")
-        and acc["hasCustomSubdomain"]
-        and acc["resourceGroup"]
-    ]
-    deployments_by_account: dict[str, list[dict[str, Any]]] = {}
-    rbac_warnings: list[str] = []
-
-    def _fetch_one(acc: dict[str, Any]) -> tuple[str, list[dict[str, Any]], str | None]:
-        rg = urllib.parse.quote(acc["resourceGroup"], safe="")
-        name = urllib.parse.quote(acc["name"], safe="")
-        url = (
-            f"{ARM_BASE_URL}/subscriptions/{enc_sub}/resourceGroups/{rg}"
-            f"/providers/Microsoft.CognitiveServices/accounts/{name}"
-            f"/deployments?api-version={ARM_API_VERSION}"
-        )
-        code, dep_body = fetcher(url, headers, 20.0)
-        if code == 403:
-            return (
-                acc["id"],
-                [],
-                f"Account '{acc['name']}' returned HTTP 403 listing deployments — grant Cognitive Services User / Reader role.",
-            )
-        if code != 200:
-            return (acc["id"], [], None)
-        try:
-            return (acc["id"], _parse_deployments(dep_body), None)
-        except (ValueError, UnicodeDecodeError):
-            return (acc["id"], [], None)
-
-    if deployable:
-        with ThreadPoolExecutor(max_workers=min(8, len(deployable))) as pool:
-            futures = [pool.submit(_fetch_one, acc) for acc in deployable]
-            for fut in as_completed(futures):
-                acc_id, deps, warn = fut.result()
-                deployments_by_account[acc_id] = deps
-                if warn:
-                    rbac_warnings.append(warn)
-
-    return classify_azure_resources(accounts, deployments_by_account, rbac_warnings=rbac_warnings)
 
 
-def classify_gateway_models(endpoint: str, model_ids: list[str]) -> dict[str, Any]:
-    """Classify OpenAI-compatible gateway ``/v1/models`` IDs into the 4 capability buckets."""
-    base = normalize_resource_base(endpoint)
-    speech_streaming: list[dict[str, Any]] = []
-    fast_transcription: list[dict[str, Any]] = []
-    ai_text: list[dict[str, Any]] = []
-    ai_vision: list[dict[str, Any]] = []
-    filtered_deployments: list[dict[str, Any]] = []
+def gateway_base(endpoint: str) -> str:
+    """Same normalisation as the Mac ``Connection.normalize``: scheme, no trailing ``/`` or ``/v1``."""
+    text = (endpoint or "").strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "https://" + text
+    text = text.rstrip("/")
+    for suffix in ("/chat/completions", "/messages", "/audio/transcriptions", "/audio/fast-transcriptions"):
+        if text.endswith(suffix):
+            text = text[: -len(suffix)]
+            break
+    for suffix in ("/openai/v1", "/v1"):
+        if text.endswith(suffix):
+            text = text[: -len(suffix)]
+            break
+    return text.rstrip("/")
 
-    seen: set[str] = set()
-    for raw in model_ids:
-        model = str(raw or "").strip()
-        if not model or model in seen:
+
+def classify_gateway(endpoint: str, models: list[str]) -> dict[str, Any]:
+    base = gateway_base(endpoint)
+    buckets: dict[str, list[dict[str, Any]]] = {b: [] for b in BUCKETS}
+    filtered: list[dict[str, Any]] = []
+    for model in models:
+        model = str(model or "").strip()
+        if not model:
             continue
-        seen.add(model)
-        dep = {"name": model, "modelName": model, "modelFormat": "", "skuName": "", "provisioningState": "Succeeded", "capabilities": {}}
-        matches, filtered = _classify_deployment(dep)
-        if filtered is not None:
-            reason, detail = filtered
-            filtered_deployments.append({
+        matches, filt = _evaluate_model(model, model, "")
+        if filt:
+            reason, detail = filt
+            filtered.append({
                 "deploymentName": model,
                 "modelName": model,
-                "modelFormat": "",
+                "accountName": "gateway",
                 "skuName": "",
-                "accountName": "",
-                "location": "",
                 "reason": reason,
-                "reasonDetail": detail,
+                "detail": detail,
             })
             continue
-        for m in matches:
-            no_diar = " (No diarization)" if m["supportsDiarization"] is False else ""
-            opt = _make_option(
-                m["bucket"],
-                base,
-                model,
-                m["wireFormat"],
-                model + no_diar,
-                detail=" · ".join(["Gateway", *m["tags"]]),
-                priority=m["priority"],
-                group=m["group"],
-                tags=m["tags"],
-                supports_diarization=m["supportsDiarization"],
-            )
-            if m["bucket"] == "speechStreaming":
-                speech_streaming.append(opt)
-            elif m["bucket"] == "fastTranscription":
-                fast_transcription.append(opt)
-            elif m["bucket"] == "aiText":
-                ai_text.append(opt)
-            elif m["bucket"] == "aiVision":
-                ai_vision.append(opt)
-
-    return {
-        "accountCount": 1 if base else 0,
-        "deploymentCount": len(seen),
-        "speechStreaming": _sort_and_dedupe(speech_streaming),
-        "fastTranscription": _sort_and_dedupe(fast_transcription),
-        "aiText": _sort_and_dedupe(ai_text),
-        "aiVision": _sort_and_dedupe(ai_vision),
-        "translatorEndpoint": "",
-        "filteredDeployments": filtered_deployments,
-        "filteredSummary": _build_filtered_summary(filtered_deployments, []),
-        "skippedAccounts": [],
-        "rbacWarnings": [],
-    }
+        vision = any(b == "aiVision" for b, _, _, _ in matches)
+        for bucket, wire, prio, supports_diar in matches:
+            buckets[bucket].append(_option(
+                bucket, wire, prio,
+                display=model, detail="网关 · " + _WIRE_NOTES.get(wire, wire),
+                endpoint=base, model=model, model_name=model, vision=vision,
+                supports_diarization=supports_diar,
+            ))
+    return _finish(buckets, 1 if base else 0, len(models), filtered_deployments=filtered)
 
 
-def _az_token_command(subscription_id: str) -> list[str]:
-    cmd = [
-        "az", "account", "get-access-token",
-        "--resource", "https://cognitiveservices.azure.com",
-        "--query", "accessToken",
-        "-o", "tsv",
-    ]
-    if subscription_id.strip():
-        cmd.extend(["--subscription", subscription_id.strip()])
-    return cmd
+def gateway_models(endpoint: str, key: str, timeout: float = 10) -> list[str]:
+    base = gateway_base(endpoint)
+    parsed = urllib.parse.urlparse(base)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise PermanentError("请先填写有效的网关地址")
+    request = urllib.request.Request(base + "/v1/models",
+                                     headers={"Authorization": f"Bearer {key.strip()}"}, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise PermanentError(f"Key 不对或没有权限（HTTP {exc.code}）") from exc
+        if exc.code == 404:
+            raise PermanentError("找不到 /v1/models（地址填对了吗？）") from exc
+        raise RetryableError(f"网关返回 HTTP {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        raise RetryableError("连不上网关，请检查地址和网络") from exc
+    ids = [str(m.get("id")) for m in (payload.get("data") or []) if isinstance(m, Mapping) and m.get("id")]
+    if not ids:
+        raise PermanentError("连上了，但返回的不是模型列表（地址填对了吗？）")
+    return sorted(set(ids))
 
 
-def build_config_patch_from_roles(
-    *,
-    mode: str,
-    subscription_id: str = "",
-    gateway_endpoint: str = "",
-    roles: dict[str, dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Build a ``PUT /v1/config`` whitelisted update dict from the 4-bucket role bindings."""
-    norm_mode = (mode or "").strip().lower()
-    if norm_mode not in ("azure", "gateway"):
-        raise ValueError("mode must be 'azure' or 'gateway'")
-    bindings = roles or {}
-    patch: dict[str, Any] = {}
+# ------------------------------------------------------------------- apply
 
-    if norm_mode == "azure":
-        tok_cmd = _az_token_command(subscription_id)
-        fast = bindings.get("fastTranscription") or {}
-        stream = bindings.get("speechStreaming") or {}
-        text = bindings.get("aiText") or {}
 
-        fast_ep = normalize_resource_base(str(fast.get("endpoint") or ""))
-        fast_wf = str(fast.get("wireFormat") or "fast_transcription")
-        fast_model = str(fast.get("model") or "")
+def _check(option: Any, bucket: str) -> dict[str, Any] | None:
+    if option is None:
+        return None
+    if not isinstance(option, Mapping):
+        raise ValueError(f"{bucket}: option must be an object")
+    wire = str(option.get("wireFormat") or "")
+    if wire not in _WINDOWS_WIRES[bucket]:
+        raise ValueError(f"{bucket}: {wire or '?'} is not supported on Windows")
+    endpoint = str(option.get("endpoint") or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(endpoint)
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")):
+        raise ValueError(f"{bucket}: endpoint must be https")
+    if not parsed.hostname or parsed.query or parsed.fragment:
+        raise ValueError(f"{bucket}: endpoint is invalid")
+    model = str(option.get("model") or "").strip()
+    if len(model) > 200 or any(c in model for c in "/?#\\ "):
+        raise ValueError(f"{bucket}: model is invalid")
+    region = str(option.get("location") or "").strip().lower()
+    if region and not _REGION.fullmatch(region):
+        raise ValueError(f"{bucket}: location is invalid")
+    return {"endpoint": endpoint, "model": model, "wire": wire, "region": region,
+            "modelName": str(option.get("modelName") or model)}
 
-        stream_ep = normalize_resource_base(str(stream.get("endpoint") or ""))
-        is_speech_fast = fast_wf in ("fast_transcription", "fast_transcription_standard")
-        speech_ep = fast_ep if (is_speech_fast and fast_ep) else stream_ep
 
-        if fast_wf == "openai_audio" and fast_ep:
-            patch["provider"] = "aoai_transcription"
-            patch["aoai_transcription"] = {
-                "endpoint": fast_ep,
-                "deployment": fast_model or "whisper",
-                "model": fast_model or "whisper",
-                "auth_mode": "aad",
-                "token_command": tok_cmd,
-            }
-        elif speech_ep:
-            patch["provider"] = "azure_speech"
-            speech_sec: dict[str, Any] = {
-                "endpoint": speech_ep,
-                "api_path": "/speechtotext/transcriptions:transcribe",
-                "auth_mode": "aad",
-                "token_command": tok_cmd,
-            }
-            if fast_wf == "fast_transcription_standard":
-                speech_sec["api_version"] = "2024-11-15"
-            elif fast_model and fast_model.lower() not in ("azure-speech-universal-v2", "azure-speech-v2", "azure-speech-fast"):
-                speech_sec["model"] = fast_model
-            patch["azure_speech"] = speech_sec
+def selection_update(scope: str, selections: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Picks → ``(config update, providers needing the gateway key)``.
 
-        # Keep azure_speech wired for realtime captions even if fastTranscription uses OpenAI Audio
-        if "azure_speech" not in patch and stream_ep:
-            patch["azure_speech"] = {
-                "endpoint": stream_ep,
-                "api_path": "/speechtotext/transcriptions:transcribe",
-                "auth_mode": "aad",
-                "token_command": tok_cmd,
-            }
+    ``scope`` is ``azure`` (Entra ID tokens from ``az``) or ``gateway`` (one
+    Bearer key, written by the caller into every provider listed).
+    """
+    if scope not in ("azure", "gateway"):
+        raise ValueError("scope must be azure or gateway")
+    if not isinstance(selections, Mapping):
+        raise ValueError("selections must be an object")
+    unknown = set(selections) - set(BUCKETS)
+    if unknown:
+        raise ValueError(f"unknown bucket: {sorted(unknown)[0]}")
+    picks = {b: _check(selections.get(b), b) for b in BUCKETS}
+    if not any(picks.values()):
+        raise ValueError("nothing selected")
+    azure = scope == "azure"
+    auth: dict[str, Any] = {"auth_mode": "aad" if azure else "api_key"}
+    update: dict[str, Any] = {}
+    keyed: list[str] = []
 
-        text_ep = normalize_resource_base(str(text.get("endpoint") or ""))
-        text_model = str(text.get("model") or "")
-        text_wf = str(text.get("wireFormat") or "openai")
-        if text_ep and text_model:
-            chat_ep = (
-                f"{text_ep}/anthropic/v1/messages"
-                if text_wf == "anthropic"
-                else f"{text_ep}/openai/v1/chat/completions"
-            )
-            patch["ai_draft"] = {
-                "enabled": True,
-                "endpoint": chat_ep,
-                "model": text_model,
-                "auth_mode": "aad",
-                "token_command": tok_cmd,
-            }
-    else:
-        gw_base = normalize_resource_base(gateway_endpoint)
-        if not gw_base:
-            raise ValueError("gatewayEndpoint is required in gateway mode")
-        fast = bindings.get("fastTranscription") or {}
-        text = bindings.get("aiText") or {}
-        fast_model = str(fast.get("model") or "")
-        fast_wf = str(fast.get("wireFormat") or "fast_transcription")
-        text_model = str(text.get("model") or "")
-        text_wf = str(text.get("wireFormat") or "openai")
-
-        if fast_wf in ("fast_transcription", "fast_transcription_standard") and fast_model:
-            patch["provider"] = "azure_speech"
-            patch["azure_speech"] = {
-                "endpoint": gw_base,
-                "api_path": "/v1/audio/fast-transcriptions",
-                "model": fast_model,
-                "auth_mode": "api_key",
-                "key_service": "aimeetings-litellm-speech",
-                "key_account": "default",
-            }
+    fast = picks["fastTranscription"]
+    if fast:
+        if fast["wire"] in ("fastTranscription", "fastTranscriptionStandard"):
+            section = {"endpoint": fast["endpoint"], **auth}
+            if azure:
+                section.update(api_path="/speechtotext/transcriptions:transcribe", model="")
+                if fast["wire"] == "fastTranscriptionStandard":
+                    section["api_version"] = "2024-11-15"
+                if fast["region"]:
+                    section["region"] = fast["region"]
+            else:
+                section.update(api_path="/v1/audio/fast-transcriptions", model=fast["model"])
+            update["azure_speech"] = section
+            update["provider"] = "azure_speech"
+            keyed.append("azure_speech")
+        elif azure:
+            update["aoai_transcription"] = {"endpoint": fast["endpoint"], "deployment": fast["model"],
+                                            "model": fast["modelName"], **auth}
+            update["provider"] = "aoai_transcription"
         else:
-            patch["provider"] = "litellm_speech"
-        patch["litellm_speech"] = {
-            "endpoint": f"{gw_base}/v1/audio/transcriptions",
-            "model": fast_model or "whisper-1",
-            "auth_mode": "api_key",
-            "key_service": "aimeetings-litellm-speech",
-            "key_account": "default",
-        }
-        if text_model:
-            chat_ep = f"{gw_base}/v1/messages" if text_wf == "anthropic" else f"{gw_base}/v1/chat/completions"
-            patch["ai_draft"] = {
-                "enabled": True,
-                "endpoint": chat_ep,
-                "model": text_model,
-                "auth_mode": "api_key",
-                "key_service": "aimeetings-litellm-speech",
-                "key_account": "default",
-            }
+            update["litellm_speech"] = {
+                "endpoint": fast["endpoint"] + "/v1/audio/transcriptions", "model": fast["model"],
+                "response_format": "diarized_json" if "diariz" in fast["model"].lower() else "json", **auth}
+            update["provider"] = "litellm_speech"
+            keyed.append("litellm_speech")
 
-    return patch
+    streaming = picks["speechStreaming"]
+    if streaming:
+        section = update.setdefault("azure_speech", {})
+        if section.get("endpoint") != streaming["endpoint"]:
+            if "endpoint" in section:
+                section["token_endpoint"] = streaming["endpoint"]
+            else:
+                section.update(endpoint=streaming["endpoint"], token_endpoint="", **auth)
+                if azure:
+                    section.setdefault("api_path", "/speechtotext/transcriptions:transcribe")
+                    section.setdefault("model", "")
+        else:
+            section["token_endpoint"] = ""
+        if streaming["region"]:
+            section["region"] = streaming["region"]
+
+    text = picks["aiText"] or picks["aiVision"]
+    if text:
+        if azure:
+            path = "/anthropic/v1/messages" if text["wire"] == "anthropic" else "/openai/v1/chat/completions"
+        else:
+            path = "/v1/messages" if text["wire"] == "anthropic" else "/v1/chat/completions"
+        update["ai_draft"] = {"enabled": True, "endpoint": text["endpoint"] + path, "model": text["model"], **auth}
+        keyed.append("ai_draft")
+    return update, (keyed if not azure else [])

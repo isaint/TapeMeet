@@ -56,9 +56,10 @@ from transcription_queue.person_identity import (
     is_person_id,
     read_person_id,
 )
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 
 class ControlAPITests(unittest.TestCase):
@@ -128,7 +129,8 @@ class ControlAPITests(unittest.TestCase):
         self.assertEqual(endpoint["host"], "127.0.0.1")
         self.assertEqual(endpoint["port"], self.port)
         self.assertEqual(endpoint["pid"], os.getpid())
-        self.assertEqual(stat.S_IMODE(self.endpoint_path.stat().st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(self.endpoint_path.stat().st_mode), 0o600)
 
         self.server.shutdown()
         self.server.server_close()
@@ -1291,6 +1293,19 @@ class ConfigWriteAPITests(unittest.TestCase):
         self.config = normalized_config(self.config_path)
         self.db_path = Path(self.config["state_dir"]) / "queue.sqlite3"
         QueueDB(self.db_path).close()
+        # On Windows the provider routes look keys up through `keyring`, which is
+        # the real Credential Manager of whoever runs the suite, under the
+        # service names the app itself uses. Stub it as an empty store so no
+        # real key is read or written and the result does not depend on the
+        # machine. (Without `keyring` the runtime reaches no store either.)
+        try:
+            import keyring
+        except ImportError:
+            pass
+        else:
+            self.enterContext(mock.patch.object(keyring, "get_password", return_value=None))
+            self.enterContext(mock.patch.object(keyring, "set_password"))
+            self.enterContext(mock.patch.object(keyring, "delete_password"))
         self.server, self.thread = start_control_server(
             self.config, self.db_path, config_path=self.config_path
         )
@@ -1582,7 +1597,8 @@ class ConfigWriteAPITests(unittest.TestCase):
         self.assertEqual(body["voiceprint"], ".voiceprints/Aki Liu.vpr.json")
         sidecar = Path(self.config["vault_root"]) / body["voiceprintPath"]
         self.assertTrue(sidecar.is_file())
-        self.assertEqual(oct(sidecar.stat().st_mode & 0o777), "0o600")
+        if os.name != "nt":
+            self.assertEqual(oct(sidecar.stat().st_mode & 0o777), "0o600")
         stored = json.loads(sidecar.read_text(encoding="utf-8"))
         self.assertEqual(stored["model_version"], "wespeaker-v2")
         self.assertEqual(stored["name"], "Aki Liu")
@@ -2168,6 +2184,89 @@ class GatewayModelClassificationTests(unittest.TestCase):
         self.assertNotIn("gpt-4o-mini-tts", result["transcription"])
         self.assertNotIn("gpt-image-2", result["text"])
 
+    def test_falls_back_to_azure_speech_gateway_or_ai_draft_for_models(self):
+        from unittest import mock
+        from transcription_queue import control_api
+
+        payload = json.dumps({"data": [{"id": "mai-transcribe-2.5"}, {"id": "claude-sonnet-5"}]}).encode()
+        response = mock.MagicMock()
+        response.read.return_value = payload
+        response.__enter__ = lambda s: s
+        response.__exit__ = mock.MagicMock(return_value=False)
+        config = {
+            "azure_speech": {
+                "endpoint": "https://your-gateway.example.com",
+                "model": "mai-transcribe-2.5",
+                "key_service": "svc", "key_account": "acct",
+            }
+        }
+        with mock.patch.object(control_api, "_MODELS_CACHE", {"at": 0.0, "data": None}), \
+             mock.patch("transcription_queue.core.KeychainSecretSource") as source, \
+             mock.patch("urllib.request.urlopen", return_value=response) as opener:
+            source.return_value.get.return_value = "k"
+            result = control_api.list_gateway_models(config)
+        self.assertEqual(opener.call_args.args[0].full_url, "https://your-gateway.example.com/v1/models")
+        self.assertEqual(result["transcription"], ["mai-transcribe-2.5"])
+        self.assertEqual(result["text"], ["claude-sonnet-5"])
+
+    def test_ai_draft_probe_follows_claude_messages_route(self):
+        from transcription_queue import control_api
+
+        self.assertEqual(
+            control_api._provider_probe_url("ai_draft", {
+                "endpoint": "https://your-gateway.example.com/v1/chat/completions",
+                "model": "claude-sonnet-5",
+            }),
+            "https://your-gateway.example.com/v1/messages",
+        )
+        self.assertEqual(
+            control_api._provider_probe_url("ai_draft", {
+                "endpoint": "https://your-gateway.example.com",
+                "model": "gpt-5.6",
+            }),
+            "https://your-gateway.example.com/v1/chat/completions",
+        )
+
+
+class AzureCliAuthTests(unittest.TestCase):
+    def test_azure_cli_status_parses_logged_in_account(self):
+        from unittest import mock
+        from transcription_queue import control_api, core
+
+        completed = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({
+                "name": "Synthetic Sub",
+                "tenantId": "00000000-0000-0000-0000-000000000001",
+                "user": {"name": "davidzhang@contoso.com"},
+            }),
+            stderr="",
+        )
+        with mock.patch.object(core.AADTokenSource, "resolve_executable", return_value="C:/Tools/az.cmd"), \
+             mock.patch("subprocess.run", return_value=completed):
+            st = control_api.azure_cli_status()
+        self.assertTrue(st["installed"])
+        self.assertTrue(st["loggedIn"])
+        self.assertEqual(st["account"], "davidzhang@contoso.com")
+        self.assertEqual(st["subscription"], "Synthetic Sub")
+
+    def test_azure_cli_status_reports_missing_cli(self):
+        from unittest import mock
+        from transcription_queue import control_api, core
+
+        with mock.patch.object(core.AADTokenSource, "resolve_executable", return_value="az"), \
+             mock.patch("shutil.which", return_value=None):
+            st = control_api.azure_cli_status()
+        self.assertFalse(st["installed"])
+        self.assertFalse(st["loggedIn"])
+
+    def test_resolve_executable_prefers_which_result(self):
+        from unittest import mock
+        from transcription_queue import core
+
+        with mock.patch("shutil.which", return_value=r"C:\Program Files\Azure\az.CMD"):
+            self.assertEqual(core.AADTokenSource.resolve_executable("az"), r"C:\Program Files\Azure\az.CMD")
+
 
 class EndpointReachabilityTests(unittest.TestCase):
     """探测必须与转录路径一样容忍丢连接，否则它比它所描述的东西更严格。"""
@@ -2180,6 +2279,30 @@ class EndpointReachabilityTests(unittest.TestCase):
              mock.patch.object(control_api.time, "sleep") as sleeper:
             ok, detail = control_api._endpoint_reachable("https://gw.example/v1")
         return ok, detail, opener.call_count, sleeper.call_count
+
+    def test_fast_transcription_route_is_probed_with_post(self):
+        # Azure answers GET on `:transcribe` with 404 although the route exists
+        # (POST gets 400 "Audio data must be provided"), so a GET probe flagged
+        # every healthy Azure Speech resource as missing its route.
+        import io
+        import urllib.error
+        from unittest import mock
+        from transcription_queue import control_api
+
+        methods = []
+
+        def opener(request, timeout=None):
+            methods.append(request.get_method())
+            code = 404 if request.get_method() == "GET" else 400
+            raise urllib.error.HTTPError(request.full_url, code, "x", {}, io.BytesIO(b""))
+
+        settings = {"endpoint": "https://contoso-speech.cognitiveservices.azure.com",
+                    "api_path": "/speechtotext/transcriptions:transcribe", "auth_mode": "aad"}
+        with mock.patch("urllib.request.urlopen", side_effect=opener), \
+             mock.patch("transcription_queue.core.AADTokenSource.get", return_value="t"):
+            result = control_api.test_provider_connection({"azure_speech": settings}, "azure_speech")
+        self.assertEqual(methods, ["POST"])
+        self.assertTrue(result["ok"], result)
 
     @staticmethod
     def _response(status):
@@ -2216,14 +2339,20 @@ class EndpointReachabilityTests(unittest.TestCase):
         self.assertEqual(detail, "HTTP 405")
 
     def test_azure_speech_probe_targets_the_transcription_route(self):
-        from transcription_queue import control_api
+        from transcription_queue import control_api, core
 
         url = control_api._provider_probe_url("azure_speech", {
             "endpoint": "https://gw.example/",
             "api_path": "/speechtotext/transcriptions:transcribe",
         })
+        # With the same api-version the upload sends: Azure answers 404 without it.
         self.assertEqual(
-            url, "https://gw.example/speechtotext/transcriptions:transcribe")
+            url, "https://gw.example/speechtotext/transcriptions:transcribe"
+                 f"?api-version={core.FAST_TRANSCRIPTION_API_VERSION}")
+        url = control_api._provider_probe_url("azure_speech", {
+            "endpoint": "https://gw.example", "api_path": "/v1/audio/fast-transcriptions",
+            "api_version": "2025-10-15"})
+        self.assertTrue(url.endswith("/v1/audio/fast-transcriptions?api-version=2025-10-15"), url)
 
     def test_missing_provider_selects_litellm_in_status(self):
         from unittest import mock

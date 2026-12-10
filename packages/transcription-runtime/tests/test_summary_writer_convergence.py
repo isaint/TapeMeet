@@ -25,9 +25,10 @@ from pathlib import Path
 from transcription_queue import core
 from transcription_queue.meeting_journal import MeetingJournal
 from transcription_queue.note_targets import parse_target
+from tests._scratch import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
 SUMMARY_HEADING = "## AI 纪要"
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 import tempfile
 import unittest
@@ -299,7 +300,8 @@ class CalibrationTests(unittest.TestCase):
         path = self.tmp / "calibration.json"
         vc.write_calibration(path, result)
         self.assertEqual(vc.read_calibration(path), result)
-        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+        if os.name != "nt":
+            self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
 
     def test_report_holds_no_vectors(self):
         """A calibration report is a summary, not a biometric artefact, so it

@@ -68,6 +68,18 @@ public sealed class AppSettings
     public int CaptionHistoryLines { get; set; } = 3;
     public int CaptionOpacityPercent { get; set; } = 85;
 
+    /// <summary>
+    /// In-meeting board: periodically send the latest recorded audio to the user's gateway.
+    /// Off by default because it roughly doubles transcription cost and sends audio mid-meeting.
+    /// </summary>
+    public bool LiveBoardEnabled { get; set; }
+
+    /// <summary>Screen watch: capture only the meeting window, in memory. Effective only with <see cref="LiveBoardEnabled"/>.</summary>
+    public bool ScreenWatchEnabled { get; set; }
+    public double LiveBoardIntervalMinutes { get; set; } = 4;
+    public int ScreenWatchIntervalSeconds { get; set; } = 60;
+    [JsonIgnore] public bool ScreenWatchEffective => LiveBoardEnabled && ScreenWatchEnabled;
+
     public static AppSettings Defaults(AppPaths paths) => new()
     {
         RecordingsDirectory = paths.RecordingsDirectory,
@@ -129,8 +141,7 @@ public sealed class AppSettings
         return [.. MeetingPatterns.All.Where(p => names.Contains(p.AppName))];
     }
 
-    private static string DefaultVaultRoot() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "TapeMeet");
+    private static string DefaultVaultRoot() => Brand.DefaultOutputFolder();
 
     private void Validate(AppPaths paths)
     {
@@ -160,6 +171,8 @@ public sealed class AppSettings
         // a fully opaque bar hides whatever it covers.
         CaptionOpacityPercent = Math.Clamp(CaptionOpacityPercent, 30, 100);
         if (string.IsNullOrWhiteSpace(CaptionLocale)) CaptionLocale = null;
+        LiveBoardIntervalMinutes = double.IsFinite(LiveBoardIntervalMinutes) ? Math.Clamp(LiveBoardIntervalMinutes, 1, 30) : 4;
+        ScreenWatchIntervalSeconds = Math.Clamp(ScreenWatchIntervalSeconds, 15, 600);
         // Captions with neither channel enabled would open sockets, stream nothing, and
         // look like a broken feature rather than a disabled one.
         if (LiveCaptions && !CaptionMicrophoneChannel && !CaptionMeetingAudioChannel)

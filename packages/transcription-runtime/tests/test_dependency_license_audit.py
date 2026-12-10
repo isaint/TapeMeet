@@ -18,6 +18,10 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
+# The public edition ships the macOS app as apps/recorder; the legacy apps/macos tree whose
+# manifests and notices these audits read is not part of it.
+_LEGACY_MACOS = unittest.skipUnless(
+    (ROOT / "apps" / "macos").is_dir(), "legacy apps/macos is not in this checkout")
 AUDIT = ROOT / "docs" / "DEPENDENCIES_LICENSES.md"
 
 
@@ -132,6 +136,7 @@ def _model_weight_keys() -> set[str]:
 
 class DependencyLicenseAuditTests(unittest.TestCase):
 
+    @_LEGACY_MACOS
     def test_bundled_and_runtime_dependencies_have_audit_rows(self):
         required = (
             _package_resolved_keys()
@@ -206,6 +211,7 @@ class AttributionNoticeTests(unittest.TestCase):
         # test below would pass by finding nothing to check.
         self.assertGreaterEqual(len(self._attribution_keys()), 4)
 
+    @_LEGACY_MACOS
     def test_every_credited_dependency_is_credited_in_the_app(self):
         notices = NOTICES.read_text(encoding="utf-8")
         missing = sorted(
@@ -218,6 +224,7 @@ class AttributionNoticeTests(unittest.TestCase):
             "user in 设置 → 诊断与关于 → 开源与模型许可",
         )
 
+    @_LEGACY_MACOS
     def test_every_notice_names_a_row_that_exists(self):
         # The reverse direction: a notice for a dependency that was removed is
         # a claim about software the user does not have.

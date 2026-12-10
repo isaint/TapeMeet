@@ -1,308 +1,316 @@
-"""Unit tests for Azure CLI (Entra ID / AAD) discovery, 4-bucket classification,
-gateway model bucketing, config patch generation, and control API routes.
+"""Connection discovery (Azure CLI / gateway) — parity with the macOS
+``AzureResourceDiscovery``. All data here is synthetic (Contoso)."""
 
-All subscription IDs, account names, endpoints, and user names are fictional.
-"""
-
-from __future__ import annotations
-
+import http.client
 import json
+import shutil
 import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
 
 from transcription_queue import azure_discovery as ad
+from transcription_queue.control_api import start_control_server
+from transcription_queue.core import PermanentError, QueueDB, normalized_config
+from tests._scratch import scratch_dir
+from tests.test_control_api import _write_config
 
-DEMO_SUB_1 = "00000000-0000-0000-0000-000000000001"
-DEMO_SUB_2 = "00000000-0000-0000-0000-000000000002"
-DEMO_TENANT = "00000000-0000-0000-0000-000000000099"
+ROOT = Path(__file__).resolve().parents[1]
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 
-
-class AzureCliStatusTests(unittest.TestCase):
-    def test_not_installed(self) -> None:
-        status = ad.check_cli_status(az_exists=False)
-        self.assertFalse(status["installed"])
-        self.assertFalse(status["loggedIn"])
-        self.assertEqual(status["subscriptions"], [])
-
-    def test_not_logged_in(self) -> None:
-        def runner(args: list[str], timeout: float) -> tuple[int, bytes, bytes]:
-            return (1, b"", b"Please run 'az login' to setup account.\n")
-
-        status = ad.check_cli_status(az_exists=True, runner=runner)
-        self.assertTrue(status["installed"])
-        self.assertFalse(status["loggedIn"])
-        self.assertIn("az login", status["message"])
-
-    def test_logged_in_filters_disabled_and_orders_default_first(self) -> None:
-        show_json = json.dumps({
-            "id": DEMO_SUB_1,
-            "name": "Contoso AI Dev",
-            "tenantId": DEMO_TENANT,
-            "isDefault": True,
-            "state": "Enabled",
-            "user": {"name": "alex@contoso.com"},
-        }).encode()
-        list_json = json.dumps([
-            {"id": DEMO_SUB_2, "name": "Contoso AI Prod", "tenantId": DEMO_TENANT,
-             "isDefault": False, "state": "Enabled", "user": {"name": "alex@contoso.com"}},
-            {"id": DEMO_SUB_1, "name": "Contoso AI Dev", "tenantId": DEMO_TENANT,
-             "isDefault": True, "state": "Enabled", "user": {"name": "alex@contoso.com"}},
-            {"id": "00000000-0000-0000-0000-000000000003", "name": "Disabled Sub",
-             "tenantId": DEMO_TENANT, "isDefault": False, "state": "Disabled"},
-        ]).encode()
-
-        def runner(args: list[str], timeout: float) -> tuple[int, bytes, bytes]:
-            if args[:2] == ["account", "show"]:
-                return (0, show_json, b"")
-            if args[:2] == ["account", "list"]:
-                return (0, list_json, b"")
-            return (1, b"", b"unexpected")
-
-        status = ad.check_cli_status(az_exists=True, runner=runner)
-        self.assertTrue(status["loggedIn"])
-        self.assertEqual(status["current"]["id"], DEMO_SUB_1)
-        self.assertEqual([s["id"] for s in status["subscriptions"]], [DEMO_SUB_1, DEMO_SUB_2])
+SUB = "00000000-0000-0000-0000-00000000c0de"
+SUB2 = "00000000-0000-0000-0000-00000000beef"
 
 
-class AzureResourceDiscoveryTests(unittest.TestCase):
-    def test_parallel_discovery_and_four_bucket_classification(self) -> None:
-        accounts = {
-            "value": [
-                {
-                    "id": f"/subscriptions/{DEMO_SUB_1}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-foundry",
-                    "name": "demo-foundry",
-                    "kind": "AIServices",
-                    "location": "swedencentral",
-                    "properties": {
-                        "endpoint": "https://demo-foundry.cognitiveservices.azure.com/",
-                        "customSubDomainName": "demo-foundry",
-                    },
-                },
-                {
-                    "id": f"/subscriptions/{DEMO_SUB_1}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-speech",
-                    "name": "demo-speech",
-                    "kind": "SpeechServices",
-                    "location": "eastus",
-                    "properties": {
-                        "endpoint": "https://demo-speech.cognitiveservices.azure.com/",
-                        "customSubDomainName": "demo-speech",
-                    },
-                },
-                {
-                    "id": f"/subscriptions/{DEMO_SUB_1}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-openai",
-                    "name": "demo-openai",
-                    "kind": "OpenAI",
-                    "location": "eastus2",
-                    "properties": {
-                        "endpoint": "https://demo-openai.openai.azure.com/",
-                        "customSubDomainName": "demo-openai",
-                    },
-                },
-            ]
-        }
-        foundry_deps = {
-            "value": [
-                {
-                    "name": "claude-sonnet-5-5",
-                    "properties": {
-                        "provisioningState": "Succeeded",
-                        "model": {"name": "claude-sonnet-5-5", "format": "Anthropic"},
-                        "capabilities": {"chatCompletion": "true", "vision": "true"},
-                    },
-                },
-                {
-                    "name": "mai-transcribe-2-streaming",
-                    "properties": {
-                        "provisioningState": "Succeeded",
-                        "model": {"name": "mai-transcribe-2-streaming", "format": "Microsoft"},
-                    },
-                },
-                {
-                    "name": "text-embedding-3-large",
-                    "properties": {
-                        "provisioningState": "Succeeded",
-                        "model": {"name": "text-embedding-3-large", "format": "OpenAI"},
-                        "capabilities": {"embeddings": "true"},
-                    },
-                },
-                {
-                    "name": "deepseek-r1",
-                    "properties": {
-                        "provisioningState": "Succeeded",
-                        "model": {"name": "DeepSeek-R1", "format": "DeepSeek"},
-                    },
-                },
-            ]
-        }
-        openai_deps = {
-            "value": [
-                {
-                    "name": "gpt-5.4-mini",
-                    "properties": {
-                        "provisioningState": "Succeeded",
-                        "model": {"name": "gpt-5.4-mini", "format": "OpenAI"},
-                    },
-                },
-                {
-                    "name": "gpt-4o-transcribe-diarize",
-                    "properties": {
-                        "provisioningState": "Succeeded",
-                        "model": {"name": "gpt-4o-transcribe-diarize", "format": "OpenAI"},
-                    },
-                },
-                {
-                    "name": "gpt-realtime-whisper",
-                    "properties": {
-                        "provisioningState": "Succeeded",
-                        "model": {"name": "gpt-realtime-whisper", "format": "OpenAI"},
-                    },
-                },
-            ]
-        }
+def fake_runner(calls=None, logged_in=True):
+    def run(args, timeout):
+        if calls is not None:
+            calls.append(args)
+        if args[:2] == ["account", "show"]:
+            if not logged_in:
+                return 1, "", "Please run 'az login' to setup account."
+            return 0, json.dumps({"id": SUB, "name": "Contoso Dev", "tenantId": "t",
+                                  "user": {"name": "user@contoso.example"}, "isDefault": True}), ""
+        if args[:2] == ["account", "list"]:
+            return 0, json.dumps([
+                {"id": SUB2, "name": "Contoso Prod", "state": "Enabled", "isDefault": False},
+                {"id": SUB, "name": "Contoso Dev", "state": "Enabled", "isDefault": True},
+                {"id": "00000000-0000-0000-0000-0000000dead0", "name": "Old", "state": "Disabled"},
+            ]), ""
+        if args[:2] == ["account", "get-access-token"]:
+            return 0, json.dumps({"accessToken": "arm-token"}), ""
+        if args[:2] == ["account", "set"]:
+            return 0, "", ""
+        return 1, "", "unexpected"
+    return run
 
-        def fetcher(url: str, headers: dict[str, str], timeout: float) -> tuple[int, bytes]:
-            self.assertEqual(headers.get("Authorization"), "Bearer fake-token")
-            if "/accounts/demo-foundry/deployments" in url:
-                return (200, json.dumps(foundry_deps).encode())
-            if "/accounts/demo-openai/deployments" in url:
-                return (200, json.dumps(openai_deps).encode())
-            if "/providers/Microsoft.CognitiveServices/accounts?" in url:
-                return (200, json.dumps(accounts).encode())
-            return (404, b"")
 
-        cat = ad.discover_azure_resources(DEMO_SUB_1, arm_token="fake-token", fetcher=fetcher)
-        self.assertEqual(cat["accountCount"], 3)
-        self.assertEqual(cat["deploymentCount"], 7)
+ACCOUNTS = {"value": [
+    {"id": f"/subscriptions/{SUB}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/contoso-ai",
+     "name": "contoso-ai", "kind": "AIServices", "location": "eastus2",
+     "properties": {"endpoint": "https://contoso-ai.cognitiveservices.azure.com/",
+                    "customSubDomainName": "contoso-ai"}},
+    {"id": f"/subscriptions/{SUB}/resourceGroups/rg-speech/providers/Microsoft.CognitiveServices/accounts/contoso-speech",
+     "name": "contoso-speech", "kind": "SpeechServices", "location": "westus2",
+     "properties": {"endpoint": "https://westus2.api.cognitive.microsoft.com/",
+                    "customSubDomainName": "contoso-speech"}},
+]}
+DEPLOYMENTS = {"value": [
+    {"name": "claude-sonnet-5", "properties": {"model": {"name": "claude-sonnet-5", "format": "Anthropic"},
+                                               "provisioningState": "Succeeded"}},
+    {"name": "chat", "properties": {"model": {"name": "gpt-5.4", "format": "OpenAI"}}},
+    {"name": "gpt-4o-transcribe-diarize", "properties": {"model": {"name": "gpt-4o-transcribe-diarize"}}},
+    {"name": "text-embedding-3-large", "properties": {"model": {"name": "text-embedding-3-large"}}},
+    {"name": "broken", "properties": {"model": {"name": "gpt-5"}, "provisioningState": "Failed"}},
+]}
 
-        self.assertEqual(cat["speechStreaming"][0]["wireFormat"], "mai_realtime")
-        self.assertEqual(cat["speechStreaming"][0]["endpoint"], "https://demo-foundry.services.ai.azure.com")
-        self.assertTrue(any(o["wireFormat"] == "openai_realtime" and o["model"] == "gpt-realtime-whisper"
-                            for o in cat["speechStreaming"]))
-        self.assertTrue(any(o["wireFormat"] == "speech_universal_v2" and o["accountName"] == "demo-speech"
-                            for o in cat["speechStreaming"]))
 
-        self.assertTrue(any(o["wireFormat"] == "fast_transcription" and o["accountName"] == "demo-speech"
-                            for o in cat["fastTranscription"]))
-        self.assertTrue(any(o["wireFormat"] == "openai_audio" and o["model"] == "gpt-4o-transcribe-diarize"
-                            for o in cat["fastTranscription"]))
+def fake_fetcher(seen=None):
+    def fetch(url, token):
+        if seen is not None:
+            seen.append(url)
+        assert token == "arm-token"
+        if url.endswith("/deployments?api-version=2024-10-01"):
+            return (200, DEPLOYMENTS) if "contoso-ai" in url else (404, None)
+        return 200, ACCOUNTS
+    return fetch
 
-        text_models = {o["model"]: o for o in cat["aiText"]}
-        self.assertEqual(text_models["claude-sonnet-5-5"]["wireFormat"], "anthropic")
-        self.assertEqual(text_models["gpt-5.4-mini"]["wireFormat"], "openai")
-        self.assertEqual(text_models["deepseek-r1"]["wireFormat"], "openai")
-        self.assertNotIn("text-embedding-3-large", text_models)
 
-        vision_models = {o["model"] for o in cat["aiVision"]}
-        self.assertIn("claude-sonnet-5-5", vision_models)
-        self.assertIn("gpt-5.4-mini", vision_models)
-        self.assertNotIn("deepseek-r1", vision_models)
+class ClassificationTests(unittest.TestCase):
+    def test_model_buckets_match_mac(self):
+        self.assertEqual(ad.classify_model("mai-transcribe-2.5-streaming"), [("speechStreaming", "maiRealtime", 5)])
+        self.assertEqual(ad.classify_model("gpt-realtime-whisper")[0][:2], ("speechStreaming", "openaiRealtime"))
+        self.assertEqual(ad.classify_model("mai-transcribe-2.5"), [("fastTranscription", "fastTranscription", 8)])
+        self.assertEqual(ad.classify_model("gpt-4o-transcribe-diarize"), [("fastTranscription", "openaiAudio", 18)])
+        self.assertEqual(ad.classify_model("text-embedding-3-large"), [])
+        self.assertEqual(ad.classify_model("gpt-image-1"), [])
+        claude = ad.classify_model("claude-sonnet-5")
+        self.assertEqual([(b, w) for b, w, _ in claude], [("aiText", "anthropic"), ("aiVision", "anthropic")])
+        self.assertEqual(ad.classify_model("o3-mini"), [("aiText", "openai", 38)])  # text-only, mini tier
+        self.assertEqual(ad.classify_model("deployment-x", "x", "OpenAI")[0][:2], ("aiText", "openai"))
+        # Smaller tiers rank after the full model; batch-only deployments are not interactive.
+        self.assertLess(ad.classify_model("gpt-5.4")[0][2], ad.classify_model("gpt-5.4-mini")[0][2])
+        self.assertEqual(ad.classify_model("gpt-5.4-mini-batch", "gpt-5.4-mini"), [])
 
-    def test_classify_gateway_models(self) -> None:
-        cat = ad.classify_gateway_models(
-            "https://gw.contoso.example/v1",
-            [
-                "claude-sonnet-5-5",
-                "gpt-5.4-mini",
-                "MAI-Transcribe-2-Streaming",
-                "gpt-realtime-whisper",
-                "mai-transcribe-2.5",
-                "whisper-1",
-                "text-embedding-3-large",
-                "tts-1",
-            ],
-        )
-        self.assertEqual(cat["speechStreaming"][0]["model"], "MAI-Transcribe-2-Streaming")
+    def test_batch_sku_deployments_are_dropped(self):
+        deps = ad.parse_deployments({"value": [
+            {"name": "chat", "sku": {"name": "GlobalStandard"}, "properties": {"model": {"name": "gpt-5.4"}}},
+            {"name": "nightly", "sku": {"name": "GlobalBatch"}, "properties": {"model": {"name": "gpt-5.4"}}},
+        ]})
+        self.assertEqual([d["name"] for d in deps], ["chat"])
+
+    def test_gateway_catalogue_sorts_and_flags_windows_support(self):
+        cat = ad.classify_gateway("https://gw.contoso.example/v1/", [
+            "gpt-5.4", "claude-sonnet-5", "mai-transcribe-2.5-streaming", "mai-transcribe-2.5", "whisper-1",
+            "text-embedding-3-small"])
+        self.assertEqual(cat["aiText"][0]["model"], "claude-sonnet-5")
+        self.assertEqual(cat["aiText"][0]["endpoint"], "https://gw.contoso.example")
         self.assertEqual(cat["fastTranscription"][0]["model"], "mai-transcribe-2.5")
-        self.assertTrue(any(o["model"] == "claude-sonnet-5-5" and o["wireFormat"] == "anthropic"
-                            for o in cat["aiText"]))
-        self.assertFalse(any(o["model"] == "text-embedding-3-large" for o in cat["aiText"]))
-        self.assertFalse(any(o["model"] == "tts-1" for o in cat["aiText"]))
+        # Gateway streaming is listed for parity but Windows captions need Azure Speech.
+        self.assertFalse(cat["speechStreaming"][0]["supportedOnWindows"])
+        self.assertIsNone(cat["recommended"]["speechStreaming"])
+        self.assertEqual(cat["deploymentCount"], 6)
 
-    def test_build_config_patch_azure_and_gateway(self) -> None:
-        az_patch = ad.build_config_patch_from_roles(
-            mode="azure",
-            subscription_id=DEMO_SUB_1,
-            roles={
-                "speechStreaming": {
-                    "endpoint": "https://demo-speech.cognitiveservices.azure.com",
-                    "model": "azure-speech-universal-v2",
-                    "wireFormat": "speech_universal_v2",
-                },
-                "fastTranscription": {
-                    "endpoint": "https://demo-speech.cognitiveservices.azure.com",
-                    "model": "MAI-Transcribe-2.5",
-                    "wireFormat": "fast_transcription",
-                },
-                "aiText": {
-                    "endpoint": "https://demo-foundry.cognitiveservices.azure.com",
-                    "model": "claude-sonnet-5-5",
-                    "wireFormat": "anthropic",
-                },
-            },
-        )
-        self.assertEqual(az_patch["provider"], "azure_speech")
-        self.assertEqual(az_patch["azure_speech"]["auth_mode"], "aad")
-        self.assertIn(DEMO_SUB_1, az_patch["azure_speech"]["token_command"])
-        self.assertEqual(
-            az_patch["ai_draft"]["endpoint"],
-            "https://demo-foundry.cognitiveservices.azure.com/anthropic/v1/messages",
-        )
+    def test_gateway_base_normalises_pasted_urls(self):
+        self.assertEqual(ad.gateway_base("gw.contoso.example/v1/chat/completions"), "https://gw.contoso.example")
+        self.assertEqual(ad.gateway_base("https://gw.contoso.example/openai/v1"), "https://gw.contoso.example")
+        self.assertEqual(ad.gateway_base(""), "")
 
-        gw_patch = ad.build_config_patch_from_roles(
-            mode="gateway",
-            gateway_endpoint="https://gw.contoso.example/",
-            roles={
-                "fastTranscription": {
-                    "endpoint": "https://gw.contoso.example",
-                    "model": "mai-transcribe-2.5",
-                    "wireFormat": "fast_transcription",
-                },
-                "aiText": {
-                    "endpoint": "https://gw.contoso.example",
-                    "model": "gpt-5.4-mini",
-                    "wireFormat": "openai",
-                },
-            },
-        )
-        self.assertEqual(gw_patch["provider"], "azure_speech")
-        self.assertEqual(gw_patch["azure_speech"]["api_path"], "/v1/audio/fast-transcriptions")
-        self.assertEqual(gw_patch["azure_speech"]["auth_mode"], "api_key")
-        self.assertEqual(gw_patch["ai_draft"]["endpoint"], "https://gw.contoso.example/v1/chat/completions")
 
-        # Standard Fast Transcription 2024-11-15 emits api_version=2024-11-15
-        std_patch = ad.build_config_patch_from_roles(
-            mode="azure",
-            subscription_id=DEMO_SUB_1,
-            roles={
-                "fastTranscription": {
-                    "endpoint": "https://demo-speech-std.cognitiveservices.azure.com",
-                    "model": "azure-speech-fast",
-                    "wireFormat": "fast_transcription_standard",
-                },
-            },
-        )
-        self.assertEqual(std_patch["provider"], "azure_speech")
-        self.assertEqual(std_patch["azure_speech"]["api_version"], "2024-11-15")
-        self.assertNotIn("model", std_patch["azure_speech"])
+class AzureDiscoveryTests(unittest.TestCase):
+    def test_subscriptions_default_first_and_disabled_hidden(self):
+        st = ad.cli_subscriptions(fake_runner())
+        self.assertTrue(st["loggedIn"])
+        self.assertEqual([s["name"] for s in st["subscriptions"]], ["Contoso Dev", "Contoso Prod"])
+        self.assertEqual(st["current"]["user"], "user@contoso.example")
 
+    def test_not_logged_in_and_missing_cli(self):
+        self.assertFalse(ad.cli_subscriptions(fake_runner(logged_in=False))["loggedIn"])
+        st = ad.cli_subscriptions(lambda a, t: (127, "", "not found"))
+        self.assertFalse(st["installed"])
+
+    def test_set_subscription_validates_and_switches(self):
+        calls = []
+        with mock.patch.object(ad.AADTokenSource, "reset_cache") as reset:
+            ad.set_subscription(SUB2, fake_runner(calls))
+        self.assertIn(["account", "set", "--subscription", SUB2], calls)
+        reset.assert_called_once()
+        with self.assertRaises(PermanentError):
+            ad.set_subscription("x; rm -rf", fake_runner())
+
+    def test_discover_classifies_resources_and_deployments(self):
+        seen = []
+        cat = ad.discover_azure(SUB, fake_runner(), fake_fetcher(seen))
+        self.assertEqual(cat["accountCount"], 2)
+        self.assertEqual(cat["deploymentCount"], 4)  # failed deployment dropped
+        # Regional endpoint is replaced by the custom sub-domain (AAD needs it).
+        speech = {o["accountName"]: o for o in cat["speechStreaming"]}
+        self.assertEqual(speech["contoso-speech"]["endpoint"], "https://contoso-speech.cognitiveservices.azure.com")
+        self.assertEqual(speech["contoso-speech"]["location"], "westus2")
+        self.assertEqual(cat["recommended"]["speechStreaming"], speech["contoso-speech"]["id"])
+        self.assertEqual(cat["aiText"][0]["model"], "claude-sonnet-5")
+        self.assertTrue(cat["aiText"][0]["visionCapable"])
+        self.assertIn("chat", [o["model"] for o in cat["aiVision"]])
+        self.assertEqual(cat["fastTranscription"][0]["wireFormat"], "fastTranscription")
+        self.assertIn("gpt-4o-transcribe-diarize", [o["model"] for o in cat["fastTranscription"]])
+        # SpeechServices accounts host no deployments, so only one deployments call.
+        self.assertEqual(sum(1 for u in seen if "/deployments" in u), 1)
+
+    def test_discover_reports_missing_reader_role(self):
+        with self.assertRaises(PermanentError) as ctx:
+            ad.discover_azure(SUB, fake_runner(), lambda u, t: (403, None))
+        self.assertIn("Reader", str(ctx.exception))
+
+
+class SelectionUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.cat = ad.discover_azure(SUB, fake_runner(), fake_fetcher())
+
+    def pick(self, bucket, **match):
+        return next(o for o in self.cat[bucket] if all(o[k] == v for k, v in match.items()))
+
+    def test_azure_selection_uses_entra_tokens(self):
+        update, keyed = ad.selection_update("azure", {
+            "speechStreaming": self.pick("speechStreaming", accountName="contoso-speech"),
+            "fastTranscription": self.pick("fastTranscription", accountName="contoso-ai", wireFormat="fastTranscription"),
+            "aiText": self.pick("aiText", model="claude-sonnet-5"),
+        })
+        self.assertEqual(keyed, [])
+        speech = update["azure_speech"]
+        self.assertEqual(update["provider"], "azure_speech")
+        self.assertEqual(speech["endpoint"], "https://contoso-ai.cognitiveservices.azure.com")
+        self.assertEqual(speech["api_path"], "/speechtotext/transcriptions:transcribe")
+        self.assertEqual(speech["model"], "")
+        self.assertEqual(speech["auth_mode"], "aad")
+        # Captions come from a different resource: only the token host/region move.
+        self.assertEqual(speech["token_endpoint"], "https://contoso-speech.cognitiveservices.azure.com")
+        self.assertEqual(speech["region"], "westus2")
+        self.assertEqual(update["ai_draft"]["endpoint"],
+                         "https://contoso-ai.cognitiveservices.azure.com/anthropic/v1/messages")
+        self.assertTrue(update["ai_draft"]["enabled"])
+
+    def test_azure_openai_audio_goes_to_aoai_provider(self):
+        update, _ = ad.selection_update("azure", {
+            "fastTranscription": self.pick("fastTranscription", model="gpt-4o-transcribe-diarize"),
+            "aiText": self.pick("aiText", model="chat")})
+        self.assertEqual(update["provider"], "aoai_transcription")
+        self.assertEqual(update["aoai_transcription"]["deployment"], "gpt-4o-transcribe-diarize")
+        self.assertEqual(update["ai_draft"]["endpoint"],
+                         "https://contoso-ai.cognitiveservices.azure.com/openai/v1/chat/completions")
+
+    def test_gateway_selection_marks_keyed_providers(self):
+        cat = ad.classify_gateway("https://gw.contoso.example", ["mai-transcribe-2.5", "whisper-1", "gpt-5.4"])
+        update, keyed = ad.selection_update("gateway", {
+            "fastTranscription": cat["fastTranscription"][0], "aiText": cat["aiText"][0]})
+        self.assertEqual(update["azure_speech"]["api_path"], "/v1/audio/fast-transcriptions")
+        self.assertEqual(update["azure_speech"]["model"], "mai-transcribe-2.5")
+        self.assertEqual(update["ai_draft"]["endpoint"], "https://gw.contoso.example/v1/chat/completions")
+        self.assertEqual(keyed, ["azure_speech", "ai_draft"])
+        whisper = next(o for o in cat["fastTranscription"] if o["model"] == "whisper-1")
+        update, keyed = ad.selection_update("gateway", {"fastTranscription": whisper})
+        self.assertEqual(update["litellm_speech"]["endpoint"], "https://gw.contoso.example/v1/audio/transcriptions")
+        self.assertEqual(keyed, ["litellm_speech"])
+
+    def test_rejects_unsupported_or_hostile_options(self):
+        cat = ad.classify_gateway("https://gw.contoso.example", ["mai-transcribe-2.5-streaming"])
+        with self.assertRaises(ValueError):
+            ad.selection_update("gateway", {"speechStreaming": cat["speechStreaming"][0]})
+        bad = dict(self.pick("aiText", model="chat"), endpoint="http://evil.example")
+        with self.assertRaises(ValueError):
+            ad.selection_update("azure", {"aiText": bad})
+        with self.assertRaises(ValueError):
+            ad.selection_update("azure", {"bogus": None})
+        with self.assertRaises(ValueError):
+            ad.selection_update("azure", {})
+
+
+class ConnectionRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.root = SCRATCH / uuid.uuid4().hex
+        self.root.mkdir(parents=True)
+        self.config_path = _write_config(self.root)
+        self.config = normalized_config(self.config_path)
+        self.db_path = Path(self.config["state_dir"]) / "queue.sqlite3"
+        QueueDB(self.db_path).close()
+        self.writes = []
+        self.enterContext(mock.patch("transcription_queue.control_api.write_keychain_key",
+                                     side_effect=lambda s, k: self.writes.append((s.get("key_service"), k))))
+        self.enterContext(mock.patch("transcription_queue.control_api.keychain_key_status",
+                                     return_value={"present": False}))
+        self.enterContext(mock.patch.object(ad, "default_runner", fake_runner()))
+        self.enterContext(mock.patch.object(ad, "default_fetcher", fake_fetcher()))
+        self.server, self.thread = start_control_server(self.config, self.db_path, config_path=self.config_path)
+        self.port = self.server.server_address[1]
+        self.token = Path(self.config["control_api"]["token_file"]).read_text(encoding="utf-8")
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def request(self, method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request(method, path, body=None if body is None else json.dumps(body),
+                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        conn.close()
+        return response.status, payload
+
+    def test_discover_then_apply_azure_round_trip(self):
+        status, subs = self.request("GET", "/v1/azure/subscriptions")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(subs["subscriptions"]), 2)
+        status, cat = self.request("POST", "/v1/azure/discover", {"subscriptionId": SUB})
+        self.assertEqual(status, 200, cat)
+        rec = {b: next(o for o in cat[b] if o["id"] == cat["recommended"][b]) for b in
+               ("speechStreaming", "fastTranscription", "aiText")}
+        status, body = self.request("POST", "/v1/connection/apply", {"scope": "azure", "selections": rec})
+        self.assertEqual(status, 200, body)
+        saved = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["provider"], "azure_speech")
+        self.assertEqual(saved["azure_speech"]["auth_mode"], "aad")
+        self.assertEqual(saved["azure_speech"]["region"], "westus2")
+        self.assertEqual(saved["ai_draft"]["model"], "claude-sonnet-5")
+        self.assertEqual(self.writes, [])
+        # Hot-reloaded into the running server.
+        self.assertEqual(self.server.config["ai_draft"]["model"], "claude-sonnet-5")
+        self.assertNotIn("token_command", json.dumps(body["config"]))
+
+    def test_gateway_apply_writes_key_to_each_provider(self):
+        cat = ad.classify_gateway("https://gw.contoso.example", ["mai-transcribe-2.5", "gpt-5.4"])
+        status, body = self.request("POST", "/v1/connection/apply", {
+            "scope": "gateway", "key": "synthetic-key",
+            "selections": {"fastTranscription": cat["fastTranscription"][0], "aiText": cat["aiText"][0]}})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(sorted(body["keysWritten"]), ["ai_draft", "azure_speech"])
+        self.assertEqual(len(self.writes), 2)
+        self.assertNotIn("synthetic-key", json.dumps(body))
+
+    def test_apply_rejects_bad_payload(self):
+        status, body = self.request("POST", "/v1/connection/apply", {"scope": "azure", "selections": {}})
+        self.assertEqual(status, 400)
+        status, _ = self.request("POST", "/v1/azure/subscription", {"subscriptionId": "nope"})
+        self.assertEqual(status, 409)
+
+
+class SharedParityFixtureTests(unittest.TestCase):
     def test_shared_parity_fixture_matches_macos_rules(self) -> None:
-        from pathlib import Path
-
         fixture_path = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "azure_discovery_parity.json"
         fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
         sub_id = fixture["subscriptionId"]
-        accounts_bytes = json.dumps(fixture["accounts"]).encode("utf-8")
-        dep_bytes = {k: json.dumps(v).encode("utf-8") for k, v in fixture["deployments"].items()}
         expected = fixture["expected"]
 
-        def fetcher(url: str, headers: dict[str, str], timeout: float) -> tuple[int, bytes]:
+        def fetcher(url: str, token: str):
             if "/providers/Microsoft.CognitiveServices/accounts?" in url:
-                return (200, accounts_bytes)
-            for acc_name, body in dep_bytes.items():
+                return 200, fixture["accounts"]
+            for acc_name, body in fixture["deployments"].items():
                 if f"/accounts/{acc_name}/deployments" in url:
-                    return (200, body)
-            return (200, b'{"value": []}')
+                    return 200, body
+            return 200, {"value": []}
 
-        cat = ad.discover_azure_resources(sub_id, arm_token="parity-token", fetcher=fetcher)
+        cat = ad.discover_azure(sub_id, runner=fake_runner(), fetcher=fetcher)
 
         # 1. Account eligibility & Translator auto-discovery
         self.assertEqual(cat["translatorEndpoint"], expected["translatorEndpoint"])
@@ -311,25 +319,28 @@ class AzureResourceDiscoveryTests(unittest.TestCase):
         # 2. Speech Streaming taxonomy (no false native Speech for nospeech/nosubdomain, and no gpt-realtime-mini)
         absent = set(expected["speechStreamingAbsentAccounts"])
         for opt in cat["speechStreaming"]:
-            if opt["wireFormat"] == "speech_universal_v2":
+            if opt["wireFormat"] == "speechUniversalV2":
                 self.assertNotIn(opt["accountName"], absent)
         self.assertFalse(any(o["accountName"] == "demo-speech-nosubdomain" for o in cat["speechStreaming"]))
         self.assertFalse(any(o["model"] == "gpt-realtime-mini" for o in cat["speechStreaming"]))
-        self.assertEqual(cat["speechStreaming"][0]["model"], "mai-transcribe-2-streaming")
-        self.assertEqual(cat["speechStreaming"][0]["wireFormat"], "mai_realtime")
-        self.assertTrue(any(o["model"] == "gpt-realtime-whisper" and o["wireFormat"] == "openai_realtime"
+        self.assertTrue(any(o["model"] == "mai-transcribe-2-streaming" and o["wireFormat"] == "maiRealtime"
                             for o in cat["speechStreaming"]))
-        self.assertTrue(any(o["wireFormat"] == "speech_universal_v2" and o["accountName"] == "demo-foundry-speech"
+        self.assertTrue(any(o["model"] == "gpt-realtime-whisper" and o["wireFormat"] == "openaiRealtime"
                             for o in cat["speechStreaming"]))
-        self.assertTrue(any(o["wireFormat"] == "speech_universal_v2" and o["accountName"] == "demo-speech-std"
+        self.assertTrue(any(o["wireFormat"] == "speechUniversalV2" and o["accountName"] == "demo-foundry-speech"
+                            for o in cat["speechStreaming"]))
+        self.assertTrue(any(o["wireFormat"] == "speechUniversalV2" and o["accountName"] == "demo-speech-std"
                             for o in cat["speechStreaming"]))
 
-        # 3. Fast Transcription taxonomy
-        self.assertTrue(any(o["accountName"] == "demo-foundry-speech" and o["wireFormat"] == "fast_transcription"
+        # 3. Fast Transcription taxonomy + standard 2024-11-15 selection_update
+        self.assertTrue(any(o["accountName"] == "demo-foundry-speech" and o["wireFormat"] == "fastTranscription"
                             and o["supportsDiarization"] is True for o in cat["fastTranscription"]))
-        self.assertTrue(any(o["accountName"] == "demo-speech-std" and o["wireFormat"] == "fast_transcription_standard"
-                            and o["supportsDiarization"] is True for o in cat["fastTranscription"]))
-        self.assertFalse(any(o["accountName"] == "demo-foundry-nospeech" and o["wireFormat"] == "fast_transcription"
+        std_opt = next(o for o in cat["fastTranscription"]
+                       if o["accountName"] == "demo-speech-std" and o["wireFormat"] == "fastTranscriptionStandard")
+        self.assertTrue(std_opt["supportsDiarization"])
+        std_update, _ = ad.selection_update("azure", {"fastTranscription": std_opt})
+        self.assertEqual(std_update["azure_speech"]["api_version"], "2024-11-15")
+        self.assertFalse(any(o["accountName"] == "demo-foundry-nospeech" and o["wireFormat"] == "fastTranscription"
                              for o in cat["fastTranscription"]))
         self.assertTrue(any(o["model"] == "gpt-4o-transcribe-diarize" and o["supportsDiarization"] is True
                             for o in cat["fastTranscription"]))

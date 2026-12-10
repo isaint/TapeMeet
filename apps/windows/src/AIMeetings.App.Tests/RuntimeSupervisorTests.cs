@@ -108,6 +108,119 @@ public sealed class RuntimeConfigurationTests
         Assert.False(File.Exists(paths.QueueConfigPath + ".partial"));
     }
 
+    [Fact]
+    public void Prepare_sets_absolute_overview_renderer_and_keeps_provider_configuration()
+    {
+        using var dir = TestDir.Create();
+        var paths = new AppPaths(Path.Combine(dir.Path, "user"));
+        var runtime = Path.Combine(dir.Path, "runtime");
+        Directory.CreateDirectory(runtime);
+        var template = Path.Combine(runtime, "config.windows.example.json");
+        File.WriteAllText(template, """
+        { "provider": "azure_speech", "azure_speech": { "endpoint": "https://your-gateway.example.com", "key_service": "synthetic-service" }, "tools": { "custom": "keep" } }
+        """);
+        var executable = Path.Combine(dir.Path, "app", "TapeMeet.exe");
+        new RuntimeConfigPreparer(() => Path.Combine(dir.Path, "vault"), () => executable).Prepare(
+            Bundle(runtime, template), paths, new RuntimeContext(Path.Combine(dir.Path, "recordings")));
+        var root = JsonNode.Parse(File.ReadAllText(paths.QueueConfigPath))!;
+        Assert.Equal(Path.GetFullPath(executable), root["tools"]!["overview_renderer"]!.GetValue<string>());
+        Assert.True(Path.IsPathFullyQualified(root["tools"]!["overview_renderer"]!.GetValue<string>()));
+        Assert.Equal("keep", root["tools"]!["custom"]!.GetValue<string>());
+        Assert.Equal("azure_speech", root["provider"]!.GetValue<string>());
+        Assert.Equal("synthetic-service", root["azure_speech"]!["key_service"]!.GetValue<string>());
+        Assert.Equal("https://your-gateway.example.com", root["azure_speech"]!["endpoint"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Prepare_turns_on_local_summary_and_board_but_keeps_a_users_choice()
+    {
+        using var dir = TestDir.Create();
+        var paths = new AppPaths(Path.Combine(dir.Path, "user"));
+        var runtime = Path.Combine(dir.Path, "runtime");
+        Directory.CreateDirectory(runtime);
+        var template = Path.Combine(runtime, "config.windows.example.json");
+        // A template (or an older queue.json) that says "live" must not win over the app's switches.
+        File.WriteAllText(template, """{ "companion": { "enabled": false, "live_enabled": true, "screen_watch": true } }""");
+        new RuntimeConfigPreparer(() => Path.Combine(dir.Path, "vault"), () => Path.Combine(dir.Path, "app.exe")).Prepare(
+            Bundle(runtime, template), paths, RuntimeContext.FromSettings(AppSettings.Defaults(paths)));
+        var root = JsonNode.Parse(File.ReadAllText(paths.QueueConfigPath))!;
+        Assert.True(root["local_summary"]!["enabled"]!.GetValue<bool>());
+        Assert.False(root["companion"]!["enabled"]!.GetValue<bool>());
+        Assert.False(root["companion"]!["live_enabled"]!.GetValue<bool>());
+        Assert.False(root["companion"]!["screen_watch"]!.GetValue<bool>());
+        Assert.Equal(4, root["companion"]!["live_interval_minutes"]!.GetValue<double>());
+        Assert.Equal(60, root["companion"]!["screen_interval_seconds"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData(true, true, true, true)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, true, false, false)]
+    public void Prepare_always_writes_the_live_board_switches(bool live, bool screen, bool expectLive, bool expectScreen)
+    {
+        using var dir = TestDir.Create();
+        var paths = new AppPaths(Path.Combine(dir.Path, "user"));
+        var runtime = Path.Combine(dir.Path, "runtime");
+        Directory.CreateDirectory(runtime);
+        var template = Path.Combine(runtime, "config.windows.example.json");
+        File.WriteAllText(template, "{}");
+        var settings = AppSettings.Defaults(paths);
+        settings.LiveBoardEnabled = live;
+        settings.ScreenWatchEnabled = screen;
+        settings.LiveBoardIntervalMinutes = 99;
+        settings.ScreenWatchIntervalSeconds = 1;
+        new RuntimeConfigPreparer(() => Path.Combine(dir.Path, "vault"), () => Path.Combine(dir.Path, "app.exe")).Prepare(
+            Bundle(runtime, template), paths, RuntimeContext.FromSettings(settings));
+        var companion = JsonNode.Parse(File.ReadAllText(paths.QueueConfigPath))!["companion"]!;
+        Assert.Equal(expectLive, companion["live_enabled"]!.GetValue<bool>());
+        Assert.Equal(expectScreen, companion["screen_watch"]!.GetValue<bool>());
+        Assert.Equal(30, companion["live_interval_minutes"]!.GetValue<double>());
+        Assert.Equal(15, companion["screen_interval_seconds"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void Prepare_upgrades_unconfigured_legacy_placeholders_without_touching_real_config()
+    {
+        using var dir = TestDir.Create();
+        var paths = new AppPaths(Path.Combine(dir.Path, "user"));
+        paths.EnsureDirectories();
+        var runtime = Path.Combine(dir.Path, "runtime");
+        Directory.CreateDirectory(runtime);
+        var template = Path.Combine(runtime, "config.windows.example.json");
+        File.WriteAllText(template, """
+        {
+          "azure_speech": { "endpoint": "https://YOUR-GATEWAY.example.com", "model": "mai-transcribe-2.5", "auth_mode": "api_key", "locales": ["zh-CN"] },
+          "ai_draft": { "enabled": false, "endpoint": "https://YOUR-LITELLM.example/v1/chat/completions", "model": "gpt-5.6" }
+        }
+        """);
+        File.WriteAllText(paths.QueueConfigPath, """
+        {
+          "azure_speech": { "endpoint": "https://YOUR-RESOURCE-NAME.cognitiveservices.azure.com", "auth_mode": "aad", "locales": ["zh-CN", "en-US"] },
+          "ai_draft": { "enabled": false, "endpoint": "https://YOUR-LITELLM.example/v1/chat/completions", "model": "YOUR-SUMMARY-MODEL" }
+        }
+        """);
+        new RuntimeConfigPreparer(() => Path.Combine(dir.Path, "vault"), () => Path.Combine(dir.Path, "app.exe")).Prepare(
+            Bundle(runtime, template), paths, RuntimeContext.FromSettings(AppSettings.Defaults(paths)));
+        var root = JsonNode.Parse(File.ReadAllText(paths.QueueConfigPath))!;
+        Assert.Equal("mai-transcribe-2.5", root["azure_speech"]!["model"]!.GetValue<string>());
+        Assert.Equal("api_key", root["azure_speech"]!["auth_mode"]!.GetValue<string>());
+        Assert.Equal("gpt-5.6", root["ai_draft"]!["model"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Flipping_a_live_switch_changes_the_runtime_context_so_the_runtime_is_reconfigured()
+    {
+        var settings = new AppSettings { RecordingsDirectory = "r" };
+        var before = RuntimeContext.FromSettings(settings);
+        Assert.Equal(before, RuntimeContext.FromSettings(settings));
+        settings.LiveBoardEnabled = true;
+        var live = RuntimeContext.FromSettings(settings);
+        Assert.NotEqual(before, live);
+        settings.ScreenWatchIntervalSeconds = 120;
+        Assert.Equal(live, RuntimeContext.FromSettings(settings) with { ScreenIntervalSeconds = 60 });
+        Assert.NotEqual(live, RuntimeContext.FromSettings(settings));
+    }
+
     private static RuntimeBundle Bundle(string runtime, string template) => new(
         Path.GetDirectoryName(runtime)!,
         Path.Combine(Path.GetDirectoryName(runtime)!, "python", "python.exe"),

@@ -13,6 +13,9 @@ public sealed class TrayApplicationContext : ApplicationContext
     private readonly QueueControlClient _queue;
     private readonly IRuntimeSupervisor _runtime;
     private readonly LiveCaptionsController _captions;
+    private readonly LiveBoardClient _liveClient;
+    private readonly LiveBoardUploader _liveAudio;
+    private readonly ScreenWatcher _screenWatch;
     private readonly NotifyIcon _notify;
     private readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 1000 };
     private readonly Icon _idleIcon = TrayIcons.Create(Color.SeaGreen);
@@ -20,12 +23,16 @@ public sealed class TrayApplicationContext : ApplicationContext
     private readonly Icon _warningIcon = TrayIcons.Create(Color.OrangeRed);
     private readonly GlobalHotKey _hotKey = new();
     private readonly SynchronizationContext _uiContext;
+    private readonly MainWindowForm _mainWindow;
+    private readonly EventWaitHandle _activateEvent = new(false, EventResetMode.AutoReset, Program.ActivateEventName);
+    private readonly RegisteredWaitHandle _activateRegistration;
+    private SettingsForm? _settingsForm;
     private CaptionBoard _board;
     private CaptionsOverlayForm? _overlay;
     private bool _deviceWarning;
 
     public TrayApplicationContext(
-        AppPaths paths, AppSettings settings, FileAppLogger logger, IRuntimeSupervisor runtime)
+        AppPaths paths, AppSettings settings, FileAppLogger logger, IRuntimeSupervisor runtime, bool showMainWindowOnStart = true)
     {
         _paths = paths;
         _settings = settings;
@@ -35,9 +42,29 @@ public sealed class TrayApplicationContext : ApplicationContext
         _queue = new QueueControlClient(paths, settings, logger: logger, runtimeSupervisor: runtime);
         _coordinator = new RecordingCoordinator(paths, settings, new Win32WindowEnumerator(), new MicrophoneUsageDetector(), logger: logger);
         _captions = new LiveCaptionsController(settings, _queue, logger);
+        _liveClient = new LiveBoardClient(() => _queue.BaseUri, () => LiveBoardClient.ReadToken(paths));
+        _liveAudio = new LiveBoardUploader(_liveClient, settings, logger);
+        _screenWatch = new ScreenWatcher(_liveClient, settings, new Win32MeetingWindowLocator(new Win32WindowEnumerator()), new Win32WindowImageSource(), logger);
         _board = new CaptionBoard(settings.CaptionHistoryLines);
-        _notify = new NotifyIcon { Text = "TapeMeet", Visible = true, Icon = _idleIcon, ContextMenuStrip = BuildMenu() };
+        _mainWindow = new MainWindowForm(
+            _paths, _settings, _coordinator, _queue,
+            () => UiSafeAsync(() => _coordinator.ToggleManualAsync()),
+            OpenMeetingBoard,
+            OpenSettings,
+            OpenRecordingsFolder,
+            OpenOutputFolder,
+            ExitThread);
+        _notify = new NotifyIcon { Text = Brand.ProductName, Visible = true, Icon = _idleIcon, ContextMenuStrip = BuildMenu() };
+        _notify.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMainWindow(); };
+        _notify.DoubleClick += (_, _) => ShowMainWindow();
+        _activateRegistration = ThreadPool.RegisterWaitForSingleObject(
+            _activateEvent,
+            (_, timedOut) => { if (!timedOut) OnUi(ShowMainWindow); },
+            null,
+            Timeout.Infinite,
+            executeOnlyOnce: false);
         WireEvents();
+        if (showMainWindowOnStart) ShowMainWindow();
         _ = StartupAsync();
     }
 
@@ -52,21 +79,78 @@ public sealed class TrayApplicationContext : ApplicationContext
     private void RebuildMenu(ContextMenuStrip menu)
     {
         menu.Items.Clear();
+        menu.Items.Add($"打开 {Brand.ProductName} 主窗口", null, (_, _) => ShowMainWindow());
         menu.Items.Add(StatusText()).Enabled = false;
-        menu.Items.Add("Start Recording", null, async (_, _) => await UiSafeAsync(() => _coordinator.StartManualAsync())).Enabled = _coordinator.State != RecordingCoordinatorState.Recording;
-        menu.Items.Add("Stop Recording", null, async (_, _) => await UiSafeAsync(() => _coordinator.StopManualAsync())).Enabled = _coordinator.State == RecordingCoordinatorState.Recording;
-        menu.Items.Add("Open Recordings Folder", null, (_, _) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_settings.RecordingsDirectory) { UseShellExecute = true }));
-        menu.Items.Add("Open Transcription Engine Panel", null, (_, _) => _queue.OpenControlPanel());
-        menu.Items.Add("Transcription engine: " + _queue.Current.State).Enabled = false;
-        var captions = new ToolStripMenuItem("Live Captions", null, (_, _) => ToggleCaptions()) { Checked = _settings.LiveCaptions, CheckOnClick = false };
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("开始录音", null, async (_, _) => await UiSafeAsync(() => _coordinator.StartManualAsync())).Enabled = _coordinator.State != RecordingCoordinatorState.Recording;
+        menu.Items.Add("停止录音", null, async (_, _) => await UiSafeAsync(() => _coordinator.StopManualAsync())).Enabled = _coordinator.State == RecordingCoordinatorState.Recording;
+        menu.Items.Add("打开最近会议画板", null, (_, _) => OpenMeetingBoard(null));
+        menu.Items.Add("打开总结与画板文件夹", null, (_, _) => OpenOutputFolder());
+        menu.Items.Add("打开录音文件夹", null, (_, _) => OpenRecordingsFolder());
+        menu.Items.Add("打开转写管理面板 (Web)", null, (_, _) => _queue.OpenControlPanel());
+        menu.Items.Add("转写引擎：" + _queue.Current.State).Enabled = false;
+        var captions = new ToolStripMenuItem("实时字幕", null, (_, _) => ToggleCaptions()) { Checked = _settings.LiveCaptions, CheckOnClick = false };
         menu.Items.Add(captions);
-        menu.Items.Add("Settings...", null, (_, _) => new SettingsForm(_paths, _settings, _queue).Show());
-        menu.Items.Add("Diagnostics...", null, (_, _) => MessageBox.Show(
-            $"App log: {_logger.CurrentLogPath}{Environment.NewLine}" +
-            $"Engine stdout: {_paths.RuntimeStdoutLogPath}{Environment.NewLine}" +
-            $"Engine stderr: {_paths.RuntimeStderrLogPath}{Environment.NewLine}" +
-            $"Transcription engine: {_queue.Current.State}", "Diagnostics"));
-        menu.Items.Add("Quit", null, (_, _) => ExitThread());
+        menu.Items.Add("连接 Azure / 网关…", null, (_, _) => OpenSettings(SettingsSection.Connection));
+        menu.Items.Add("偏好设置…", null, (_, _) => OpenSettings(SettingsSection.General));
+        menu.Items.Add("诊断信息…", null, (_, _) => MessageBox.Show(
+            $"应用日志：{_logger.CurrentLogPath}{Environment.NewLine}" +
+            $"引擎 stdout：{_paths.RuntimeStdoutLogPath}{Environment.NewLine}" +
+            $"引擎 stderr：{_paths.RuntimeStderrLogPath}{Environment.NewLine}" +
+            $"转写引擎：{_queue.Current.State}", $"{Brand.ProductName} 诊断信息"));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("完全退出", null, (_, _) => ExitThread());
+    }
+
+    private void ShowMainWindow() => _mainWindow.ShowAndActivate();
+
+    private void OpenSettings(SettingsSection section = SettingsSection.General)
+    {
+        if (_settingsForm is { IsDisposed: false })
+        {
+            _settingsForm.Close();
+            _settingsForm.Dispose();
+            _settingsForm = null;
+        }
+        _settingsForm = new SettingsForm(_paths, _settings, _queue, section);
+        _settingsForm.FormClosed += (_, _) => _settingsForm = null;
+        _settingsForm.Show();
+        _settingsForm.Activate();
+    }
+
+    private void OpenRecordingsFolder()
+    {
+        Directory.CreateDirectory(_settings.RecordingsDirectory);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_settings.RecordingsDirectory) { UseShellExecute = true });
+    }
+
+    private void OpenOutputFolder()
+    {
+        var folder = LatestCompanionLookup.ResolveOutputFolder(_settings.VaultRoot, _paths.QueueConfigPath);
+        Directory.CreateDirectory(folder);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+    }
+
+    private void OpenMeetingBoard(string? explicitPath)
+    {
+        var path = explicitPath;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            var folder = LatestCompanionLookup.ResolveOutputFolder(_settings.VaultRoot, _paths.QueueConfigPath);
+            path = LatestCompanionLookup.FindNewest(folder);
+        }
+        if (path is null || !File.Exists(path))
+        {
+            MessageBox.Show("还没有会议画板。开启 AI 总结并完成一场录音后，画板会自动生成。", Brand.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        MeetingBoardForm? form = null;
+        try { form = new MeetingBoardForm(path); form.Show(); }
+        catch (Exception)
+        {
+            form?.Dispose();
+            MessageBox.Show("无法打开会议画板，请稍后重试。", Brand.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private string StatusText()
@@ -85,7 +169,12 @@ public sealed class TrayApplicationContext : ApplicationContext
         _coordinator.StateChanged += (_, _) =>
         {
             OnUi(UpdateIcon);
-            if (_coordinator.State != RecordingCoordinatorState.Recording) _ = StopCaptionsAsync();
+            if (_coordinator.State != RecordingCoordinatorState.Recording)
+            {
+                _ = StopCaptionsAsync();
+                _liveAudio.Stop();
+                _screenWatch.Stop();
+            }
         };
         _coordinator.SilenceWarningChanged += (_, active) =>
         {
@@ -95,8 +184,17 @@ public sealed class TrayApplicationContext : ApplicationContext
                 Balloon("No meeting audio detected", "Check that the microphone is connected, unmuted, and close enough to the room speakers.");
             }
         };
-        _coordinator.RecordingStarted += (_, _) => { Balloon("Recording started", "TapeMeet is recording."); _ = StartCaptionsAsync(); };
-        _coordinator.FrameCaptured += (_, frame) => _captions.Ingest(frame);
+        _coordinator.RecordingStarted += (_, meeting) =>
+        {
+            Balloon("开始录音", $"{Brand.ProductName} 正在录音。");
+            _ = StartCaptionsAsync();
+            StartLiveBoard(meeting);
+        };
+        _coordinator.FrameCaptured += (_, frame) =>
+        {
+            _captions.Ingest(frame);
+            _liveAudio.Ingest(frame);
+        };
         _coordinator.RecordingCompleted += (_, e) => Balloon("Recording finished", $"Duration: {e.Result.MixDuration:mm\\:ss}");
         _coordinator.RecordingDiscarded += (_, e) => Balloon("Recording discarded", $"Too short: {e.Duration.TotalSeconds:F1}s");
         _coordinator.Failed += (_, e) => Balloon("Capture failed", e.Exception.Message);
@@ -106,6 +204,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         _captions.Unavailable += (_, message) => Balloon("Live captions", message);
         _queue.StatusChanged += (_, s) =>
         {
+            OnUi(UpdateIcon);
             if (s.State is QueueControlState.Unreachable or QueueControlState.Disabled)
                 Balloon("Transcription engine unavailable", s.Message ?? "The built-in transcription engine is not responding.");
         };
@@ -140,13 +239,25 @@ public sealed class TrayApplicationContext : ApplicationContext
 
     private async Task ReconfigureRuntimeAsync()
     {
-        var context = new RuntimeContext(
-            _settings.RecordingsDirectory,
-            string.IsNullOrWhiteSpace(_settings.VaultRoot) ? null : _settings.VaultRoot,
-            _settings.QueueControlPort);
+        var context = RuntimeContext.FromSettings(_settings);
         var state = await _runtime.ReconfigureAsync(context).ConfigureAwait(false);
         if (state.Kind is RuntimeSupervisorStateKind.Disabled or RuntimeSupervisorStateKind.Failed)
             throw new RuntimeSupervisorException(state.Message ?? "The transcription engine could not restart.");
+    }
+
+    /// <summary>
+    /// Like captions, the live board follows the settings at recording start: the coordinator
+    /// only publishes audio frames if it was on when the session opened.
+    /// </summary>
+    private void StartLiveBoard(DetectedMeeting meeting)
+    {
+        if (!_settings.LiveBoardEnabled || _coordinator.CurrentStem is not { } stem) return;
+        try
+        {
+            _liveAudio.Start(stem, meeting.Title, meeting.AppName, _coordinator.RecordingStartedAt);
+            _screenWatch.Start(stem, meeting, _coordinator.RecordingStartedAt);
+        }
+        catch (Exception ex) { _logger.Error("Live board failed to start.", ex); }
     }
 
     private async Task StartCaptionsAsync()
@@ -193,7 +304,8 @@ public sealed class TrayApplicationContext : ApplicationContext
     {
         try
         {
-            _logger.Info("TapeMeet starting.");
+            _logger.Info($"{Brand.ProductName} starting.");
+            StartupLogin.Refresh(Application.ExecutablePath);
             try
             {
                 var state = await _runtime.EnsureRunningAsync().ConfigureAwait(true);
@@ -236,6 +348,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         _notify.Text = StatusText().Length > 63 ? StatusText()[..63] : StatusText();
         _notify.Icon = _deviceWarning || _coordinator.SilenceWarningActive ? _warningIcon :
             _coordinator.State == RecordingCoordinatorState.Recording ? _recordingIcon : _idleIcon;
+        _mainWindow.RefreshStatus(_deviceWarning);
     }
 
     private void Balloon(string title, string text)
@@ -261,15 +374,22 @@ public sealed class TrayApplicationContext : ApplicationContext
     private async Task UiSafeAsync(Func<Task> action)
     {
         try { await action().ConfigureAwait(true); }
-        catch (Exception ex) { _logger.Error("UI action failed.", ex); Balloon("TapeMeet error", ex.Message); }
+        catch (Exception ex) { _logger.Error("UI action failed.", ex); Balloon($"{Brand.ProductName} 出错", ex.Message); }
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            _activateRegistration.Unregister(null);
+            _activateEvent.Dispose();
+            try { _settingsForm?.Close(); _settingsForm?.Dispose(); } catch (Exception) { }
+            try { _mainWindow.ForceClose(); _mainWindow.Dispose(); } catch (Exception) { }
             try { _coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch (Exception ex) { _logger.Error("Coordinator dispose failed.", ex); }
             try { _captions.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch (Exception ex) { _logger.Error("Captions dispose failed.", ex); }
+            _liveAudio.Dispose();
+            _screenWatch.Dispose();
+            _liveClient.Dispose();
             _overlay?.Dispose();
             _queue.Dispose();
             _hotKey.Dispose();

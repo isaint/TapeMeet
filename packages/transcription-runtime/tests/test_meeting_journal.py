@@ -21,10 +21,11 @@ from transcription_queue.meeting_journal import (
     canonical_json_text,
     compute_record_hash,
 )
+from tests._scratch import scratch_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".test-scratch"
+SCRATCH = scratch_dir(ROOT / ".test-scratch")
 CANONICAL_FIXTURE = (
     ROOT.parent / "contracts" / "fixtures" / "meeting-event-v1-canonical.json"
 )

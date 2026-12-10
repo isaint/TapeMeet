@@ -91,6 +91,10 @@ public sealed class RecordingCoordinator : IAsyncDisposable
     public TimeSpan RecordingElapsed => State == RecordingCoordinatorState.Recording ? _clock.Now - _startedAt : TimeSpan.Zero;
     public bool SilenceWarningActive { get; private set; }
 
+    /// <summary>Stem of the recording in progress, identical to the one used for its <c>_meta.json</c>.</summary>
+    public string? CurrentStem { get; private set; }
+    public DateTimeOffset RecordingStartedAt => _startedAt;
+
     /// <summary>
     /// Why the last automatic stop happened, or null if the last stop was manual.
     /// Named identically on all three platforms; see docs/WATCHDOG_PARITY.md.
@@ -109,7 +113,7 @@ public sealed class RecordingCoordinator : IAsyncDisposable
 
     /// <summary>
     /// Capture audio, normalized to 16 kHz mono, while a recording is in progress. Only
-    /// published when live captions are switched on — the microphone track is archived at
+    /// published when live captions or the live board are on — the microphone track is archived at
     /// its native rate, so publishing it costs a resample that nothing would consume.
     /// </summary>
     public event EventHandler<AudioFrameEvent>? FrameCaptured;
@@ -222,6 +226,7 @@ public sealed class RecordingCoordinator : IAsyncDisposable
                 Stem = RecordingFileSuffix.CreateStem(_startedAt),
                 FfmpegPath = _settings.FfmpegPath
             };
+            CurrentStem = options.Stem;
             _session = _sessionFactory(options);
             _watchdog.Reset();
             LastAutomaticStopReason = null;
@@ -229,7 +234,7 @@ public sealed class RecordingCoordinator : IAsyncDisposable
             _lastAppDbfs = double.NegativeInfinity;
             _session.SilenceWarning += OnSilenceWarning;
             _session.LevelUpdated += OnAudioLevel;
-            if (_settings.LiveCaptions) _session.FrameCaptured += OnSessionFrame;
+            if (_settings.LiveCaptions || _settings.LiveBoardEnabled) _session.FrameCaptured += OnSessionFrame;
             await _session.StartAsync(cancellationToken).ConfigureAwait(false);
             _logger.Info("Recording started.");
             SetState(RecordingCoordinatorState.Recording);

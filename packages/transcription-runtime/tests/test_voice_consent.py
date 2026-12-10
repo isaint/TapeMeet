@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import io
+import os
 import shutil
 import tempfile
 import unittest
@@ -179,6 +180,7 @@ class LedgerAppendTests(ConsentFixture):
         self.assertNotIn("Aki Liu", raw)
         self.assertNotIn("0.4242", raw)
 
+    @unittest.skipIf(os.name == "nt", "POSIX mode bits are not authoritative on Windows")
     def test_ledger_file_is_owner_only(self):
         self.ledger.record_grant("2f1c1a4e-0000-4000-8000-000000000001",
                                  scope="voice_enrolment", source="app")
