@@ -38,19 +38,27 @@ public sealed class MainWindowForm : Form
     private readonly Panel _overviewPage = new() { Dock = DockStyle.Fill, BackColor = BrandTheme.Canvas, AutoScroll = true };
     private readonly Panel _meetingsPage = new() { Dock = DockStyle.Fill, BackColor = BrandTheme.Canvas };
 
-    private readonly NavItemButton _navOverview = new() { Text = "工作台", Selected = true };
-    private readonly NavItemButton _navMeetings = new() { Text = "最近会议" };
-    private readonly NavItemButton _navAi = new() { Text = "连接 Azure / 网关" };
-    private readonly NavItemButton _navSettings = new() { Text = "偏好设置" };
-    private readonly NavItemButton _navWeb = new() { Text = "转写管理面板" };
+    private readonly NavItemButton _navOverview = new() { Text = "工作台", Glyph = "◉", Selected = true };
+    private readonly NavItemButton _navMeetings = new() { Text = "最近会议", Glyph = "◷" };
+    private readonly NavItemButton _navAi = new() { Text = "连接 Azure / 网关", Glyph = "◈" };
+    private readonly NavItemButton _navSettings = new() { Text = "偏好设置", Glyph = "⚙" };
+    private readonly NavItemButton _navWeb = new() { Text = "转写管理面板", Glyph = "↗" };
 
     // Overview dynamic controls
     private readonly StatusPill _enginePill = new() { Text = "正在检查引擎…" };
-    private readonly Label _heroStateTitle = new() { AutoSize = true, ForeColor = BrandTheme.TextPrimary, BackColor = BrandTheme.Surface };
-    private readonly Label _heroStateSub = new() { AutoSize = true, ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface };
-    private readonly Panel _heroAccentDot = new() { BackColor = BrandTheme.Surface };
-    private readonly PillButton _recordBtn = new() { Text = "开始录音", Variant = PillButtonVariant.Primary };
-    private readonly PillButton _latestBoardBtn = new() { Text = "打开最近画板", Variant = PillButtonVariant.Secondary };
+    private readonly Label _heroStateTitle = new() { AutoSize = true, ForeColor = Color.White, BackColor = Color.Transparent };
+    private readonly Label _heroStateSub = new() { AutoSize = true, ForeColor = Color.FromArgb(0xE2, 0xDC, 0xF7), BackColor = Color.Transparent };
+    private readonly Panel _heroAccentDot = new() { BackColor = Color.Transparent };
+    private readonly PillButton _recordBtn = new() { Text = "● 开始录音", Variant = PillButtonVariant.HeroSolid };
+    private readonly PillButton _latestBoardBtn = new() { Text = "打开最近画板", Variant = PillButtonVariant.HeroGlass };
+    private readonly RoundedCardPanel _heroCard = new()
+    {
+        CornerRadius = 16,
+        FillColor = Color.FromArgb(0x5B, 0x3A, 0xB8),
+        TopGradientEnd = Color.FromArgb(0x28, 0x16, 0x5E),
+        BorderColor = Color.FromArgb(0x4A, 0x2D, 0x9C)
+    };
+    private readonly Label _modelSummaryChip = new() { AutoSize = true, ForeColor = Color.FromArgb(0xC7, 0xF9, 0xF1), BackColor = Color.Transparent };
 
     private readonly RoundedCardPanel _setupBanner = new()
     {
@@ -324,53 +332,60 @@ public sealed class MainWindowForm : Form
         _setupBanner.Controls.Add(setupGrid);
         container.Controls.Add(_setupBanner);
 
-        // 3. Hero Recording Card
-        var heroCard = new RoundedCardPanel
-        {
-            Dock = DockStyle.Top,
-            Height = Px(152),
-            Margin = Pad(0, 0, 0, 14),
-            Padding = Pad(22, 18, 22, 18)
-        };
+        // 3. Hero Recording Card (TapeMeet deep-violet cassette signature banner)
+        _heroCard.Dock = DockStyle.Top;
+        _heroCard.Height = Px(164);
+        _heroCard.Margin = Pad(0, 0, 0, 16);
+        _heroCard.Padding = Pad(24, 20, 24, 18);
+
         var heroLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 2,
-            BackColor = BrandTheme.Surface
+            BackColor = Color.Transparent
         };
-        heroLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-        heroLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        heroLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
+        heroLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
 
-        var heroStatusPanel = new Panel { Dock = DockStyle.Fill, BackColor = BrandTheme.Surface };
+        var heroStatusPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
         _heroAccentDot.Size = Sz(12, 12);
         _heroAccentDot.Location = Pt(0, 10);
         _heroAccentDot.Paint += (_, e) =>
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var ring = new SolidBrush(Color.FromArgb(65, _heroDotColor));
+            e.Graphics.FillEllipse(ring, 0, 0, _heroAccentDot.Width - 1, _heroAccentDot.Height - 1);
             using var b = new SolidBrush(_heroDotColor);
-            e.Graphics.FillEllipse(b, 0, 0, _heroAccentDot.Width - 1, _heroAccentDot.Height - 1);
+            var inset = Math.Max(2, Px(2));
+            e.Graphics.FillEllipse(b, inset, inset, _heroAccentDot.Width - 1 - inset * 2, _heroAccentDot.Height - 1 - inset * 2);
         };
-        _heroStateTitle.Font = BrandTheme.UiFont(12.5f, FontStyle.Bold);
+        _heroStateTitle.Font = BrandTheme.UiFont(13f, FontStyle.Bold);
         _heroStateTitle.Location = Pt(22, 0);
         _heroStateSub.Font = BrandTheme.UiFont(8.5f);
-        _heroStateSub.Location = Pt(22, 34);
-        heroStatusPanel.Controls.AddRange([_heroAccentDot, _heroStateTitle, _heroStateSub]);
+        _heroStateSub.Location = Pt(22, 33);
+        _modelSummaryChip.Font = BrandTheme.UiFont(8f, FontStyle.Bold);
+        _modelSummaryChip.Location = Pt(22, 55);
+        _modelSummaryChip.Text = "Azure CLI 免 Key · MAI-Transcribe-2.5";
+        heroStatusPanel.Controls.AddRange([_heroAccentDot, _heroStateTitle, _heroStateSub, _modelSummaryChip]);
 
         var heroActions = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            BackColor = BrandTheme.Surface,
+            BackColor = Color.Transparent,
             Padding = Pad(0, 8, 0, 0)
         };
         _recordBtn.Size = Sz(148, 38);
+        _recordBtn.CornerRadius = 10;
         _recordBtn.Font = BrandTheme.UiFont(9.5f, FontStyle.Bold);
         _recordBtn.Margin = Pad(0, 0, 12, 0);
         _recordBtn.Click += async (_, _) => await _toggleRecording();
 
-        _latestBoardBtn.Size = Sz(148, 38);
+        _latestBoardBtn.Size = Sz(142, 38);
+        _latestBoardBtn.CornerRadius = 10;
+        _latestBoardBtn.Variant = PillButtonVariant.HeroGlass;
         _latestBoardBtn.Font = BrandTheme.UiFont(9.5f);
         _latestBoardBtn.Margin = Pad(0, 0, 12, 0);
         _latestBoardBtn.Click += (_, _) => _openBoard(null);
@@ -378,8 +393,9 @@ public sealed class MainWindowForm : Form
         var openSettingsQuick = new PillButton
         {
             Text = "会中画板与看屏幕…",
-            Variant = PillButtonVariant.Secondary,
-            Size = Sz(162, 38),
+            Variant = PillButtonVariant.HeroGlass,
+            CornerRadius = 10,
+            Size = Sz(164, 38),
             Font = BrandTheme.UiFont(9.5f)
         };
         openSettingsQuick.Click += (_, _) => _openSettings(SettingsSection.LiveBoard);
@@ -387,14 +403,14 @@ public sealed class MainWindowForm : Form
         heroActions.Controls.AddRange([_recordBtn, _latestBoardBtn, openSettingsQuick]);
         heroLayout.Controls.Add(heroStatusPanel, 0, 0);
         heroLayout.Controls.Add(heroActions, 0, 1);
-        heroCard.Controls.Add(heroLayout);
-        container.Controls.Add(heroCard);
+        _heroCard.Controls.Add(heroLayout);
+        container.Controls.Add(_heroCard);
 
-        // 4. Quick Action Cards (3 columns)
+        // 4. Quick Action Cards (3 columns with tinted icon badges)
         var actionsGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = Px(82),
+            Height = Px(84),
             ColumnCount = 3,
             RowCount = 1,
             Margin = Pad(0, 0, 0, 18),
@@ -405,9 +421,9 @@ public sealed class MainWindowForm : Form
         actionsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
         actionsGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        actionsGrid.Controls.Add(QuickTile("打开总结文件夹", "查看 Markdown 纪要与一图流", _openOutputs, Pad(0, 0, 8, 0)), 0, 0);
-        actionsGrid.Controls.Add(QuickTile("打开录音文件夹", "查看本地音频与元数据", _openRecordings, Pad(4, 0, 4, 0)), 1, 0);
-        actionsGrid.Controls.Add(QuickTile("转写管理面板", "在浏览器管理队列与任务", () => _queue.OpenControlPanel(), Pad(8, 0, 0, 0)), 2, 0);
+        actionsGrid.Controls.Add(QuickTile("总结文件夹", "纪要与一图流", "▤", BrandTheme.BrandBlue, _openOutputs, Pad(0, 0, 8, 0)), 0, 0);
+        actionsGrid.Controls.Add(QuickTile("录音文件夹", "音频与元数据", "♪", BrandTheme.AccentTeal, _openRecordings, Pad(4, 0, 4, 0)), 1, 0);
+        actionsGrid.Controls.Add(QuickTile("转写管理面板", "浏览器队列面板", "↗", BrandTheme.AccentAmber, () => _queue.OpenControlPanel(), Pad(8, 0, 0, 0)), 2, 0);
         container.Controls.Add(actionsGrid);
 
         // 5. Recent Meetings section header
@@ -462,14 +478,16 @@ public sealed class MainWindowForm : Form
         _overviewPage.Controls.Add(container);
     }
 
-    private static PillButton QuickTile(string title, string subtitle, Action onClick, Padding margin)
+    private static PillButton QuickTile(string title, string subtitle, string glyph, Color accent, Action onClick, Padding margin)
     {
         var tile = new PillButton
         {
             Text = title,
             Subtitle = subtitle,
+            BadgeGlyph = glyph,
+            AccentBadgeColor = accent,
             Variant = PillButtonVariant.Secondary,
-            CornerRadius = 10,
+            CornerRadius = 12,
             Dock = DockStyle.Fill,
             Font = BrandTheme.UiFont(9.5f, FontStyle.Bold),
             Margin = margin
@@ -545,8 +563,8 @@ public sealed class MainWindowForm : Form
             : "会后自动总结与一图流";
         _heroStateSub.Text = $"自动检测会议：{(_settings.AutoRecord ? "已开启" : "已关闭")}   ·   {liveSummary}   ·   关闭窗口自动收进托盘";
 
-        _recordBtn.Text = recording ? "停止录音" : "开始录音";
-        _recordBtn.Variant = recording ? PillButtonVariant.Danger : PillButtonVariant.Primary;
+        _recordBtn.Text = recording ? "■ 停止录音" : "● 开始录音";
+        _recordBtn.Variant = recording ? PillButtonVariant.Danger : PillButtonVariant.HeroSolid;
 
         (_enginePill.Text, _enginePill.PillBackColor, _enginePill.PillForeColor, _enginePill.DotColor) = _queue.Current.State switch
         {
@@ -576,10 +594,22 @@ public sealed class MainWindowForm : Form
             var providers = await _queue.ListProvidersAsync().ConfigureAwait(true);
             if (IsDisposed) return;
             var activeTrans = providers.FirstOrDefault(p => p.Kind == "transcription" && p.Active);
+            var activeAi = providers.FirstOrDefault(p => p.Kind == "ai_draft" && p.Active);
             var needsSetup = activeTrans is null
                 || activeTrans.Endpoint.Contains("YOUR-", StringComparison.OrdinalIgnoreCase)
                 || (activeTrans.UsesKey && activeTrans.Key?.Present != true);
             _setupBanner.Visible = needsSetup;
+            if (!needsSetup && activeTrans is not null)
+            {
+                var authTag = activeTrans.UsesKey ? "API 网关" : "Azure CLI 免 Key";
+                var transModel = string.IsNullOrWhiteSpace(activeTrans.Model) ? "Azure Speech" : activeTrans.Model;
+                var aiTag = activeAi is not null && !string.IsNullOrWhiteSpace(activeAi.Model) ? $"  ·  AI {activeAi.Model}" : "";
+                _modelSummaryChip.Text = $"{authTag}  ·  转写 {transModel}{aiTag}";
+            }
+            else
+            {
+                _modelSummaryChip.Text = "尚未连接 AI 服务 — 点击左侧「连接 Azure / 网关」完成配置";
+            }
         }
         catch (Exception) { }
         finally { _setupCheckInFlight = false; }
@@ -801,6 +831,9 @@ public sealed class MainWindowForm : Form
             set { _selected = value; Invalidate(); }
         }
 
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string Glyph { get; set; } = "";
+
         protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnKeyDown(KeyEventArgs e)
@@ -820,21 +853,31 @@ public sealed class MainWindowForm : Form
             var rect = new RectangleF(1f, 1f, Width - 2f, Height - 2f);
             if (_selected || _hovered)
             {
-                using var path = BrandTheme.RoundedRect(rect, 8f * scale);
-                using var fill = new SolidBrush(_selected ? BrandTheme.BrandBlueSoft : Color.FromArgb(0xE8, 0xEC, 0xF3));
+                using var path = BrandTheme.RoundedRect(rect, 9f * scale);
+                using var fill = new SolidBrush(_selected ? BrandTheme.BrandBlueSoft : Color.FromArgb(0xE9, 0xE5, 0xF5));
                 g.FillPath(fill, path);
             }
             if (_selected)
             {
                 var barH = Height * 0.48f;
-                var barRect = new RectangleF(4f * scale, (Height - barH) / 2f, 3f * scale, barH);
-                using var barPath = BrandTheme.RoundedRect(barRect, 1.5f * scale);
+                var barRect = new RectangleF(4f * scale, (Height - barH) / 2f, 3.5f * scale, barH);
+                using var barPath = BrandTheme.RoundedRect(barRect, 1.8f * scale);
                 using var barFill = new SolidBrush(BrandTheme.BrandBlue);
                 g.FillPath(barFill, barPath);
             }
 
-            var textRect = new Rectangle((int)(16 * scale), 0, Width - (int)(24 * scale), Height);
             var fg = _selected ? BrandTheme.BrandBlue : BrandTheme.TextPrimary;
+            var textLeft = (int)(16 * scale);
+            if (!string.IsNullOrEmpty(Glyph))
+            {
+                var glyphRect = new Rectangle((int)(12 * scale), 0, (int)(22 * scale), Height);
+                using var gf = BrandTheme.UiFont(10f, FontStyle.Regular);
+                TextRenderer.DrawText(g, Glyph, gf, glyphRect, _selected ? BrandTheme.BrandBlue : BrandTheme.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                textLeft = (int)(36 * scale);
+            }
+
+            var textRect = new Rectangle(textLeft, 0, Width - textLeft - (int)(8 * scale), Height);
             using var font = BrandTheme.UiFont(9.5f, _selected ? FontStyle.Bold : FontStyle.Regular);
             TextRenderer.DrawText(g, Text, font, textRect, fg,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);

@@ -180,7 +180,7 @@ class SelectionUpdateTests(unittest.TestCase):
         self.assertEqual(update["provider"], "azure_speech")
         self.assertEqual(speech["endpoint"], "https://contoso-ai.cognitiveservices.azure.com")
         self.assertEqual(speech["api_path"], "/speechtotext/transcriptions:transcribe")
-        self.assertEqual(speech["model"], "")
+        self.assertEqual(speech["model"], "MAI-Transcribe-2.5")
         self.assertEqual(speech["auth_mode"], "aad")
         # Captions come from a different resource: only the token host/region move.
         self.assertEqual(speech["token_endpoint"], "https://contoso-speech.cognitiveservices.azure.com")
@@ -197,6 +197,65 @@ class SelectionUpdateTests(unittest.TestCase):
         self.assertEqual(update["aoai_transcription"]["deployment"], "gpt-4o-transcribe-diarize")
         self.assertEqual(update["ai_draft"]["endpoint"],
                          "https://contoso-ai.cognitiveservices.azure.com/openai/v1/chat/completions")
+
+    def test_azure_speech_provider_sends_mai_enhanced_mode_when_direct(self):
+        from transcription_queue import core
+
+        captured = {}
+
+        def fake_request(url, headers, body, timeout):
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["body"] = body.decode("utf-8", errors="replace")
+            return {"combinedPhrases": [{"text": "ok"}], "phrases": [{"text": "ok", "speaker": 0}]}
+
+        tmp = SCRATCH / f"mai_{uuid.uuid4().hex}.wav"
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt ")
+        try:
+            provider = core.AzureSpeechProvider({
+                "endpoint": "https://contoso-ai.cognitiveservices.azure.com",
+                "api_path": "/speechtotext/transcriptions:transcribe",
+                "model": "MAI-Transcribe-2.5",
+                "auth_mode": "aad",
+                "diarization": True,
+                "max_speakers": 8,
+            })
+            with mock.patch.object(core, "auth_headers", return_value={"Authorization": "Bearer t"}), \
+                 mock.patch.object(core, "request_json", side_effect=fake_request):
+                provider.transcribe(tmp)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+        self.assertIn("MAI-Transcribe-2.5", captured["body"])
+        self.assertIn('"enhancedMode"', captured["body"])
+        self.assertNotIn('name="model"', captured["body"])
+        self.assertNotIn('"locales"', captured["body"])
+        self.assertNotIn('"maxSpeakers"', captured["body"])
+
+    def test_normalized_config_allows_aad_ai_draft_without_key_service(self):
+        from transcription_queue import core
+
+        root = SCRATCH / f"cfg_{uuid.uuid4().hex}"
+        root.mkdir(parents=True, exist_ok=True)
+        try:
+            cfg = root / "config.json"
+            cfg.write_text(json.dumps({
+                "state_dir": str(root / "state"),
+                "vault_root": str(root / "out"),
+                "intake": {"local": str(root / "in"), "mobile": str(root / "mob")},
+                "provider": "azure_speech",
+                "azure_speech": {"endpoint": "https://contoso.cognitiveservices.azure.com", "auth_mode": "aad"},
+                "ai_draft": {
+                    "enabled": True, "provider": "litellm", "auth_mode": "aad",
+                    "endpoint": "https://contoso.cognitiveservices.azure.com/openai/v1/chat/completions",
+                    "model": "gpt-5.4",
+                },
+            }), encoding="utf-8")
+            norm = core.normalized_config(cfg)
+            self.assertEqual(norm["ai_draft"]["auth_mode"], "aad")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
 
     def test_gateway_selection_marks_keyed_providers(self):
         cat = ad.classify_gateway("https://gw.contoso.example", ["mai-transcribe-2.5", "whisper-1", "gpt-5.4"])

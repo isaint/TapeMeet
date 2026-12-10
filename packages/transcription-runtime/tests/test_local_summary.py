@@ -109,7 +109,7 @@ class MarkdownTests(unittest.TestCase):
         text = local_summary.markdown(title="周会", app="Zoom", started="", stem="20261209_100000",
                                       body="## AI 总结\n\n- 要点", segments=segments, overview=True)
         order = [text.index(marker) for marker in (
-            "generated_by: AIME", "![一图流](20261209_100000_overview.png)", "## 谁说了多少", "## AI 总结",
+            "generated_by: TapeMeet", "![一图流](20261209_100000_overview.png)", "## 谁说了多少", "## AI 总结",
             local_summary.FULL_TEXT_HEADING)]
         self.assertEqual(order, sorted(order))
         self.assertIn("**说话人1** `00:00:01`  \n第一句\n第二句", text)

@@ -454,7 +454,8 @@ def classify_azure(accounts: list[dict[str, Any]],
         endpoint = canonical_endpoint(account)
         if not endpoint:
             continue
-        tag = f"{account['name']} · {account['location']}" if account["location"] else account["name"]
+        loc = account["location"]
+        tag = account["name"] if (not loc or loc.lower() in account["name"].lower()) else f"{account['name']} · {loc}"
         if _supports_speech(account):
             speech_prio = 28 if account["kind"].lower() == "speechservices" else 30
             buckets["speechStreaming"].append(_option(
@@ -464,9 +465,9 @@ def classify_azure(accounts: list[dict[str, Any]],
                 endpoint=endpoint, model="azure-speech-v2", model_name="azure-speech-v2", account=account))
             buckets["fastTranscription"].append(_option(
                 "fastTranscription", "fastTranscription", 10 if account["kind"].lower() == "aiservices" else 12,
-                display=f"Azure Speech 快速转录（{tag}）",
-                detail=f"{account['kind']} · Fast Transcription + 说话人分离",
-                endpoint=endpoint, model="", model_name="fast-transcription", account=account))
+                display=f"MAI-Transcribe-2.5（{tag}）",
+                detail=f"{account['kind']} · Fast Transcription Enhanced Mode + 自动语言识别 + 说话人分离",
+                endpoint=endpoint, model="MAI-Transcribe-2.5", model_name="MAI-Transcribe-2.5", account=account))
         deps = deployments_by_account.get(account["id"], [])
         total += len(deps)
         for dep in deps:
@@ -599,7 +600,12 @@ def selection_update(scope: str, selections: Mapping[str, Any]) -> tuple[dict[st
         if fast["wire"] == "fastTranscription":
             section = {"endpoint": fast["endpoint"], **auth}
             if azure:
-                section.update(api_path="/speechtotext/transcriptions:transcribe", model="")
+                # Direct Azure Speech supports MAI-Transcribe-2.5 via enhancedMode
+                # when model is set to "MAI-Transcribe-2.5" on /speechtotext/transcriptions:transcribe.
+                section.update(
+                    api_path="/speechtotext/transcriptions:transcribe",
+                    model=fast["model"] if fast["model"].lower().startswith("mai-transcribe") else "",
+                )
                 if fast["region"]:
                     section["region"] = fast["region"]
             else:

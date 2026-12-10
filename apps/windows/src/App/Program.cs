@@ -126,7 +126,7 @@ internal static class SelfTest
                 player.PlaySync();
             }
             var stopped = DateTimeOffset.Now;
-            var result = await session.StopAsync(new RecordingMetadata("Selftest", "AIMeetings", started, stopped)).ConfigureAwait(false);
+            var result = await session.StopAsync(new RecordingMetadata("Selftest", Brand.ProductName, started, stopped)).ConfigureAwait(false);
             File.Delete(tone);
             logger.Info("Selftest recording completed.");
             Console.WriteLine("MODE=" + (live ? "live" : "synthetic"));
