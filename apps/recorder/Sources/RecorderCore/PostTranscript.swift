@@ -105,6 +105,15 @@ public enum PostTranscript {
         }
     }
 
+    /// 构造 Azure OpenAI Audio Transcriptions 部署级地址（Azure 要求 `/openai/deployments/<dep>/audio/transcriptions?api-version=2024-06-01`，`/openai/v1/audio/transcriptions` 会返回 404 DeploymentNotFound）。
+    public static func azureOpenAIAudioURL(endpoint: String, deployment: String) -> URL? {
+        let base = AzureEndpointHelper.resourceBase(endpoint)
+        let dep = deployment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty, !dep.isEmpty,
+              let escaped = dep.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+        return URL(string: "\(base)/openai/deployments/\(escaped)/audio/transcriptions?api-version=2024-06-01")
+    }
+
     /// OpenAI 兼容 `/audio/transcriptions` 接口（适用于 whisper / gpt-4o-transcribe / gpt-4o-transcribe-diarize）。
     public static func openAIAudio(url: URL, model selectedModel: String, phrases: [String] = [],
                                    timeout: Double = 180, bearer: @escaping @Sendable () async throws -> String) -> Transcribe {
@@ -120,7 +129,7 @@ public enum PostTranscript {
             }
             let ps = Array(phrases.prefix(MeetingGlossary.limit))
             if !ps.isEmpty { fields.append(("prompt", ps.joined(separator: ", "))) }
-            var req = try multipart(url: url, fields: fields, audio: file)
+            var req = try multipart(url: url, fields: fields, audio: file, fileField: "file")
             req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             let (data, resp) = try await session.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -308,8 +317,7 @@ public enum PostTranscript {
         if let role = RoleSelectionStore.load(.fastTranscription, scope: .azure, defaults), role.isConfigured {
             let sub = RoleSelectionStore.subscription(defaults)
             if role.wireFormat == .openaiAudio {
-                let resBase = AzureEndpointHelper.resourceBase(role.endpoint)
-                if !resBase.isEmpty, let url = URL(string: resBase + "/openai/v1/audio/transcriptions") {
+                if let url = azureOpenAIAudioURL(endpoint: role.endpoint, deployment: role.model) {
                     let azAudio = openAIAudio(url: url, model: role.model, phrases: phrases, timeout: 300) {
                         try await AzureCLIToken.shared.token(subscription: sub)
                     }
@@ -334,11 +342,19 @@ public enum PostTranscript {
         return URLSession(configuration: cfg)
     }
 
-    static func multipart(url: URL, fields: [(String, String)], audio file: URL) throws -> URLRequest {
+    static func multipart(url: URL, fields: [(String, String)], audio file: URL, fileField: String = "audio") throws -> URLRequest {
         let b = UUID().uuidString
         var body = Data()
         for (k, v) in fields { body.append("--\(b)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n".data(using: .utf8)!) }
-        body.append("--\(b)\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"\(file.lastPathComponent)\"\r\nContent-Type: \(file.pathExtension.lowercased() == "m4a" ? "audio/mp4" : "audio/flac")\r\n\r\n".data(using: .utf8)!)
+        let mime: String = {
+            switch file.pathExtension.lowercased() {
+            case "m4a", "mp4": return "audio/mp4"
+            case "wav": return "audio/wav"
+            case "mp3": return "audio/mpeg"
+            default: return "audio/flac"
+            }
+        }()
+        body.append("--\(b)\r\nContent-Disposition: form-data; name=\"\(fileField)\"; filename=\"\(file.lastPathComponent)\"\r\nContent-Type: \(mime)\r\n\r\n".data(using: .utf8)!)
         body.append(try Data(contentsOf: file))
         body.append("\r\n--\(b)--\r\n".data(using: .utf8)!)
         var req = URLRequest(url: url)

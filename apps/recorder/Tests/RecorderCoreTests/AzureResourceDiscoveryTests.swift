@@ -547,17 +547,36 @@ final class AzureResourceDiscoveryTests: XCTestCase {
         XCTAssertGreaterThan(catalog.accountCount, 0)
     }
 
-    func testLiveProbeHelpersAndEffortRules() {
+    func testLiveProbeHelpersAndEffortRules() throws {
         // 1. tinySilentWAV produces valid 44-byte RIFF/WAVE header + 8000 bytes 16kHz mono PCM
         let wav = AzureResourceDiscovery.tinySilentWAV()
         XCTAssertEqual(wav.count, 8044)
         XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
         XCTAssertEqual(String(data: wav.subdata(in: 8 ..< 12), encoding: .ascii), "WAVE")
 
-        // 2. tinyProbePNGBase64 decodes to a valid PNG signature
-        let png = Data(base64Encoded: AzureResourceDiscovery.tinyProbePNGBase64)
-        XCTAssertNotNil(png)
-        XCTAssertEqual(Array(png!.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        // 2. tinyProbePNGBase64 decodes to a valid 32×32 PNG (>=512 px for xAI Grok)
+        let png = try XCTUnwrap(Data(base64Encoded: AzureResourceDiscovery.tinyProbePNGBase64))
+        XCTAssertEqual(Array(png.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let width = png[16..<20].reduce(0) { ($0 << 8) | Int($1) }
+        let height = png[20..<24].reduce(0) { ($0 << 8) | Int($1) }
+        XCTAssertEqual(width, 32)
+        XCTAssertEqual(height, 32)
+
+        // 2b. Azure OpenAI Audio deployment-scoped URL & multipart fileField="file"
+        let audioURL = PostTranscript.azureOpenAIAudioURL(endpoint: "https://demo-foundry.cognitiveservices.azure.com/openai/v1/",
+                                                          deployment: "whisper")
+        XCTAssertEqual(audioURL?.absoluteString,
+                       "https://demo-foundry.cognitiveservices.azure.com/openai/deployments/whisper/audio/transcriptions?api-version=2024-06-01")
+        let tmpWav = FileManager.default.temporaryDirectory.appendingPathComponent("tapemeet-probe-\(UUID().uuidString).wav")
+        try wav.write(to: tmpWav)
+        defer { try? FileManager.default.removeItem(at: tmpWav) }
+        let mpReq = try PostTranscript.multipart(url: try XCTUnwrap(audioURL),
+                                                 fields: [("response_format", "verbose_json")],
+                                                 audio: tmpWav,
+                                                 fileField: "file")
+        let mpBody = String(decoding: mpReq.httpBody ?? Data(), as: UTF8.self)
+        XCTAssertTrue(mpBody.contains("name=\"file\""))
+        XCTAssertTrue(mpBody.contains("Content-Type: audio/wav"))
 
         // 3. Structured HTTP error parsing
         let unknownModelErr = Data(#"{"error":{"code":"unknown_model","message":"Unknown model"}}"#.utf8)
@@ -628,6 +647,42 @@ final class AzureResourceDiscoveryTests: XCTestCase {
         XCTAssertEqual(report.failedCount, 0, "所有推荐能力桶均应实测通过")
         if let tr = report.translator {
             XCTAssertTrue(tr.ok, "自动发现的 Translator 端点应实测通过")
+        }
+    }
+
+    /// 全量逐一实测：对当前订阅发现的每一个可选项调用生产代码 `verifyBinding`（仅在 AIME_LIVE_AZ_SMOKE=1 时执行；不打印任何账号/订阅/资源名）。
+    func testLiveAzureCLIVerifyEveryDiscoveredOption() async throws {
+        guard ProcessInfo.processInfo.environment["AIME_LIVE_AZ_SMOKE"] == "1" else {
+            throw XCTSkip("仅在 AIME_LIVE_AZ_SMOKE=1 时执行全量逐一模型实测")
+        }
+        let status = await AzureResourceDiscovery.checkCLIStatus()
+        guard case .loggedIn(let current, _) = status else {
+            return XCTFail("Azure CLI 未登录或不可用")
+        }
+        let catalog = try await AzureResourceDiscovery.discover(subscriptionId: current.id)
+        for bucket in CapabilityBucket.allCases {
+            let opts = catalog.options(for: bucket)
+            var passed = 0
+            for (idx, opt) in opts.enumerated() {
+                let res = await AzureResourceDiscovery.verifyBinding(
+                    bucket: bucket,
+                    binding: opt.toBinding(),
+                    scope: .azure,
+                    subscription: current.id
+                )
+                if res.ok { passed += 1 }
+                print("LIVE_EVERY bucket=\(bucket.rawValue) #\(idx + 1)/\(opts.count) model=\(opt.model) wire=\(opt.wireFormat.rawValue) ok=\(res.ok) status=\(res.statusCode ?? -1) summary=\(res.summary)")
+            }
+            print("LIVE_EVERY_SUMMARY bucket=\(bucket.rawValue) passed=\(passed)/\(opts.count)")
+            XCTAssertGreaterThan(passed, 0, "\(bucket.rawValue) 至少应有一个选项实测通过")
+            // Speech streaming & Fast transcription (including whisper) must be 100% pass after deployment-scoped fix
+            if bucket == .speechStreaming || bucket == .fastTranscription {
+                XCTAssertEqual(passed, opts.count, "\(bucket.rawValue) 中所有发现选项均应 100% 实测通过")
+            }
+            // Vision (including grok-4.6 with 32x32 PNG) must be 100% pass
+            if bucket == .aiVision {
+                XCTAssertEqual(passed, opts.count, "aiVision 中所有发现选项（含 grok-4.6）均应 100% 实测通过")
+            }
         }
     }
 }

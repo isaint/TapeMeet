@@ -1586,9 +1586,9 @@ public enum AzureResourceDiscovery {
         return out
     }
 
-    /// 8×8 纯紫色合法 PNG（74 字节，经 zlib CRC 校验；用于真实多模态视觉探活，无需 AppKit/CoreGraphics）。
+    /// 32×32 纯紫色合法 PNG（99 字节，1024 像素满足 xAI Grok ≥512 像素下限，经 zlib CRC 校验；用于真实多模态视觉探活）。
     public static let tinyProbePNGBase64 =
-        "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGOIsliAFTEMLQkA0vtMgVLgObYAAAAASUVORK5CYII="
+        "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGOIslhAU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULACbzyD26A8gIAAAAAElFTkSuQmCC"
 
     /// 从 Azure / OpenAI / Anthropic HTTP 错误体中提取结构化错误码与人类可读建议。
     public static func parseHTTPError(status: Int, data: Data) -> (short: String, detail: String) {
@@ -1832,36 +1832,53 @@ public enum AzureResourceDiscovery {
             }
         }
 
-        // MAI Realtime / OpenAI Realtime 部署：验证数据面端点与 Entra 权限
-        guard var comps = URLComponents(string: base) else {
+        // MAI Realtime / OpenAI Realtime 部署：走与 RealtimeCaptioner 完全一致的真实地址与 session.update 握手
+        let rtHost = binding.realtimeHost
+        let rtPath = binding.wireFormat == .maiRealtime
+            ? "/mai/v1/realtime?intent=transcription"
+            : "/openai/v1/realtime?intent=transcription"
+        let rtRate = binding.wireFormat == .maiRealtime ? 16000 : 24000
+        guard !rtHost.isEmpty, let wsURL = URL(string: "wss://\(rtHost)\(rtPath)") else {
             return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "Realtime Endpoint 无效")
         }
-        comps.scheme = "wss"
-        if binding.wireFormat == .maiRealtime {
-            comps.path = "/openai/realtime"
-            comps.queryItems = [URLQueryItem(name: "api-version", value: "2025-04-01-preview"),
-                                URLQueryItem(name: "deployment", value: binding.model)]
-        } else {
-            comps.path = "/openai/realtime"
-            comps.queryItems = [URLQueryItem(name: "api-version", value: "2025-04-01-preview"),
-                                URLQueryItem(name: "intent", value: "transcription"),
-                                URLQueryItem(name: "deployment", value: binding.model)]
-        }
-        var wsReq = URLRequest(url: comps.url!)
+        var wsReq = URLRequest(url: wsURL)
         wsReq.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         let ws = probeSession.webSocketTask(with: wsReq)
         ws.resume()
         defer { ws.cancel(with: .normalClosure, reason: nil) }
         do {
-            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-                ws.sendPing { err in
-                    if let err { c.resume(throwing: err) } else { c.resume() }
-                }
+            _ = try await ws.receive() // session.created
+            let upd: [String: Any] = [
+                "type": "session.update",
+                "session": [
+                    "type": "transcription",
+                    "audio": ["input": [
+                        "format": ["type": "audio/pcm", "rate": rtRate],
+                        "transcription": ["model": binding.model, "language": "zh"],
+                        "turn_detection": NSNull()
+                    ]]
+                ]
+            ]
+            let updData = try JSONSerialization.data(withJSONObject: upd)
+            try await ws.send(.string(String(decoding: updData, as: UTF8.self)))
+            let replyMsg = try await ws.receive()
+            let replyData: Data
+            switch replyMsg {
+            case let .string(s): replyData = Data(s.utf8)
+            case let .data(d): replyData = d
+            @unknown default: replyData = Data()
             }
+            let ev = (try? JSONSerialization.jsonObject(with: replyData) as? [String: Any]) ?? [:]
             let secs = Date().timeIntervalSince(t0)
+            if (ev["type"] as? String) == "error" {
+                let errMsg = ((ev["error"] as? [String: Any])?["message"] as? String) ?? "session.update 失败"
+                return LiveProbeResult(ok: false, seconds: secs, summary: "会话拒绝", detail: errMsg)
+            }
             return LiveProbeResult(ok: true, statusCode: 101, seconds: secs,
                                    summary: String(format: "%.1fs", secs),
-                                   detail: "Realtime WebSocket 握手通过")
+                                   detail: binding.wireFormat == .maiRealtime
+                                       ? "MAI Realtime WebSocket (16kHz) 握手通过"
+                                       : "OpenAI Realtime WebSocket (24kHz) 握手通过")
         } catch {
             let secs = Date().timeIntervalSince(t0)
             let http = (ws.response as? HTTPURLResponse)?.statusCode
@@ -1903,10 +1920,10 @@ public enum AzureResourceDiscovery {
                 okLabel = "网关 Fast Transcription 正常"
             }
         } else if binding.wireFormat == .openaiAudio {
-            targetURL = URL(string: base + "/openai/v1/audio/transcriptions")
-            appendField("model", binding.model)
+            targetURL = PostTranscript.azureOpenAIAudioURL(endpoint: base, deployment: binding.model)
+            appendField("response_format", binding.model.lowercased().contains("diarize") ? "diarized_json" : "verbose_json")
             appendFile("file", filename: "probe.wav", mime: "audio/wav", content: wav)
-            okLabel = "Azure OpenAI Audio 转录正常"
+            okLabel = "Azure OpenAI Audio 部署转录正常"
         } else if binding.wireFormat == .fastTranscriptionStandard {
             targetURL = URL(string: base + "/speechtotext/transcriptions:transcribe?api-version=2024-11-15")
             appendField("definition", #"{"locales":["zh-CN"],"diarization":{"enabled":true}}"#)
