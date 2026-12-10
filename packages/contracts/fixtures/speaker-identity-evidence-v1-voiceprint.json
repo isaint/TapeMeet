@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "meeting_id": "11111111-1111-4111-8111-111111111111",
+  "evidence_id": "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5",
+  "speaker_tag": "speaker-1",
+  "person_id": "d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4",
+  "method": "voiceprint",
+  "confidence": 0.88,
+  "confirmed_by_human": true,
+  "observed_at": "2026-08-29T11:06:12+00:00",
+  "note": "Owner reviewed the proposed match and accepted it."
+}

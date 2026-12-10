@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "provider_id": "azure_speech",
+  "supports_realtime": true,
+  "supports_fast_transcription": true,
+  "supports_diarization": true,
+  "supports_speaker_identification": false,
+  "max_audio_duration_seconds": 7200,
+  "max_audio_bytes": 262144000,
+  "limits_verified": false
+}

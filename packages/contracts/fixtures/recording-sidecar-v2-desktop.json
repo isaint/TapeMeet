@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "title": "Weekly Product Sync",
+  "appName": "Microsoft Teams",
+  "startedAt": "2026-08-24T09:00:00Z",
+  "stoppedAt": "2026-08-24T09:42:18Z",
+  "participants": ["Aki Liu", "Jordan Smith"],
+  "micDelaySeconds": 0.123,
+  "noteRelativePath": "Meetings/2026-08-24 Weekly Product Sync.md",
+  "files": {
+    "mix": "20260824_090000_mix.flac",
+    "app": "20260824_090000_app.flac",
+    "mic": "20260824_090000_mic.flac"
+  }
+}

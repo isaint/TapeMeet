@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/live-caption-event-v1.schema.json",
+  "title": "AIMeetings LiveCaptionEvent v1",
+  "description": "An in-meeting realtime caption. A LiveCaptionEvent is provisional display text and is never the authoritative transcript; the authoritative transcript is produced only by the post-meeting fast transcription path (FinalTranscriptSegment v1). Captions carry a stable segment_id plus a monotonic revision so a partial may be superseded by a later partial and finally by the is_final revision for that segment. This schema deliberately has no field that can express a fallback to the fast path.",
+  "type": "object",
+  "required": [
+    "version",
+    "meeting_id",
+    "segment_id",
+    "revision",
+    "is_final",
+    "authority",
+    "source",
+    "provider_id",
+    "media_offset_ms",
+    "duration_ms",
+    "text",
+    "emitted_at"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "meeting_id": {
+      "type": "string",
+      "description": "The meeting this record belongs to. Two identity spaces mint values that are valid here and denote different things: the meeting-journal mints a random id per meeting, while the transcription queue derives one from the recording's content hash because a queue job has no meeting to point at. A producer MUST carry through the id of the meeting this record actually describes, and MUST NOT mint a fresh one to satisfy the pattern. Shape cannot detect a violation: both spaces produce ids matching this pattern, so validating a record says nothing about whether its meeting exists. UUIDv4 when randomly minted, UUIDv5 when derived deterministically. The journal admits v4 only, so an id that must also resolve there must both be v4 and originate from the journal's identity space -- reshaping a derived id into v4 form satisfies the pattern while still naming nothing in the journal.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "segment_id": {
+      "type": "string",
+      "description": "Stable identifier for one caption segment. Every partial and the final for that segment reuse this id. UUIDv4 when randomly minted, or UUIDv5 when derived deterministically from a stable name such as the job's content hash, so reruns republish identical ids.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "revision": {
+      "type": "integer",
+      "description": "Monotonically increasing revision within one segment_id. A higher revision supersedes every lower revision for the same segment.",
+      "minimum": 0
+    },
+    "is_final": {
+      "type": "boolean",
+      "description": "True for the last revision of this segment_id. A final supersedes all partials for that segment but remains provisional relative to the fast transcription path."
+    },
+    "authority": {
+      "const": "provisional",
+      "description": "Realtime output is temporary captions only. Consumers must not persist it as the transcript of record."
+    },
+    "source": {
+      "type": "string",
+      "description": "The realtime path that produced this caption. Fast transcription output can never be emitted as a LiveCaptionEvent.",
+      "enum": [
+        "azure_speech_realtime",
+        "azure_openai_realtime_audio",
+        "on_device_streaming"
+      ]
+    },
+    "provider_id": {
+      "type": "string",
+      "description": "Provider that produced the caption. Azure AI Speech, Azure OpenAI audio transcription and Azure OpenAI Realtime are distinct providers and are never conflated.",
+      "enum": [
+        "azure_speech",
+        "azure_openai_audio",
+        "azure_openai_realtime",
+        "on_device"
+      ]
+    },
+    "media_offset_ms": {
+      "type": "integer",
+      "description": "Offset from the start of the meeting media, in milliseconds.",
+      "minimum": 0
+    },
+    "duration_ms": {
+      "type": "integer",
+      "description": "Duration of the audio covered by this revision, in milliseconds.",
+      "minimum": 0
+    },
+    "channel_id": {
+      "type": "string",
+      "description": "Stable CaptionChannel v1 token for which side of the meeting produced this caption. This is never a localized display label; clients resolve `mic` and `app` into human-readable text at presentation time. Optional in v1 for additive compatibility with older realtime caption producers.",
+      "enum": ["mic", "app"]
+    },
+    "text": {
+      "type": "string",
+      "description": "Caption text for this revision. May be empty while a segment is still forming."
+    },
+    "emitted_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 timestamp with a UTC offset for when the provider emitted this revision."
+    },
+    "speaker_tag": {
+      "type": "string",
+      "description": "Session-local Azure diarization tag only. It is never a cross-meeting identity, never a person_id, and must not be reused to link speakers across meetings. Mapping a tag to a person requires SpeakerIdentityEvidence v1. A spaced 'Speaker 1' is a display label, not this field, and is rejected here as it already is by LiveCaptionEvent.sanitizedSpeakerTag and by control_api. The UUID exclusion below makes that structural: a person_id written into this field is invalid, not merely discouraged.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+      "not": {
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+      }
+    }
+  },
+  "additionalProperties": false
+}

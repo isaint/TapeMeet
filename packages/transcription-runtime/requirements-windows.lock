@@ -1,0 +1,27 @@
+# Python 3.12 / Windows runtime dependencies. Regenerate deliberately and verify
+# with pip download --require-hashes --only-binary=:all: for win_amd64.
+keyring==25.6.0 \
+    --hash=sha256:552a3f7af126ece7ed5c89753650eec89c7eaae8617d0aa4d9ad2b75111266bd
+jaraco.classes==3.4.0 \
+    --hash=sha256:f662826b6bed8cace05e7ff873ce0f9283b5c924470fe664fff1c2f00f581790
+jaraco.context==6.1.2 \
+    --hash=sha256:bf8150b79a2d5d91ae48629d8b427a8f7ba0e1097dd6202a9059f29a36379535
+jaraco.functools==4.6.0 \
+    --hash=sha256:99e3dc0060c5cbe8fcd1cdb36258e2a65ca40f1566b2033b12abb1bb44dd3c30
+more-itertools==11.1.0 \
+    --hash=sha256:4b65538ae22f6fed0ce4874efd317463a7489796a0939fa66824dd542125a192
+pywin32-ctypes==0.2.3 \
+    --hash=sha256:8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8
+# AES-256-GCM for the encrypted voice store. On macOS this comes from
+# CommonCrypto and no wheel is needed; Windows has no such system binding.
+cryptography==50.0.0 \
+    --hash=sha256:bd1c592e4d5974f0d08d4888e432157adba757c66da0246918e43677fafa2d30
+# cryptography imports _cffi_backend at import time, even for AES-GCM: without
+# cffi, `from cryptography...aead import AESGCM` raises ModuleNotFoundError.
+cffi==2.1.1 \
+    --hash=sha256:f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a
+# Declared by cffi's metadata but never imported on this path (verified: an
+# AES-256-GCM round trip succeeds with pycparser absent). Listed so the closure
+# is complete and `pip check` clean, as it already is for keyring's closure.
+pycparser==3.0 \
+    --hash=sha256:b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992

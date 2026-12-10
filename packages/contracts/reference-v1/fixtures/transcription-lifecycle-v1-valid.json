@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "meeting_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "observed_at": "2026-04-20T10:30:00Z",
+  "realtime": {
+    "pipeline": "realtime",
+    "session_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    "provider_id": "azure_speech_realtime",
+    "state": "failed",
+    "retry": {
+      "attempts": 3,
+      "max_attempts": 3,
+      "next_delay_ms": null,
+      "retry_categories": [
+        "network",
+        "timeout"
+      ]
+    },
+    "backpressure": {
+      "capacity_frames": 128,
+      "queued_frames": 0
+    },
+    "metrics": {
+      "first_caption_latency_ms": 420,
+      "final_caption_latency_ms": 980,
+      "reconnect_attempts": 3,
+      "reconnect_successes": 2,
+      "frames_accepted": 2400,
+      "frames_dropped": 7,
+      "token_refreshes": 1,
+      "turn_rollovers": 4
+    },
+    "last_error": {
+      "version": 1,
+      "error_id": "66666666-6666-4666-8666-666666666666",
+      "meeting_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "session_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "pipeline": "realtime",
+      "provider_id": "azure_speech_realtime",
+      "code": "connection_lost",
+      "category": "network",
+      "retryable": true,
+      "retry_after_ms": 1000,
+      "public_message": "Realtime transcription connection was lost.",
+      "occurred_at": "2026-04-20T10:00:05Z"
+    }
+  },
+  "fast": {
+    "pipeline": "fast",
+    "session_id": "77777777-7777-4777-8777-777777777777",
+    "provider_id": "azure_speech_fast",
+    "state": "completed",
+    "retry": {
+      "attempts": 1,
+      "max_attempts": 5,
+      "next_delay_ms": null,
+      "retry_categories": [
+        "rate_limited",
+        "upstream_5xx"
+      ]
+    },
+    "limits": {
+      "max_media_duration_ms": 7200000,
+      "max_media_bytes": 262144000
+    },
+    "metrics": {
+      "duration_ms": 1800000,
+      "successes": 1,
+      "failures": 0,
+      "retries_429": 1,
+      "retries_5xx": 0,
+      "timestamp_completeness": 1.0
+    },
+    "last_error": null
+  }
+}

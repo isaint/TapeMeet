@@ -1,0 +1,50 @@
+[
+  {
+    "version": 1,
+    "meeting_id": "11111111-1111-4111-8111-111111111111",
+    "segment_id": "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1",
+    "revision": 0,
+    "is_final": false,
+    "authority": "provisional",
+    "source": "azure_speech_realtime",
+    "provider_id": "azure_speech",
+    "media_offset_ms": 12000,
+    "duration_ms": 640,
+    "channel_id": "mic",
+    "text": "let's start with the",
+    "emitted_at": "2026-08-29T10:00:12+00:00",
+    "speaker_tag": "speaker-1"
+  },
+  {
+    "version": 1,
+    "meeting_id": "11111111-1111-4111-8111-111111111111",
+    "segment_id": "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1",
+    "revision": 1,
+    "is_final": false,
+    "authority": "provisional",
+    "source": "azure_speech_realtime",
+    "provider_id": "azure_speech",
+    "media_offset_ms": 12000,
+    "duration_ms": 1280,
+    "channel_id": "mic",
+    "text": "let's start with the roadmap",
+    "emitted_at": "2026-08-29T10:00:13+00:00",
+    "speaker_tag": "speaker-1"
+  },
+  {
+    "version": 1,
+    "meeting_id": "11111111-1111-4111-8111-111111111111",
+    "segment_id": "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1",
+    "revision": 2,
+    "is_final": true,
+    "authority": "provisional",
+    "source": "azure_speech_realtime",
+    "provider_id": "azure_speech",
+    "media_offset_ms": 12000,
+    "duration_ms": 1920,
+    "channel_id": "mic",
+    "text": "Let's start with the roadmap review.",
+    "emitted_at": "2026-08-29T10:00:14+00:00",
+    "speaker_tag": "speaker-1"
+  }
+]

@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AIMeetings.Captions\AIMeetings.Captions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\..\..\packages\contracts\reference-v1\fixtures\provider-capabilities-v1-*.json"
+             Link="ContractFixtures\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\..\packages\contracts\reference-v1\fixtures\live-caption-events-v1-valid.json"
+             Link="ContractFixtures\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\..\packages\contracts\reference-v1\fixtures\final-transcript-segment-v1-valid.json"
+             Link="ContractFixtures\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\..\packages\contracts\reference-v1\fixtures\speaker-identity-evidence-v1-valid.json"
+             Link="ContractFixtures\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\..\packages\contracts\reference-v1\fixtures\transcription-error-v1-valid.json"
+             Link="ContractFixtures\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\..\packages\contracts\reference-v1\fixtures\transcription-lifecycle-v1-valid.json"
+             Link="ContractFixtures\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\..\packages\contracts\reference-v1\fixtures\meeting-context-event-v1-valid.json"
+             Link="ContractFixtures\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

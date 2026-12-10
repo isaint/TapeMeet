@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/meeting-context-event-v1.schema.json",
+  "title": "AIMeetings MeetingContextEvent v1",
+  "description": "User or meeting context anchored to the media timeline, so a note, decision or participant change can be replayed against captions and against the authoritative transcript alike. Context is independent of the transcription path and never carries transcript authority.",
+  "type": "object",
+  "required": [
+    "version",
+    "meeting_id",
+    "context_id",
+    "media_offset_ms",
+    "kind",
+    "payload",
+    "created_at"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "meeting_id": {
+      "type": "string",
+      "description": "The meeting this record belongs to. Two identity spaces mint values that are valid here and denote different things: the meeting-journal mints a random id per meeting, while the transcription queue derives one from the recording's content hash because a queue job has no meeting to point at. A producer MUST carry through the id of the meeting this record actually describes, and MUST NOT mint a fresh one to satisfy the pattern. Shape cannot detect a violation: both spaces produce ids matching this pattern, so validating a record says nothing about whether its meeting exists. UUIDv4 when randomly minted, UUIDv5 when derived deterministically. The journal admits v4 only, so an id that must also resolve there must both be v4 and originate from the journal's identity space -- reshaping a derived id into v4 form satisfies the pattern while still naming nothing in the journal.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "context_id": {
+      "type": "string",
+      "description": "Identifier for this context entry. UUIDv4 when randomly minted, or UUIDv5 when derived deterministically from a stable name.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "media_offset_ms": {
+      "type": "integer",
+      "description": "Offset from the start of the meeting media, in milliseconds.",
+      "minimum": 0
+    },
+    "range_start_ms": {
+      "type": "integer",
+      "description": "Optional inclusive start of a highlighted media range. It must be paired with range_end_ms; runtime validation also requires end >= start.",
+      "minimum": 0
+    },
+    "range_end_ms": {
+      "type": "integer",
+      "description": "Optional end of a highlighted media range. It must be paired with range_start_ms and be greater than or equal to it.",
+      "minimum": 0
+    },
+    "kind": {
+      "type": "string",
+      "description": "What kind of context this is.",
+      "enum": [
+        "quick_note",
+        "decision",
+        "action_item",
+        "question",
+        "highlight",
+        "participant_change",
+        "ocr_note"
+      ]
+    },
+    "payload": {
+      "type": "object",
+      "description": "Kind-specific body. Consumers must ignore unknown members rather than guess."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 timestamp with a UTC offset for when the context was captured."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["range_start_ms"]
+      },
+      "then": {
+        "required": ["range_end_ms"]
+      }
+    },
+    {
+      "if": {
+        "required": ["range_end_ms"]
+      },
+      "then": {
+        "required": ["range_start_ms"]
+      }
+    }
+  ],
+  "additionalProperties": false
+}

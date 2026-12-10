@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/speaker-identity-evidence-v1.schema.json",
+  "title": "AIMeetings SpeakerIdentityEvidence v1",
+  "description": "Evidence linking a session-local speaker_tag to a person_id. Evidence is an accumulating claim, not a fact: diarization alone can never produce a confirmed identity, because Azure diarization tags are session-local and carry no cross-meeting identity. Only voiceprint or manual evidence that a human has confirmed may set confirmed_by_human to true.",
+  "type": "object",
+  "required": [
+    "version",
+    "meeting_id",
+    "evidence_id",
+    "speaker_tag",
+    "person_id",
+    "method",
+    "confidence",
+    "confirmed_by_human",
+    "observed_at"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "meeting_id": {
+      "type": "string",
+      "description": "The meeting this record belongs to. Two identity spaces mint values that are valid here and denote different things: the meeting-journal mints a random id per meeting, while the transcription queue derives one from the recording's content hash because a queue job has no meeting to point at. A producer MUST carry through the id of the meeting this record actually describes, and MUST NOT mint a fresh one to satisfy the pattern. Shape cannot detect a violation: both spaces produce ids matching this pattern, so validating a record says nothing about whether its meeting exists. UUIDv4 when randomly minted, UUIDv5 when derived deterministically. The journal admits v4 only, so an id that must also resolve there must both be v4 and originate from the journal's identity space -- reshaping a derived id into v4 form satisfies the pattern while still naming nothing in the journal.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "evidence_id": {
+      "type": "string",
+      "description": "Identifier for this piece of evidence. UUIDv4 when randomly minted, or UUIDv5 when derived deterministically from a stable name.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "speaker_tag": {
+      "type": "string",
+      "description": "The session-local diarization tag this evidence is about. Valid only within the meeting identified by meeting_id. A spaced 'Speaker 1' is a display label, not this field, and is rejected here as it already is by LiveCaptionEvent.sanitizedSpeakerTag and by control_api. The UUID exclusion below makes that structural: a person_id written into this field is invalid, not merely discouraged.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+      "not": {
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+      }
+    },
+    "person_id": {
+      "type": "string",
+      "description": "The durable person this evidence proposes. A proposal is not an identity until confirmed_by_human is true.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "method": {
+      "type": "string",
+      "description": "How the link was proposed. diarization is session-local clustering only and is never sufficient on its own.",
+      "enum": [
+        "diarization",
+        "voiceprint",
+        "manual"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "description": "Confidence in [0, 1] for this single piece of evidence.",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "confirmed_by_human": {
+      "type": "boolean",
+      "description": "True only when a human explicitly confirmed the link. Diarization evidence must always be false."
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 timestamp with a UTC offset for when this evidence was observed."
+    },
+    "note": {
+      "type": "string",
+      "description": "Optional human-readable provenance note."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "diarization"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "confirmed_by_human": {
+            "const": false
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

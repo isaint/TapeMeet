@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <!-- apps/windows/src/../../../VERSION is the repository-wide release source. -->
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\..\VERSION').Trim())</Version>
+
+    <!-- Every project here targets net9.0-windows, and half of them reference
+         WindowsForms. Without this the WindowsDesktop targeting packs are only
+         resolvable on Windows, so the solution cannot even be compiled anywhere
+         else — which is how a rename or a broken ProjectReference gets to sit
+         unnoticed until someone opens Visual Studio. It was already set on four
+         of the eight projects and missing from the other four; owning it here
+         removes the drift. The property is inert on Windows: it only controls
+         whether the packs may be restored off-Windows. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+</Project>

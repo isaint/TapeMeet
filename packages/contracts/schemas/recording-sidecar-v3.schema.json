@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/recording-sidecar-v3.schema.json",
+  "title": "AIMeetings RecordingSidecar v3",
+  "type": "object",
+  "required": [
+    "version",
+    "title",
+    "appName",
+    "startedAt",
+    "stoppedAt",
+    "participants",
+    "micDelaySeconds",
+    "files"
+  ],
+  "properties": {
+    "version": {
+      "const": 3
+    },
+    "title": {
+      "type": ["string", "null"]
+    },
+    "appName": {
+      "type": ["string", "null"]
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "stoppedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "participants": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "calendarEvent": {
+      "type": "object",
+      "required": ["title", "startAt", "endAt", "participants"],
+      "properties": {
+        "eventIdentifier": {
+          "type": ["string", "null"]
+        },
+        "title": {
+          "type": "string"
+        },
+        "startAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["isOrganizer", "isCurrentUser"],
+            "properties": {
+              "name": {
+                "type": ["string", "null"]
+              },
+              "email": {
+                "type": ["string", "null"]
+              },
+              "isOrganizer": {
+                "type": "boolean"
+              },
+              "isCurrentUser": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "micDelaySeconds": {
+      "type": "number"
+    },
+    "meetingId": {
+      "description": "The live meeting journal this recording was captured for. Additive within v3: absent for imports and for anything recorded before the recorder wrote it, which is why it is not required. Present, it is what lets a finished transcription land in the meeting's own timeline instead of under an id derived from the audio hash.",
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "noteRelativePath": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(?:/|$)).+$"
+    },
+    "files": {
+      "type": "object",
+      "required": ["mix"],
+      "anyOf": [
+        {
+          "properties": {
+            "mix": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "required": ["app"],
+          "properties": {
+            "app": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "required": ["mic"],
+          "properties": {
+            "mic": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "properties": {
+        "mix": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$"
+        },
+        "app": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$"
+        },
+        "mic": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

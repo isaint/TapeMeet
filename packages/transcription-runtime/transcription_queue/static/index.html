@@ -1,0 +1,1940 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'">
+<title>AIMeetings 管理面板</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #262626;
+    --bg-elevated: #303030;
+    --bg-soft: #2a2a2a;
+    --border: #3d3d3d;
+    --text: #f2f2f7;
+    --text-muted: #98989d;
+    --accent: #0a84ff;
+    --accent-soft: rgba(10, 132, 255, 0.14);
+    --ok: #30d158;
+    --warn: #ff9f0a;
+    --danger: #ff453a;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+    --shadow-raised: 0 6px 18px rgba(0, 0, 0, 0.3);
+    --radius-card: 10px;
+    --radius-control: 6px;
+    --nav-height: 30px;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #f2f2f2;
+      --bg-elevated: #ffffff;
+      --bg-soft: #f7f7f7;
+      --border: #dcdcdc;
+      --text: #1d1d1f;
+      --text-muted: #6e6e73;
+      --accent: #007aff;
+      --accent-soft: rgba(0, 122, 255, 0.10);
+      --ok: #248a3d;
+      --warn: #9f6000;
+      --danger: #b42318;
+      --shadow: 0 1px 2px rgba(9, 30, 66, 0.08);
+      --shadow-raised: 0 6px 18px rgba(9, 30, 66, 0.12);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+  button, input, select {
+    font: inherit;
+    color: inherit;
+  }
+
+  .shell {
+    width: min(1380px, 100%);
+    margin: 0 auto;
+    padding: 20px;
+  }
+  .app-header {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .brand-logo {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--accent), #53d6ff);
+    box-shadow: none;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    flex: none;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.2;
+    font-weight: 600;
+  }
+  .brand p {
+    margin: 2px 0 0;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+  .connection {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 4px 11px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #fff;
+    font-weight: 600;
+  }
+  .btn.danger:hover { border-color: var(--danger); color: var(--danger); }
+  .btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+
+  .conn-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 6px 11px;
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+  .conn-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--text-muted);
+  }
+  .conn-ok .conn-dot { background: var(--ok); }
+  .conn-stream .conn-dot { background: var(--accent); box-shadow: 0 0 0 0 var(--accent-soft); animation: pulse 1.3s infinite; }
+  .conn-warn .conn-dot { background: var(--warn); }
+  .conn-error .conn-dot { background: var(--danger); }
+
+  /* macOS-style segmented control: one inset track with a floating pill for
+     the active tab, rather than hairline-divided cells. */
+  .segmented {
+    display: inline-flex;
+    align-items: stretch;
+    gap: 2px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 2px;
+    margin-bottom: 14px;
+    background: var(--bg-soft);
+  }
+  .segmented button {
+    height: var(--nav-height);
+    padding: 0 14px;
+    font-size: 12px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .segmented button:hover { color: var(--text); }
+  .segmented button.active {
+    background: var(--bg-elevated);
+    color: var(--text);
+    font-weight: 610;
+    box-shadow: var(--shadow);
+  }
+
+  .panel {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow);
+    padding: 16px;
+    display: none;
+    animation: fadein 0.2s ease;
+  }
+  .panel.active { display: block; }
+  main h3 {
+    margin: 14px 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .panel-head {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .panel-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 640;
+    letter-spacing: -0.01em;
+  }
+  .panel-head p {
+    margin: 2px 0 0;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+
+  .ovr {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ovr-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--bg-soft);
+    padding: 12px 14px;
+  }
+  .ovr-name {
+    font-size: 12px;
+    font-weight: 600;
+    min-width: 64px;
+  }
+  .ovr-stats {
+    display: flex;
+    gap: 22px;
+    flex: 1;
+    flex-wrap: wrap;
+  }
+  /* Number over label, so the counts scan as a row of metrics instead of a
+     run-on sentence of "3等待 1处理中". */
+  .ovr-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.25;
+  }
+  .ovr-stat b {
+    font-size: 19px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+  .ovr-stat:not(.run):not(.ok):not(.bad) b { color: var(--text-muted); }
+  .ovr-stat.run b { color: var(--accent); }
+  .ovr-stat.ok b { color: var(--ok, #34c759); }
+  .ovr-stat.bad b { color: var(--danger, #ff3b30); }
+
+  /* Library toolbar: search owns the row, the two filters shrink to their
+     content so the query field stays the obvious primary control. */
+  .lib-toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .lib-toolbar .lib-search {
+    flex: 1 1 220px;
+    min-width: 180px;
+    position: relative;
+  }
+  .lib-toolbar .lib-search input { padding-left: 28px; }
+  .lib-toolbar .lib-search::before {
+    content: "";
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    margin-top: -6px;
+    border: 1.5px solid var(--text-muted);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .lib-toolbar .lib-search::after {
+    content: "";
+    position: absolute;
+    left: 18px;
+    top: 50%;
+    width: 5px;
+    height: 1.5px;
+    margin-top: 2px;
+    background: var(--text-muted);
+    transform: rotate(45deg);
+    pointer-events: none;
+  }
+  .lib-toolbar select { width: auto; flex: none; min-width: 120px; }
+  .lib-toolbar .btn { flex: none; }
+
+  .lib {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
+    gap: 12px;
+  }
+  .lib-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--bg-soft);
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  }
+  .lib-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    box-shadow: var(--shadow-raised);
+    transform: translateY(-1px);
+  }
+  /* The action row only earns its space once the pointer is on the card, so a
+     wall of cards reads as content rather than as a wall of buttons. */
+  .lib-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    opacity: 0.55;
+    transition: opacity 0.15s ease;
+  }
+  .lib-card:hover .lib-actions,
+  .lib-card:focus-within .lib-actions { opacity: 1; }
+  /* Without a hover-capable pointer the dimmed state would never resolve,
+     so keep the actions at full strength there. */
+  @media (hover: none) {
+    .lib-actions { opacity: 1; }
+  }
+
+  .lib-title {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
+  }
+  .lib-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .lib-stages {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11px;
+  }
+  .lib-stage {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 9px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .lib-stage::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.7;
+    flex: none;
+  }
+  .lib-stage.run {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .lib-stage.run::before { animation: pulse 1.2s infinite; opacity: 1; }
+  .lib-stage.ok {
+    border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+    background: color-mix(in srgb, var(--ok) 14%, transparent);
+    color: var(--ok);
+  }
+  .lib-stage.bad {
+    border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+    background: color-mix(in srgb, var(--danger) 15%, transparent);
+    color: var(--danger);
+  }
+  /* Tags are user-authored metadata, not pipeline state — square them off and
+     drop the status dot so they never read as another stage chip. */
+  .lib-tag {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--bg-elevated);
+    padding: 2px 8px;
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .table-wrap {
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    min-width: 880px;
+  }
+  th, td {
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+    font-size: 12px;
+    text-align: left;
+    vertical-align: middle;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--bg-soft); }
+  th {
+    color: var(--text-muted);
+    font-weight: 620;
+    font-size: 11px;
+    white-space: nowrap;
+    position: sticky;
+    top: 0;
+    background: var(--bg-elevated);
+    z-index: 1;
+  }
+  td.code { font-family: var(--mono); font-size: 11px; }
+  td.err {
+    color: var(--danger);
+    max-width: 360px;
+    overflow-wrap: anywhere;
+  }
+  .actions { white-space: nowrap; }
+  .empty {
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-card);
+    background: var(--bg-soft);
+    display: grid;
+    place-items: center;
+    min-height: 220px;
+    text-align: center;
+    padding: 18px;
+    color: var(--text-muted);
+  }
+  .empty svg { display: block; margin: 0 auto 10px; opacity: 0.9; }
+
+  .state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 2px 10px;
+    border: 1px solid transparent;
+    font-size: 11px;
+    line-height: 1.4;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .state::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .state.pending, .state.retry {
+    color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 16%, transparent);
+    border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  }
+  .state.processing, .state.leased {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .state.processing::before, .state.leased::before {
+    animation: pulse 1.2s infinite;
+  }
+  .state.published {
+    color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 16%, transparent);
+    border-color: color-mix(in srgb, var(--ok) 34%, transparent);
+  }
+  .state.failed, .state.dead {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 18%, transparent);
+    border-color: color-mix(in srgb, var(--danger) 36%, transparent);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 10px 16px;
+  }
+  fieldset {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-soft);
+    margin: 0 0 14px;
+    padding: 12px;
+  }
+  legend {
+    padding: 0 6px;
+    font-weight: 640;
+    font-size: 12px;
+    color: var(--text);
+  }
+  label {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+  input, select {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--bg-elevated);
+    padding: 5px 9px;
+    font-size: 12px;
+    outline: none;
+  }
+  input:focus, select:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .muted { color: var(--text-muted); font-size: 11px; }
+  .keyok { color: var(--ok); font-weight: 600; }
+  .keymiss { color: var(--danger); font-weight: 600; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    vertical-align: middle;
+  }
+  .badge.custom { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+  /* 可筛选模型下拉 */
+  .combo { position: relative; }
+  .combo-list {
+    position: absolute;
+    top: calc(100% + 3px);
+    left: 0;
+    right: 0;
+    z-index: 60;
+    max-height: 220px;
+    overflow-y: auto;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  }
+  .combo-item {
+    padding: 5px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .combo-item:hover, .combo-item.sel { background: var(--accent-soft); }
+  .combo-item b { color: var(--accent); font-weight: 600; }
+  .combo-empty { padding: 6px 9px; font-size: 11px; color: var(--text-muted); }
+  .combo-src {
+    padding: 4px 9px;
+    font-size: 10px;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    background: var(--bg-elevated);
+  }
+
+  .toast-wrap {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 1100;
+    display: grid;
+    gap: 8px;
+    width: min(360px, calc(100vw - 24px));
+  }
+  .toast {
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    background: var(--bg-elevated);
+    padding: 10px 12px;
+    box-shadow: var(--shadow);
+    animation: slidein 0.18s ease;
+    overflow-wrap: anywhere;
+  }
+  .toast.ok { border-color: var(--ok); }
+  .toast.warn { border-color: var(--warn); }
+  .toast.error, .toast.bad { border-color: var(--danger); }
+
+  dialog {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-elevated);
+    color: var(--text);
+    width: min(900px, 94vw);
+    max-height: 84vh;
+    box-shadow: var(--shadow);
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+  .viewer-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 11px;
+    line-height: 1.55;
+    max-height: 56vh;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    background: var(--bg-soft);
+    font-family: var(--mono);
+  }
+  .confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  @media (max-width: 860px) {
+    .shell { padding: 12px; }
+    .app-header { flex-direction: column; align-items: stretch; }
+    .connection { justify-content: flex-start; }
+    .segmented {
+      width: 100%;
+      overflow: auto;
+      white-space: nowrap;
+      display: block;
+      border-radius: 10px;
+      padding: 3px;
+    }
+    .segmented button {
+      border: none;
+      border-radius: 8px;
+      display: inline-block;
+      margin-right: 3px;
+    }
+    .lib-toolbar .lib-search { flex: 1 1 100%; }
+    .lib-toolbar select { flex: 1 1 140px; min-width: 0; }
+    .lib-toolbar .btn { flex: 1 1 auto; justify-content: center; }
+    .table-wrap { border: none; overflow: visible; }
+    table, thead, tbody, tr, th, td {
+      display: block;
+      width: 100%;
+      min-width: 0;
+    }
+    thead { display: none; }
+    tbody { display: grid; gap: 10px; }
+    tr {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg-soft);
+      padding: 8px 10px;
+    }
+    td {
+      border: none;
+      padding: 4px 0;
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      justify-content: space-between;
+    }
+    td::before {
+      content: attr(data-label);
+      color: var(--text-muted);
+      min-width: 64px;
+      font-size: 11px;
+      font-weight: 600;
+      flex: none;
+    }
+    td .state { margin-left: auto; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 0.38; }
+    50% { opacity: 1; }
+  }
+  @keyframes slidein {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes fadein {
+    from { opacity: 0.78; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Embedded: drop the brand header (window chrome already names the app),
+     tighten paddings so type scale matches the native Settings form. */
+  html.embedded .app-header { display: none; }
+  html.embedded .shell { padding: 14px 16px; }
+  /* Embedded: the WKWebView already sits inside a bordered native pane, so the
+     panel drops its own card chrome instead of drawing a box inside a box. */
+  html.embedded .panel {
+    padding: 0;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+  }
+  html.embedded .segmented { background: transparent; border-color: transparent; padding: 0 0 2px; }
+  html.embedded body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-logo">AI</div>
+      <div>
+        <h1>AIMeetings</h1>
+        <p>录音 · 转录 · 摘要 管理面板</p>
+      </div>
+    </div>
+    <div class="connection">
+      <div id="connBadge" class="conn-pill"><span class="conn-dot"></span><span id="connState">未连接</span></div>
+    </div>
+  </header>
+
+  <nav class="segmented" aria-label="主导航">
+    <button data-tab="library" class="active">录音库</button>
+    <button data-tab="overview">概览</button>
+    <button data-tab="jobs">转录任务</button>
+    <button data-tab="drafts">AI 摘要</button>
+  </nav>
+
+  <main>
+    <section id="tab-library" class="panel active">
+      <div class="panel-head">
+        <div>
+          <h2>录音库</h2>
+          <p>按会议聚合：Capture 采集 → Extract 转录 → Utilize 纪要</p>
+        </div>
+        <button class="btn" id="refreshLibrary">刷新</button>
+      </div>
+      <div class="lib-toolbar">
+        <div class="lib-search"><input id="librarySearch" placeholder="搜索会议名，或回车全文搜索内容" autocomplete="off"></div>
+        <button class="btn" id="libraryFullText">全文搜索</button>
+        <select id="libraryTagFilter">
+          <option value="">全部标签</option>
+        </select>
+        <select id="libraryStageFilter">
+          <option value="">全部阶段</option>
+          <option value="extract">Extract 转录中</option>
+          <option value="utilize">Utilize 生成纪要</option>
+          <option value="ready">已完成</option>
+          <option value="failed">需要处理</option>
+        </select>
+      </div>
+      <div id="libraryEmpty" class="empty" hidden></div>
+      <div id="libraryCards" class="lib"></div>
+    </section>
+
+    <section id="tab-overview" class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>运行概览</h2>
+          <p>实时显示队列状态与处理分布</p>
+        </div>
+        <button class="btn" id="refreshOverview">刷新</button>
+      </div>
+      <div class="ovr" id="overviewRows"></div>
+    </section>
+
+    <section id="tab-jobs" class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>转录任务</h2>
+          <p>查看转录任务状态，支持重试、删除与内容查看</p>
+        </div>
+        <button class="btn" id="refreshJobs">刷新</button>
+      </div>
+      <div class="grid" style="margin-bottom:10px">
+        <div><input id="jobSearch" placeholder="按笔记名 / ID 搜索" autocomplete="off"></div>
+        <div><select id="jobStateFilter">
+          <option value="">全部状态</option>
+          <option value="pending">等待</option>
+          <option value="processing">处理中</option>
+          <option value="published">已发布</option>
+          <option value="failed">失败</option>
+        </select></div>
+      </div>
+      <div id="jobsEmpty" class="empty" hidden></div>
+      <div class="table-wrap" id="jobsWrap">
+        <table><thead><tr>
+          <th>ID</th><th>笔记</th><th>类型</th><th>状态</th><th>尝试</th><th>更新时间</th><th>错误</th><th>操作</th>
+        </tr></thead><tbody id="jobRows"></tbody></table>
+      </div>
+    </section>
+
+    <section id="tab-drafts" class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>AI 摘要任务</h2>
+          <p>查看摘要生成任务，支持重试、删除与内容查看</p>
+        </div>
+        <button class="btn" id="refreshDrafts">刷新</button>
+      </div>
+      <div id="draftsEmpty" class="empty" hidden></div>
+      <div class="table-wrap" id="draftsWrap">
+        <table><thead><tr>
+          <th>ID</th><th>笔记</th><th>模版</th><th>状态</th><th>尝试</th><th>更新时间</th><th>错误</th><th>操作</th>
+        </tr></thead><tbody id="draftRows"></tbody></table>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<dialog id="viewer">
+  <h3 id="viewerTitle"></h3>
+  <div class="viewer-body" id="viewerBody"></div>
+  <div class="confirm-actions"><button class="btn" id="viewerClose">关闭</button></div>
+</dialog>
+
+<dialog id="askDialog">
+  <h3 id="askTitle">向 AI 提问</h3>
+  <p class="muted">基于这场会议的转录稿回答，不会写入笔记。</p>
+  <div><input id="askQuestion" placeholder="例如：有哪些待办？" autocomplete="off"></div>
+  <div class="viewer-body" id="askAnswer" hidden></div>
+  <div class="confirm-actions">
+    <button class="btn" id="askClose">关闭</button>
+    <button class="btn" id="askSend">提问</button>
+  </div>
+</dialog>
+
+<dialog id="tagDialog">
+  <h3 id="tagTitle">编辑标签</h3>
+  <p class="muted">用逗号分隔；标签写入会议笔记的 frontmatter，Obsidian 可直接检索。</p>
+  <div><input id="tagInput" placeholder="例如：客户沟通, roadmap" autocomplete="off"></div>
+  <div class="confirm-actions">
+    <button class="btn" id="tagCancel">取消</button>
+    <button class="btn" id="tagSave">保存</button>
+  </div>
+</dialog>
+
+<dialog id="speakerDialog">
+  <h3 id="speakerTitle">说话人映射</h3>
+  <p class="muted" id="speakerHint">将匿名的 Speaker N 映射到人员库中的真人；应用后正文说话人会替换为 <code>[[真名]]</code> 链接（仅替换已选中的）。</p>
+  <div id="speakerBody"></div>
+  <div class="confirm-actions">
+    <button class="btn" id="speakerCancel">取消</button>
+    <button class="btn" id="speakerApply">应用映射</button>
+  </div>
+</dialog>
+
+<dialog id="retemplateDialog">
+  <h3 id="retemplateTitle">重新生成纪要</h3>
+  <p class="muted">可保留当前模版重新汇总最新名册、速记和截图 OCR；也可更换模版。不会重新转录。</p>
+  <label>模版</label>
+  <select id="retemplatePicker"></select>
+  <p class="muted" id="retemplateSections"></p>
+  <div class="confirm-actions">
+    <button class="btn" id="retemplateCancel">取消</button>
+    <button class="btn" id="retemplateApply">重新生成</button>
+  </div>
+</dialog>
+
+<dialog id="confirmDialog">
+  <h3 id="confirmTitle">确认操作</h3>
+  <p id="confirmText"></p>
+  <div class="confirm-actions">
+    <button class="btn" id="confirmCancel">取消</button>
+    <button class="btn danger" id="confirmOk">确认</button>
+  </div>
+</dialog>
+
+<div id="toasts" class="toast-wrap" aria-live="polite" aria-atomic="true"></div>
+
+<script>
+"use strict";
+
+// Embedded mode: the native app's WKWebView injects `window.__embedded = true`
+// at document start (same user script that seeds the API token), so the panel
+// hides its token-entry UI and enables native-driven hash navigation. In a
+// plain browser this is falsy and every behaviour below matches the original.
+const EMBEDDED = window.__embedded === true;
+if (EMBEDDED) {
+  document.documentElement.classList.add("embedded");
+}
+
+// Native action bridge. In the embedded WKWebView these route to the macOS app
+// (window.webkit.messageHandlers.native); in a plain browser they fall back to
+// ordinary web behaviour (external links open a tab; Obsidian/Finder reveals
+// are native-only and no-op). Exposed as window.native so any current or future
+// panel affordance can call it without re-checking EMBEDDED.
+function nativePost(payload) {
+  if (EMBEDDED && window.webkit && window.webkit.messageHandlers
+      && window.webkit.messageHandlers.native) {
+    window.webkit.messageHandlers.native.postMessage(payload);
+    return true;
+  }
+  return false;
+}
+window.native = {
+  openInObsidian: function (noteRelativePath) {
+    return nativePost({ action: "openInObsidian", noteRelativePath: noteRelativePath });
+  },
+  revealInFinder: function (path) {
+    return nativePost({ action: "revealInFinder", path: path });
+  },
+  openExternal: function (url) {
+    if (nativePost({ action: "openExternal", url: url })) { return true; }
+    window.open(url, "_blank", "noopener");
+    return false;
+  },
+  exportDiagnostics: function () {
+    return nativePost({ action: "exportDiagnostics" });
+  },
+  saveTextFile: function (suggestedName, content) {
+    if (nativePost({ action: "saveTextFile", suggestedName: suggestedName, content: content })) {
+      return true;
+    }
+    const blob = new Blob([content || ""], { type: "text/plain;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = suggestedName || "AIMeetings.srt";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
+    return true;
+  },
+};
+
+let token = localStorage.getItem("queueToken") || "";
+let pollTimer = null;
+let eventSource = null;
+let streamRetryMs = 2000;
+let refreshPending = false;
+let confirmResolver = null;
+
+function esc(value) {
+  const div = document.createElement("div");
+  div.textContent = value == null ? "" : String(value);
+  return div.innerHTML;
+}
+
+function shortTime(value) {
+  return value ? esc(String(value).replace("T", " ").slice(0, 19)) : "";
+}
+
+function toast(message, tone) {
+  const wrap = document.getElementById("toasts");
+  const item = document.createElement("div");
+  item.className = "toast " + (tone || "ok");
+  item.textContent = message;
+  wrap.appendChild(item);
+  setTimeout(() => item.remove(), 4200);
+}
+
+function setConnState(text, cls) {
+  document.getElementById("connState").textContent = text;
+  const badge = document.getElementById("connBadge");
+  badge.classList.remove("conn-ok", "conn-stream", "conn-warn", "conn-error");
+  if (cls) { badge.classList.add(cls); }
+}
+
+const STATE_LABELS = {
+  pending: "等待中", retry: "待重试", processing: "处理中", leased: "处理中",
+  published: "已发布", failed: "失败", dead: "失败", unknown: "未知",
+};
+
+function stateLabel(state) {
+  return STATE_LABELS[state] || state;
+}
+
+function stateBadge(state) {
+  const normalized = state || "unknown";
+  return '<span class="state ' + esc(normalized) + '">' + esc(stateLabel(normalized)) + "</span>";
+}
+
+function emptyStateHtml(title, hint) {
+  return '<div><svg width="86" height="56" viewBox="0 0 86 56" fill="none" aria-hidden="true">'
+    + '<rect x="8" y="8" width="70" height="40" rx="10" stroke="currentColor" opacity="0.5"/>'
+    + '<path d="M23 30h40M23 22h22M23 38h16" stroke="currentColor" opacity="0.5"/>'
+    + "</svg><strong>" + esc(title) + "</strong><br><span>" + esc(hint) + "</span></div>";
+}
+
+async function askConfirm(title, message) {
+  const dialog = document.getElementById("confirmDialog");
+  document.getElementById("confirmTitle").textContent = title;
+  document.getElementById("confirmText").textContent = message;
+  dialog.showModal();
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
+  });
+}
+
+document.getElementById("confirmCancel").addEventListener("click", () => {
+  document.getElementById("confirmDialog").close();
+  if (confirmResolver) { confirmResolver(false); confirmResolver = null; }
+});
+document.getElementById("confirmOk").addEventListener("click", () => {
+  document.getElementById("confirmDialog").close();
+  if (confirmResolver) { confirmResolver(true); confirmResolver = null; }
+});
+document.getElementById("viewerClose").addEventListener("click", () => {
+  document.getElementById("viewer").close();
+});
+
+// Ask AI: a stateless single question against one published transcript.
+let askJobId = null;
+
+function openAskDialog(jobId, title) {
+  askJobId = jobId;
+  document.getElementById("askTitle").textContent = "向 AI 提问 · " + (title || "");
+  document.getElementById("askQuestion").value = "";
+  const answer = document.getElementById("askAnswer");
+  answer.textContent = "";
+  answer.hidden = true;
+  document.getElementById("askDialog").showModal();
+}
+
+async function sendAsk() {
+  const question = (document.getElementById("askQuestion").value || "").trim();
+  if (!askJobId || !question) { return; }
+  const answer = document.getElementById("askAnswer");
+  answer.hidden = false;
+  answer.textContent = "思考中…";
+  const { status, body } = await api("POST", "/v1/jobs/" + askJobId + "/ask", { question });
+  answer.textContent = status === 200
+    ? body.answer
+    : "提问失败: " + (body.detail || body.error || status);
+}
+
+document.getElementById("askClose").addEventListener("click", () => {
+  document.getElementById("askDialog").close();
+});
+document.getElementById("askSend").addEventListener("click", () => {
+  sendAsk().catch(() => {});
+});
+document.getElementById("askQuestion").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { sendAsk().catch(() => {}); }
+});
+
+async function api(method, path, body) {
+  const options = { method, headers: { Authorization: "Bearer " + token } };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  let payload = {};
+  try { payload = await response.json(); } catch (e) { payload = {}; }
+  if (response.status === 401) {
+    setConnState("Token 无效", "conn-error");
+    throw new Error("unauthorized");
+  }
+  return { status: response.status, body: payload };
+}
+
+function renderOverviewFromSnapshot(snapshot) {
+  // Four buckets per lane instead of one box per internal state: the
+  // pending/retry and processing/leased distinctions are queue plumbing the
+  // operator doesn't act on from the overview.
+  const lanes = [
+    { label: "转录任务", data: snapshot.jobs || {}, tab: "jobs" },
+    { label: "AI 摘要", data: snapshot.aiDrafts || {}, tab: "drafts" },
+  ];
+  const buckets = [
+    { label: "等待", cls: "", states: ["pending", "retry"] },
+    { label: "处理中", cls: "run", states: ["processing", "leased"] },
+    { label: "已发布", cls: "ok", states: ["published"] },
+    { label: "失败", cls: "bad", states: ["failed", "dead"] },
+  ];
+  document.getElementById("overviewRows").innerHTML = lanes.map((lane) => {
+    const stats = buckets.map((bucket) => {
+      const count = bucket.states.reduce((sum, s) => sum + (lane.data[s] || 0), 0);
+      const active = count > 0 && bucket.cls ? " " + bucket.cls : "";
+      return '<span class="ovr-stat' + active + '"><b>' + count + "</b>" + bucket.label + "</span>";
+    }).join("");
+    return '<div class="ovr-row"><span class="ovr-name">' + esc(lane.label) + "</span>"
+      + '<span class="ovr-stats">' + stats + "</span>"
+      + '<button class="btn" data-tab-jump="' + lane.tab + '">查看</button></div>';
+  }).join("");
+}
+
+async function refreshOverview() {
+  const result = await api("GET", "/v1/status");
+  renderOverviewFromSnapshot(result.body || {});
+}
+
+function actionButtons(kind, job) {
+  const viewPath = kind === "jobs"
+    ? "/v1/jobs/" + job.id + "/transcript"
+    : "/v1/ai-drafts/" + job.id + "/content";
+  const base = "/v1/" + (kind === "jobs" ? "jobs" : "ai-drafts") + "/" + job.id;
+  let html = '<button class="btn" data-view="' + viewPath + '" data-title="'
+    + esc(job.noteName || job.id) + '">查看</button>';
+  if (kind === "jobs" && job.state === "published") {
+    html += '<button class="btn" data-export-srt="/v1/jobs/' + job.id
+      + '/srt" data-title="' + esc(job.noteName || job.id) + '">导出 SRT</button>';
+  }
+  if (job.state === "dead" || job.state === "retry" || job.state === "failed") {
+    html += '<button class="btn" data-retry="' + base + '/retry">重试</button>';
+  }
+  if (kind === "drafts" && job.state === "published") {
+    html += '<button class="btn" data-approve="' + base + '/approve">采纳写入笔记</button>';
+  }
+  if (kind === "drafts" && job.state !== "processing" && job.state !== "leased") {
+    html += '<button class="btn" data-retemplate="' + job.id + '" data-template="'
+      + esc(job.template || "general") + '" data-title="'
+      + esc(job.noteName || job.id) + '">重新汇总</button>';
+  }
+  if (job.notePath) {
+    html += '<button class="btn" data-speakers="' + esc(job.notePath)
+      + '" data-title="' + esc(job.noteName || job.id) + '">说话人</button>';
+  }
+  if (job.state !== "processing" && job.state !== "leased") {
+    html += '<button class="btn danger" data-del="' + base + '">删除</button>';
+  }
+  return html;
+}
+
+function buildJobRow(job) {
+  return "<tr>"
+    + '<td class="code" data-label="ID">' + esc(job.id) + "</td>"
+    + '<td data-label="笔记">' + esc(job.noteName) + "</td>"
+    + '<td data-label="类型">' + esc(job.kind || "-") + "</td>"
+    + '<td data-label="状态">' + stateBadge(job.state) + "</td>"
+    + '<td data-label="尝试">' + esc(job.attempts) + "</td>"
+    + '<td data-label="更新时间">' + shortTime(job.updatedAt) + "</td>"
+    + '<td class="err" data-label="错误">' + esc(job.error) + "</td>"
+    + '<td class="actions" data-label="操作">' + actionButtons("jobs", job) + "</td>"
+    + "</tr>";
+}
+
+// Template metadata for the picker and the draft list; refreshed with the
+// config so a template renamed in the config file shows up without a reload.
+let TEMPLATES = [];
+
+function templateLabel(key) {
+  if (!key) { return "-"; }
+  const found = TEMPLATES.find(function (t) { return t.key === key; });
+  return found ? found.label : key;
+}
+
+const STYLE_MARK = { tasks: " ✅", speakers: " 👥" };
+
+function describeTemplate(key) {
+  const found = TEMPLATES.find(function (t) { return t.key === key; });
+  const hint = "模版决定纪要的小节结构。✅ 小节渲染为可勾选待办（负责人写成 [[链接]]），"
+    + "👥 小节按发言人分组。单场会议可在笔记 frontmatter 写 "
+    + "meeting_template: 模版名 覆盖此默认值。";
+  if (!found) { return hint; }
+  return "小节：" + found.sections.map(function (s) {
+    return s.title + (STYLE_MARK[s.style] || "");
+  }).join(" · ") + "。" + hint;
+}
+
+// Templates back the retemplate dialog; the config form that used to render a
+// picker here now lives in the native Settings window.
+async function loadTemplates() {
+  try {
+    const result = await api("GET", "/v1/templates");
+    TEMPLATES = (result.status === 200 && Array.isArray(result.body.templates))
+      ? result.body.templates : [];
+  } catch (err) {
+    TEMPLATES = [];
+  }
+}
+
+function buildDraftRow(job) {
+  return "<tr>"
+    + '<td class="code" data-label="ID">' + esc(job.id) + "</td>"
+    + '<td data-label="笔记">' + esc(job.noteName) + "</td>"
+    + '<td data-label="模版">' + esc(templateLabel(job.template)) + "</td>"
+    + '<td data-label="状态">' + stateBadge(job.state) + "</td>"
+    + '<td data-label="尝试">' + esc(job.attempts) + "</td>"
+    + '<td data-label="更新时间">' + shortTime(job.updatedAt) + "</td>"
+    + '<td class="err" data-label="错误">' + esc(job.error) + "</td>"
+    + '<td class="actions" data-label="操作">' + actionButtons("drafts", job) + "</td>"
+    + "</tr>";
+}
+
+function setListState(prefix, jobs, renderer) {
+  const empty = document.getElementById(prefix + "Empty");
+  const wrap = document.getElementById(prefix + "Wrap");
+  const tbody = document.getElementById(prefix === "jobs" ? "jobRows" : "draftRows");
+  if (!jobs.length) {
+    empty.innerHTML = emptyStateHtml(
+      prefix === "jobs" ? "暂无转录任务" : "暂无摘要任务",
+      prefix === "jobs" ? "开始录音后任务会自动进入队列" : "启用 ai_draft 后会在这里看到生成任务"
+    );
+    empty.hidden = false;
+    wrap.hidden = true;
+    tbody.innerHTML = "";
+    return;
+  }
+  empty.hidden = true;
+  wrap.hidden = false;
+  tbody.innerHTML = jobs.map(renderer).join("");
+}
+
+const JOB_FILTER_BUCKETS = {
+  pending: ["pending", "retry"],
+  processing: ["processing", "leased"],
+  published: ["published"],
+  failed: ["failed", "dead"],
+};
+let allJobs = [];
+
+function filterJobs() {
+  const q = (document.getElementById("jobSearch").value || "").trim().toLowerCase();
+  const bucket = document.getElementById("jobStateFilter").value;
+  const states = bucket ? JOB_FILTER_BUCKETS[bucket] : null;
+  return allJobs.filter((job) => {
+    if (states && !states.includes(job.state)) { return false; }
+    if (!q) { return true; }
+    const hay = ((job.noteName || "") + " " + (job.id || "")).toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+// Tags live in each meeting note's frontmatter, so they survive outside the
+// queue and stay usable from Obsidian. `/v1/tags` returns them all at once
+// because every library card renders its own chips.
+let noteTags = {};
+
+async function refreshTags() {
+  const { status, body } = await api("GET", "/v1/tags?limit=200");
+  if (status !== 200) { return; }
+  noteTags = body.notes || {};
+  const select = document.getElementById("libraryTagFilter");
+  const current = select.value;
+  select.innerHTML = '<option value="">全部标签</option>'
+    + (body.tags || []).map(
+      (tag) => '<option value="' + esc(tag) + '">' + esc(tag) + "</option>"
+    ).join("");
+  select.value = current;
+  renderLibrary();
+}
+
+async function refreshJobs() {
+  const result = await api("GET", "/v1/jobs?limit=200");
+  allJobs = result.body.jobs || [];
+  setListState("jobs", filterJobs(), buildJobRow);
+  renderLibrary();
+}
+
+async function refreshDrafts() {
+  const result = await api("GET", "/v1/ai-drafts?limit=200");
+  allDrafts = result.body.jobs || [];
+  setListState("drafts", allDrafts, buildDraftRow);
+  renderLibrary();
+}
+
+// --- Library: one card per meeting -----------------------------------------
+// The queue stores a meeting as two independent rows (a transcription job and
+// an AI-draft job) that only share `notePath`. The library joins them back so
+// the user sees the asset, not the two queue records behind it.
+let allDrafts = [];
+
+const RUNNING_STATES = ["processing", "leased"];
+const FAILED_STATES = ["failed", "dead"];
+
+function stageOf(job) {
+  if (!job) { return "none"; }
+  if (FAILED_STATES.includes(job.state)) { return "bad"; }
+  if (job.state === "published") { return "ok"; }
+  if (RUNNING_STATES.includes(job.state)) { return "run"; }
+  return "wait";
+}
+
+/// The single stage bucket a meeting belongs to, used by the filter dropdown.
+function entryStage(entry) {
+  if (stageOf(entry.job) === "bad" || stageOf(entry.draft) === "bad") { return "failed"; }
+  if (entry.job && entry.job.state !== "published") { return "extract"; }
+  if (entry.draft && entry.draft.state !== "published") { return "utilize"; }
+  if (entry.draft && entry.draft.state === "published") { return "ready"; }
+  return "extract";
+}
+
+function libraryEntries() {
+  const byNote = new Map();
+  const keyOf = (job) => job.notePath || job.noteName || String(job.id);
+  const touch = (job) => {
+    const key = keyOf(job);
+    let entry = byNote.get(key);
+    if (!entry) {
+      entry = { key, title: job.noteName || key, notePath: job.notePath || "",
+                updatedAt: "", job: null, draft: null };
+      byNote.set(key, entry);
+    }
+    if (job.updatedAt > entry.updatedAt) { entry.updatedAt = job.updatedAt; }
+    return entry;
+  };
+  allJobs.forEach((job) => { touch(job).job = job; });
+  allDrafts.forEach((draft) => { touch(draft).draft = draft; });
+  return Array.from(byNote.values()).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+}
+
+function filterLibrary(entries) {
+  const q = (document.getElementById("librarySearch").value || "").trim().toLowerCase();
+  const stage = document.getElementById("libraryStageFilter").value;
+  const tag = document.getElementById("libraryTagFilter").value;
+  return entries.filter((entry) => {
+    if (stage && entryStage(entry) !== stage) { return false; }
+    if (tag && !(noteTags[entry.notePath] || []).includes(tag)) { return false; }
+    return !q || entry.title.toLowerCase().includes(q);
+  });
+}
+
+const STAGE_TEXT = { none: "—", wait: "等待", run: "进行中", ok: "完成", bad: "失败" };
+
+function stageChip(label, job) {
+  const cls = stageOf(job);
+  return '<span class="lib-stage ' + cls + '">' + esc(label) + " "
+    + esc(STAGE_TEXT[cls]) + "</span>";
+}
+
+function buildLibraryCard(entry) {
+  const draft = entry.draft;
+  let actions = "";
+  if (entry.job && entry.job.state === "published") {
+    actions += '<button class="btn" data-view="/v1/jobs/' + esc(entry.job.id)
+      + '/transcript" data-title="' + esc(entry.title) + '">转录稿</button>';
+    actions += '<button class="btn" data-ask="' + esc(entry.job.id)
+      + '" data-title="' + esc(entry.title) + '">问 AI</button>';
+    actions += '<button class="btn" data-export-srt="/v1/jobs/' + esc(entry.job.id)
+      + '/srt" data-title="' + esc(entry.title) + '">导出 SRT</button>';
+  }
+  if (draft && draft.state === "published") {
+    actions += '<button class="btn" data-view="/v1/ai-drafts/' + esc(draft.id)
+      + '/content" data-title="' + esc(entry.title) + '">纪要</button>';
+    actions += '<button class="btn" data-approve="/v1/ai-drafts/' + esc(draft.id)
+      + '/approve">采纳</button>';
+  }
+  if (draft && !RUNNING_STATES.includes(draft.state)) {
+    actions += '<button class="btn" data-retemplate="' + esc(draft.id)
+      + '" data-template="' + esc(draft.template || "general")
+      + '" data-title="' + esc(entry.title) + '">换模版</button>';
+  }
+  if (entry.notePath) {
+    actions += '<button class="btn" data-tags="' + esc(entry.notePath)
+      + '" data-title="' + esc(entry.title) + '">标签</button>';
+  }
+  const tags = noteTags[entry.notePath] || [];
+  const tagHtml = tags.length
+    ? '<div class="lib-stages">' + tags.map(
+        (tag) => '<span class="lib-tag">#' + esc(tag) + "</span>"
+      ).join("") + "</div>"
+    : "";
+  return '<div class="lib-card"><div class="lib-title">' + esc(entry.title) + "</div>"
+    + '<div class="lib-stages">' + stageChip("Extract", entry.job)
+    + stageChip("Utilize", draft) + "</div>"
+    + tagHtml
+    + '<div class="lib-meta"><span>' + shortTime(entry.updatedAt) + "</span>"
+    + (draft ? "<span>模版 " + esc(templateLabel(draft.template)) + "</span>" : "")
+    + "</div>"
+    + '<div class="lib-actions">' + actions + "</div></div>";
+}
+
+// Full-text results replace the card grid until the user edits the query
+// again, so the library only ever shows one of the two modes.
+let searchResults = null;
+
+function buildSearchCard(hit) {
+  const path = hit.kind === "transcript"
+    ? "/v1/jobs/" + hit.jobId + "/transcript"
+    : "/v1/ai-drafts/" + hit.jobId + "/content";
+  return '<div class="lib-card"><div class="lib-title">' + esc(hit.noteName) + "</div>"
+    + '<div class="lib-stages"><span class="lib-tag">'
+    + (hit.kind === "transcript" ? "转录稿" : "纪要") + "</span></div>"
+    + '<div class="lib-meta"><span>' + shortTime(hit.updatedAt) + "</span></div>"
+    + '<div class="lib-meta">' + esc(hit.snippet) + "</div>"
+    + '<div class="lib-actions"><button class="btn" data-view="' + esc(path)
+    + '" data-title="' + esc(hit.noteName) + '">打开</button></div></div>';
+}
+
+async function runFullTextSearch() {
+  const needle = (document.getElementById("librarySearch").value || "").trim();
+  if (!needle) {
+    searchResults = null;
+    renderLibrary();
+    return;
+  }
+  const { status, body } = await api(
+    "GET", "/v1/search?q=" + encodeURIComponent(needle) + "&limit=200"
+  );
+  if (status !== 200) {
+    toast("搜索失败: " + (body.error || status), "bad");
+    return;
+  }
+  searchResults = body.results || [];
+  renderLibrary();
+}
+
+function renderLibrary() {
+  const empty = document.getElementById("libraryEmpty");
+  const cards = document.getElementById("libraryCards");
+  if (searchResults) {
+    if (!searchResults.length) {
+      empty.innerHTML = emptyStateHtml("没有匹配的内容", "换个关键词，或清空后浏览全部会议");
+      empty.hidden = false;
+      cards.innerHTML = "";
+      return;
+    }
+    empty.hidden = true;
+    cards.innerHTML = searchResults.map(buildSearchCard).join("");
+    return;
+  }
+  const entries = filterLibrary(libraryEntries());
+  if (!entries.length) {
+    empty.innerHTML = emptyStateHtml("暂无会议", "开始录音后会议会自动出现在这里");
+    empty.hidden = false;
+    cards.innerHTML = "";
+    return;
+  }
+  empty.hidden = true;
+  cards.innerHTML = entries.map(buildLibraryCard).join("");
+}
+
+function startPolling() {
+  if (pollTimer) { return; }
+  pollTimer = setInterval(() => {
+    refreshOverview().catch(() => {});
+    refreshJobs().catch(() => {});
+    refreshDrafts().catch(() => {});
+  }, 8000);
+}
+
+function stopPolling() {
+  if (!pollTimer) { return; }
+  clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+function scheduleListRefresh() {
+  if (refreshPending) { return; }
+  refreshPending = true;
+  setTimeout(() => {
+    refreshPending = false;
+    refreshJobs().catch(() => {});
+    refreshDrafts().catch(() => {});
+  }, 1200);
+}
+
+function startSSE() {
+  if (!token) { return; }
+  if (eventSource) { eventSource.close(); }
+  const url = "/v1/events?token=" + encodeURIComponent(token);
+  eventSource = new EventSource(url);
+  eventSource.onopen = function () {
+    stopPolling();
+    setConnState("实时连接中", "conn-stream");
+    streamRetryMs = 2000;
+  };
+  eventSource.onmessage = function (evt) {
+    try {
+      const snapshot = JSON.parse(evt.data);
+      renderOverviewFromSnapshot(snapshot);
+      scheduleListRefresh();
+    } catch (e) {
+      // Ignore malformed events.
+    }
+  };
+  eventSource.onerror = function () {
+    if (eventSource) { eventSource.close(); eventSource = null; }
+    setConnState("实时断开，轮询中", "conn-warn");
+    startPolling();
+    setTimeout(startSSE, streamRetryMs);
+    streamRetryMs = Math.min(streamRetryMs * 2, 12000);
+  };
+}
+
+function refreshAll() {
+  refreshOverview().catch(() => {});
+  refreshJobs().catch(() => {});
+  refreshDrafts().catch(() => {});
+  refreshTags().catch(() => {});
+  loadTemplates().catch(() => {});
+}
+
+async function connect() {
+  if (!token) {
+    setConnState("请输入 Token", "conn-error");
+    return;
+  }
+  try {
+    const result = await api("GET", "/healthz");
+    if (result.status !== 200) {
+      setConnState("连接失败", "conn-error");
+      return;
+    }
+    setConnState("已连接", "conn-ok");
+    refreshAll();
+    startPolling();
+    startSSE();
+  } catch (err) {
+    setConnState("连接失败", "conn-error");
+  }
+}
+
+function activateTab(name) {
+  const button = document.querySelector('.segmented button[data-tab="' + name + '"]');
+  const panel = document.getElementById("tab-" + name);
+  if (!button || !panel) { return false; }
+  document.querySelectorAll(".segmented button").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+  button.classList.add("active");
+  panel.classList.add("active");
+  return true;
+}
+
+document.querySelectorAll(".segmented button").forEach((button) => {
+  button.addEventListener("click", () => {
+    activateTab(button.dataset.tab);
+  });
+});
+
+// Hash routing: #/jobs/{id}, #/drafts/{id}, #/providers, #/logs (and the
+// plain tab names). Exposed as window.app.navigate so the native app can
+// deep-link via evaluateJavaScript. In a browser without a hash, nothing
+// runs and behaviour is unchanged.
+async function navigate(hash) {
+  const raw = String(hash || "").replace(/^#\/?/, "");
+  if (!raw) { return; }
+  const parts = raw.split("/");
+  const section = parts[0];
+  const id = parts[1];
+  if (section === "jobs" && id) {
+    activateTab("jobs");
+    refreshJobs().catch(() => {});
+    await openViewer("/v1/jobs/" + encodeURIComponent(id) + "/transcript", "转录 #" + id)
+      .catch(() => {});
+    return;
+  }
+  if (section === "drafts" && id) {
+    activateTab("drafts");
+    refreshDrafts().catch(() => {});
+    await openViewer("/v1/ai-drafts/" + encodeURIComponent(id) + "/content", "摘要 #" + id)
+      .catch(() => {});
+    return;
+  }
+  if (section === "providers" || section === "config") {
+    // Embedded builds hide these tabs; the native 「连接与认证」 and 「模型」 pages
+    // own those settings. Land on the overview instead of a blank panel.
+    activateTab(window.__embedded ? "overview" : section);
+    return;
+  }
+  if (section === "drafts") { activateTab("drafts"); return; }
+  if (section === "jobs") { activateTab("jobs"); return; }
+  // No dedicated logs view yet; fall back to the overview status board.
+  if (section === "logs" || section === "overview") { activateTab("overview"); return; }
+  if (section === "library") { activateTab("library"); return; }
+}
+
+window.app = Object.assign(window.app || {}, { navigate: navigate });
+window.addEventListener("hashchange", () => { navigate(location.hash).catch(() => {}); });
+
+document.getElementById("overviewRows").addEventListener("click", (event) => {
+  const jump = event.target.closest("[data-tab-jump]");
+  if (jump) { activateTab(jump.dataset.tabJump); }
+});
+
+document.getElementById("refreshOverview").addEventListener("click", () => refreshOverview().catch(() => {}));
+document.getElementById("refreshJobs").addEventListener("click", () => refreshJobs().catch(() => {}));
+document.getElementById("jobSearch").addEventListener("input", () => setListState("jobs", filterJobs(), buildJobRow));
+document.getElementById("jobStateFilter").addEventListener("change", () => setListState("jobs", filterJobs(), buildJobRow));
+document.getElementById("refreshDrafts").addEventListener("click", () => refreshDrafts().catch(() => {}));
+document.getElementById("refreshLibrary").addEventListener("click", () => {
+  refreshJobs().catch(() => {});
+  refreshDrafts().catch(() => {});
+  refreshTags().catch(() => {});
+});
+document.getElementById("librarySearch").addEventListener("input", () => {
+  searchResults = null;
+  renderLibrary();
+});
+document.getElementById("librarySearch").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { runFullTextSearch().catch(() => {}); }
+});
+document.getElementById("libraryFullText").addEventListener("click", () => {
+  runFullTextSearch().catch(() => {});
+});
+document.getElementById("libraryStageFilter").addEventListener("change", renderLibrary);
+document.getElementById("libraryTagFilter").addEventListener("change", renderLibrary);
+
+let tagNotePath = null;
+
+function openTagDialog(notePath, title) {
+  tagNotePath = notePath;
+  document.getElementById("tagTitle").textContent = "编辑标签 · " + (title || "");
+  document.getElementById("tagInput").value = (noteTags[notePath] || []).join(", ");
+  document.getElementById("tagDialog").showModal();
+}
+
+async function saveTags() {
+  if (!tagNotePath) { return; }
+  const tags = (document.getElementById("tagInput").value || "")
+    .split(",").map((tag) => tag.trim()).filter(Boolean);
+  const { status, body } = await api(
+    "POST", "/v1/notes/tags", { note_path: tagNotePath, tags }
+  );
+  if (status !== 200) {
+    toast("保存标签失败: " + (body.error || status), "bad");
+    return;
+  }
+  document.getElementById("tagDialog").close();
+  toast("标签已保存", "ok");
+  await refreshTags();
+}
+
+document.getElementById("tagCancel").addEventListener("click", () => {
+  document.getElementById("tagDialog").close();
+});
+document.getElementById("tagSave").addEventListener("click", () => {
+  saveTags().catch(() => {});
+});
+
+async function openViewer(path, title) {
+  const { status, body } = await api("GET", path);
+  document.getElementById("viewerTitle").textContent = title || "内容";
+  document.getElementById("viewerBody").textContent =
+    status === 200 ? body.content : "内容不可用: " + (body.error || status);
+  document.getElementById("viewer").showModal();
+}
+
+// Derive the transcript sidecar path (which carries the `**Speaker N:**`
+// body lines and speaker frontmatter) from a meeting note's relative path:
+// `<dir>/_attachments/<stem>.transcript.md`.
+function transcriptPath(notePath) {
+  const norm = String(notePath || "").replace(/\\/g, "/");
+  const slash = norm.lastIndexOf("/");
+  const dir = slash >= 0 ? norm.slice(0, slash) : "";
+  const base = slash >= 0 ? norm.slice(slash + 1) : norm;
+  const stem = base.replace(/\.md$/i, "");
+  return (dir ? dir + "/" : "") + "_attachments/" + stem + ".transcript.md";
+}
+
+let peopleIndex = null;
+async function loadPeople(force) {
+  if (peopleIndex && !force) { return peopleIndex; }
+  const { status, body } = await api("GET", "/v1/people");
+  peopleIndex = status === 200 && Array.isArray(body.people) ? body.people : [];
+  return peopleIndex;
+}
+
+function initPeopleCombo(input, people) {
+  const list = input.parentElement.querySelector(".combo-list");
+  let sel = -1;
+  let visible = [];
+  function close() { list.hidden = true; sel = -1; }
+  function pick(value) { input.value = value; close(); }
+  function match(person, q) {
+    if (!q) { return true; }
+    if (person.name.toLowerCase().includes(q)) { return true; }
+    if ((person.customer || "").toLowerCase().includes(q)) { return true; }
+    return (person.aliases || []).some((a) => a.toLowerCase().includes(q));
+  }
+  function render() {
+    const q = input.value.trim().toLowerCase();
+    visible = people.filter((p) => match(p, q)).slice(0, 50);
+    let html = '<div class="combo-src">人员库 · ' + visible.length + " 项</div>";
+    if (!visible.length) {
+      html += '<div class="combo-empty">无匹配；可留空或直接输入自定义名</div>';
+    } else {
+      html += visible.map((p, i) => {
+        const bits = [];
+        if (p.customer) { bits.push(p.customer); }
+        if (p.role) { bits.push(p.role); }
+        if (p.aliases && p.aliases.length) { bits.push(p.aliases.join("、")); }
+        const hint = bits.length
+          ? ' <span class="muted">· ' + esc(bits.join(" · ")) + "</span>" : "";
+        return '<div class="combo-item' + (i === sel ? " sel" : "")
+          + '" data-v="' + esc(p.name) + '">' + esc(p.name) + hint + "</div>";
+      }).join("");
+    }
+    list.innerHTML = html;
+    list.hidden = false;
+  }
+  input.addEventListener("focus", () => { sel = -1; render(); });
+  input.addEventListener("input", () => { sel = -1; render(); });
+  input.addEventListener("keydown", (event) => {
+    if (list.hidden && (event.key === "ArrowDown" || event.key === "ArrowUp")) { render(); return; }
+    if (event.key === "ArrowDown") { sel = Math.min(sel + 1, visible.length - 1); render(); event.preventDefault(); }
+    else if (event.key === "ArrowUp") { sel = Math.max(sel - 1, 0); render(); event.preventDefault(); }
+    else if (event.key === "Enter") {
+      if (sel >= 0 && visible[sel]) { pick(visible[sel].name); event.preventDefault(); }
+      else { close(); }
+    } else if (event.key === "Escape") { close(); }
+  });
+  list.addEventListener("mousedown", (event) => {
+    const item = event.target.closest(".combo-item");
+    if (item) { pick(item.dataset.v); event.preventDefault(); }
+  });
+  input.addEventListener("blur", () => { setTimeout(close, 120); });
+}
+
+async function openSpeakerDialog(notePath, title) {
+  const tpath = transcriptPath(notePath);
+  const { status, body } = await api(
+    "GET", "/v1/notes/speakers?note_path=" + encodeURIComponent(tpath));
+  if (status !== 200) {
+    toast("读取说话人失败: " + (body.error || status), "error");
+    return;
+  }
+  const ids = Array.isArray(body.speakerIds) ? body.speakerIds : [];
+  const speakers = body.speakers || {};
+  if (!ids.length) {
+    toast("该转录没有可映射的说话人（未启用分离或非 diarized）", "warn");
+    return;
+  }
+  const people = await loadPeople();
+  document.getElementById("speakerTitle").textContent = "说话人映射 · " + (title || "");
+  const confirmedNote = body.speakersConfirmed
+    ? '<p class="muted">该笔记已确认过映射；再次应用会覆盖并重新替换正文。</p>' : "";
+  document.getElementById("speakerBody").innerHTML = confirmedNote + ids.map((id) => {
+    const cur = speakers[id] || "";
+    return '<div style="margin-bottom:10px"><label>Speaker ' + esc(id) + "</label>"
+      + '<div class="combo"><input class="spk-combo" data-spk="' + esc(id)
+      + '" autocomplete="off" value="' + esc(cur)
+      + '" placeholder="搜索人名或别名，可留空"><div class="combo-list" hidden></div></div></div>';
+  }).join("");
+  document.querySelectorAll("#speakerBody .spk-combo").forEach((input) => {
+    initPeopleCombo(input, people);
+  });
+  document.getElementById("speakerDialog").dataset.notePath = tpath;
+  document.getElementById("speakerDialog").showModal();
+}
+
+async function applySpeakerMapping() {
+  const dialog = document.getElementById("speakerDialog");
+  const notePath = dialog.dataset.notePath;
+  const mapping = {};
+  document.querySelectorAll("#speakerBody .spk-combo").forEach((input) => {
+    mapping[input.dataset.spk] = input.value.trim();
+  });
+  const apply = document.getElementById("speakerApply");
+  apply.setAttribute("disabled", "disabled");
+  try {
+    const { status, body } = await api("POST", "/v1/notes/speakers",
+      { note_path: notePath, mapping: mapping });
+    if (status === 200) {
+      toast("已应用映射：替换 " + (body.replacements || 0) + " 处说话人", "ok");
+      dialog.close();
+    } else {
+      toast("应用失败: " + (body.error || status), "error");
+    }
+  } finally {
+    apply.removeAttribute("disabled");
+  }
+}
+
+
+function srtFallbackName(title) {
+  const base = (title || "AIMeetings").replace(/\.md$/i, "").replace(/[\\/:*?"<>|]+/g, " ").trim();
+  return (base || "AIMeetings") + ".srt";
+}
+
+async function exportSRT(path, title) {
+  const { status, body } = await api("GET", path);
+  if (status !== 200) {
+    const message = status === 404
+      ? "这场会议还没有可导出的时间戳字幕"
+      : "导出 SRT 失败: " + (body.error || status);
+    toast(message, status === 404 ? "warn" : "error");
+    return;
+  }
+  const name = body.fileName || srtFallbackName(title);
+  window.native.saveTextFile(name, body.content || "");
+  toast("已准备导出 SRT 字幕", "ok");
+}
+
+// Draft id the retemplate dialog is currently editing, or null when closed.
+let retemplateJobId = null;
+
+async function openRetemplateDialog(jobId, current, title) {
+  if (!TEMPLATES.length) { await loadTemplates(); }
+  if (!TEMPLATES.length) {
+    toast("后台服务尚未返回纪要模版列表", "warn");
+    return;
+  }
+  retemplateJobId = jobId;
+  const picker = document.getElementById("retemplatePicker");
+  picker.innerHTML = TEMPLATES.map(function (t) {
+    return '<option value="' + esc(t.key) + '">' + esc(t.label)
+      + "（" + esc(t.key) + "）</option>";
+  }).join("");
+  if (TEMPLATES.some(function (t) { return t.key === current; })) {
+    picker.value = current;
+  }
+  document.getElementById("retemplateTitle").textContent =
+    "换用其他模版 · " + (title || jobId);
+  document.getElementById("retemplateSections").textContent =
+    describeTemplate(picker.value);
+  document.getElementById("retemplateDialog").showModal();
+}
+
+document.getElementById("retemplatePicker").addEventListener("change", (event) => {
+  document.getElementById("retemplateSections").textContent =
+    describeTemplate(event.target.value);
+});
+document.getElementById("retemplateCancel").addEventListener("click", () => {
+  document.getElementById("retemplateDialog").close();
+  retemplateJobId = null;
+});
+document.getElementById("retemplateApply").addEventListener("click", async () => {
+  if (retemplateJobId === null) { return; }
+  const jobId = retemplateJobId;
+  const template = document.getElementById("retemplatePicker").value;
+  const apply = document.getElementById("retemplateApply");
+  apply.setAttribute("disabled", "disabled");
+  try {
+    const { status, body } = await api(
+      "POST", "/v1/ai-drafts/" + jobId + "/retemplate", { template }
+    );
+    if (status === 200) {
+      toast("已用「" + templateLabel(body.template) + "」重新生成", "ok");
+      document.getElementById("retemplateDialog").close();
+      retemplateJobId = null;
+    } else {
+      toast("换模版失败: " + (body.error || status), "error");
+    }
+  } finally {
+    apply.removeAttribute("disabled");
+  }
+  refreshOverview().catch(() => {});
+  refreshDrafts().catch(() => {});
+});
+
+document.getElementById("speakerCancel").addEventListener(
+  "click", () => document.getElementById("speakerDialog").close());
+document.getElementById("speakerApply").addEventListener(
+  "click", () => applySpeakerMapping().catch(() => {}));
+
+document.body.addEventListener("click", async (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) { return; }
+  if (target.dataset.view) {
+    await openViewer(target.dataset.view, target.dataset.title || "内容");
+    return;
+  }
+  if (target.dataset.speakers) {
+    await openSpeakerDialog(target.dataset.speakers, target.dataset.title || "");
+    return;
+  }
+  if (target.dataset.ask) {
+    openAskDialog(target.dataset.ask, target.dataset.title || "");
+    return;
+  }
+  if (target.dataset.exportSrt) {
+    await exportSRT(target.dataset.exportSrt, target.dataset.title || "");
+    return;
+  }
+  if (target.dataset.tags) {
+    openTagDialog(target.dataset.tags, target.dataset.title || "");
+    return;
+  }
+  if (target.dataset.retemplate) {
+    await openRetemplateDialog(
+      target.dataset.retemplate,
+      target.dataset.template || "general",
+      target.dataset.title || ""
+    );
+    return;
+  }
+  if (target.dataset.retry) {
+    const { status, body } = await api("POST", target.dataset.retry);
+    toast(status === 200 ? "已重新入队" : "重试失败: " + (body.error || status), status === 200 ? "ok" : "error");
+    refreshOverview().catch(() => {});
+    refreshJobs().catch(() => {});
+    refreshDrafts().catch(() => {});
+    return;
+  }
+  if (target.dataset.approve) {
+    const ok = await askConfirm("采纳 AI 草稿", "将草稿内容作为「AI 纪要」小节写入会议笔记本体？（幂等，不会重复写入）");
+    if (!ok) { return; }
+    target.setAttribute("disabled", "disabled");
+    try {
+      const { status, body } = await api("POST", target.dataset.approve);
+      if (status === 200 && body.already) {
+        toast("此前已采纳过：" + (body.note || ""), "warn");
+      } else if (status === 200) {
+        toast("已写入笔记：" + (body.note || ""), "ok");
+      } else {
+        toast("采纳失败: " + (body.detail || body.error || status), "error");
+      }
+    } finally {
+      target.removeAttribute("disabled");
+    }
+    refreshDrafts().catch(() => {});
+    return;
+  }
+  if (target.dataset.del) {
+    const ok = await askConfirm("删除任务", "确认删除该任务记录？（不会删除库中已发布的文件）");
+    if (!ok) { return; }
+    const { status, body } = await api("DELETE", target.dataset.del);
+    toast(status === 200 ? "已删除" : "删除失败: " + (body.error || status), status === 200 ? "ok" : "error");
+    refreshOverview().catch(() => {});
+    refreshJobs().catch(() => {});
+    refreshDrafts().catch(() => {});
+    return;
+  }
+});
+
+if (token) {
+  connect().then(() => {
+    if (location.hash) { navigate(location.hash).catch(() => {}); }
+  });
+} else {
+  setConnState("未连接", "");
+}
+</script>
+</body>
+</html>

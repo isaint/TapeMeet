@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "error_id": "66666666-6666-4666-8666-666666666666",
+  "meeting_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "session_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  "pipeline": "realtime",
+  "provider_id": "azure_speech_realtime",
+  "code": "connection_lost",
+  "category": "network",
+  "retryable": true,
+  "retry_after_ms": 1000,
+  "public_message": "Realtime transcription connection was lost.",
+  "occurred_at": "2026-04-20T10:00:05Z"
+}

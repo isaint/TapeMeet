@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/commit-manifest-v1.schema.json",
+  "title": "AIMeetings CommitManifest v1",
+  "type": "object",
+  "required": [
+    "version",
+    "meeting_id",
+    "staging_id",
+    "cutoff_seq",
+    "commit_revision",
+    "payload_file",
+    "payload_sha256",
+    "event_count",
+    "head_hash",
+    "committed_at"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "meeting_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "staging_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "cutoff_seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "commit_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "payload_file": {
+      "const": "payload.json"
+    },
+    "payload_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "event_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "head_hash": {
+      "type": "string",
+      "pattern": "^$|^[0-9a-f]{64}$"
+    },
+    "committed_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/transcription-error-v1.schema.json",
+  "title": "TranscriptionError v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "error_id",
+    "meeting_id",
+    "session_id",
+    "pipeline",
+    "provider_id",
+    "code",
+    "category",
+    "retryable",
+    "retry_after_ms",
+    "public_message",
+    "occurred_at"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "error_id": {
+      "$ref": "#/$defs/uuid4"
+    },
+    "meeting_id": {
+      "$ref": "#/$defs/uuid4"
+    },
+    "session_id": {
+      "$ref": "#/$defs/uuid4"
+    },
+    "pipeline": {
+      "enum": [
+        "fast",
+        "realtime"
+      ]
+    },
+    "provider_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "category": {
+      "enum": [
+        "authentication",
+        "backpressure",
+        "cancelled",
+        "internal",
+        "media",
+        "network",
+        "protocol",
+        "quota",
+        "rate_limited",
+        "timeout",
+        "upstream_5xx"
+      ]
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "retry_after_ms": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "public_message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "occurred_at": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 35,
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "retryable": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "retry_after_ms": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "uuid4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    }
+  }
+}

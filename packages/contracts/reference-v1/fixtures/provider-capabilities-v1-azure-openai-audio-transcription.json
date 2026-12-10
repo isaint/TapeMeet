@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "provider_id": "azure_openai_audio_transcription",
+  "mode": "fast",
+  "output": {
+    "kind": "final_transcript",
+    "authority": "authoritative"
+  },
+  "features": {
+    "bounded_backpressure": false,
+    "continuous_recognition": false,
+    "disconnect_rebuild": false,
+    "live_diarization_modes": [],
+    "media_timestamps": true,
+    "token_refresh": false,
+    "turn_rollover": false
+  },
+  "limits": {
+    "max_media_duration_ms": 7200000,
+    "max_media_bytes": 262144000
+  },
+  "metrics": [
+    "duration_ms",
+    "successes",
+    "failures",
+    "retries_429",
+    "retries_5xx",
+    "timestamp_completeness"
+  ]
+}

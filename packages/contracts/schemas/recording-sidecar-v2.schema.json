@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/recording-sidecar-v2.schema.json",
+  "title": "AIMeetings RecordingSidecar v2",
+  "type": "object",
+  "required": [
+    "version",
+    "title",
+    "appName",
+    "startedAt",
+    "stoppedAt",
+    "participants",
+    "micDelaySeconds",
+    "files"
+  ],
+  "properties": {
+    "version": {
+      "const": 2
+    },
+    "title": {
+      "type": ["string", "null"]
+    },
+    "appName": {
+      "type": ["string", "null"]
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "stoppedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "participants": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "micDelaySeconds": {
+      "type": "number"
+    },
+    "noteRelativePath": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(?:/|$)).+$"
+    },
+    "files": {
+      "type": "object",
+      "required": ["mix"],
+      "anyOf": [
+        {
+          "properties": {
+            "mix": { "type": "string" }
+          }
+        },
+        {
+          "required": ["app"],
+          "properties": {
+            "app": { "type": "string" }
+          }
+        },
+        {
+          "required": ["mic"],
+          "properties": {
+            "mic": { "type": "string" }
+          }
+        }
+      ],
+      "properties": {
+        "mix": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$"
+        },
+        "app": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$"
+        },
+        "mic": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

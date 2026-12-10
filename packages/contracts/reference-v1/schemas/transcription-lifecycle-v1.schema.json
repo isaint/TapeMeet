@@ -1,0 +1,365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/transcription-lifecycle-v1.schema.json",
+  "title": "TranscriptionLifecycle v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "meeting_id",
+    "observed_at",
+    "realtime",
+    "fast"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "meeting_id": {
+      "$ref": "#/$defs/uuid4"
+    },
+    "observed_at": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 35,
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+      "format": "date-time"
+    },
+    "realtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pipeline",
+        "session_id",
+        "provider_id",
+        "state",
+        "retry",
+        "backpressure",
+        "metrics",
+        "last_error"
+      ],
+      "properties": {
+        "pipeline": {
+          "const": "realtime"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid4"
+        },
+        "provider_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "connecting",
+            "streaming",
+            "refreshing_token",
+            "reconnecting",
+            "failed",
+            "completed"
+          ]
+        },
+        "retry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attempts",
+            "max_attempts",
+            "next_delay_ms",
+            "retry_categories"
+          ],
+          "properties": {
+            "attempts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "max_attempts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "next_delay_ms": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 300000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "retry_categories": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "uniqueItems": true,
+              "prefixItems": [
+                {
+                  "const": "network"
+                },
+                {
+                  "const": "timeout"
+                }
+              ],
+              "items": false
+            }
+          }
+        },
+        "backpressure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "capacity_frames",
+            "queued_frames"
+          ],
+          "properties": {
+            "capacity_frames": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "queued_frames": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "first_caption_latency_ms",
+            "final_caption_latency_ms",
+            "reconnect_attempts",
+            "reconnect_successes",
+            "frames_accepted",
+            "frames_dropped",
+            "token_refreshes",
+            "turn_rollovers"
+          ],
+          "properties": {
+            "first_caption_latency_ms": {
+              "$ref": "#/$defs/latency"
+            },
+            "final_caption_latency_ms": {
+              "$ref": "#/$defs/latency"
+            },
+            "reconnect_attempts": {
+              "$ref": "#/$defs/counter"
+            },
+            "reconnect_successes": {
+              "$ref": "#/$defs/counter"
+            },
+            "frames_accepted": {
+              "$ref": "#/$defs/counter"
+            },
+            "frames_dropped": {
+              "$ref": "#/$defs/counter"
+            },
+            "token_refreshes": {
+              "$ref": "#/$defs/counter"
+            },
+            "turn_rollovers": {
+              "$ref": "#/$defs/counter"
+            }
+          }
+        },
+        "last_error": {
+          "anyOf": [
+            {
+              "$ref": "transcription-error-v1.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "fast": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pipeline",
+        "session_id",
+        "provider_id",
+        "state",
+        "retry",
+        "limits",
+        "metrics",
+        "last_error"
+      ],
+      "properties": {
+        "pipeline": {
+          "const": "fast"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid4"
+        },
+        "provider_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "uploading",
+            "transcribing",
+            "retry_wait",
+            "failed",
+            "completed"
+          ]
+        },
+        "retry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attempts",
+            "max_attempts",
+            "next_delay_ms",
+            "retry_categories"
+          ],
+          "properties": {
+            "attempts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "max_attempts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "next_delay_ms": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "retry_categories": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "uniqueItems": true,
+              "prefixItems": [
+                {
+                  "const": "rate_limited"
+                },
+                {
+                  "const": "upstream_5xx"
+                }
+              ],
+              "items": false
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max_media_duration_ms",
+            "max_media_bytes"
+          ],
+          "properties": {
+            "max_media_duration_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7200000
+            },
+            "max_media_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 262144000
+            }
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "duration_ms",
+            "successes",
+            "failures",
+            "retries_429",
+            "retries_5xx",
+            "timestamp_completeness"
+          ],
+          "properties": {
+            "duration_ms": {
+              "$ref": "#/$defs/latency"
+            },
+            "successes": {
+              "$ref": "#/$defs/counter"
+            },
+            "failures": {
+              "$ref": "#/$defs/counter"
+            },
+            "retries_429": {
+              "$ref": "#/$defs/counter"
+            },
+            "retries_5xx": {
+              "$ref": "#/$defs/counter"
+            },
+            "timestamp_completeness": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "last_error": {
+          "anyOf": [
+            {
+              "$ref": "transcription-error-v1.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "uuid4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "counter": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "latency": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

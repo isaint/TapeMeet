@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/meeting-summary-v1.schema.json",
+  "title": "AIMeetings MeetingSummary v1",
+  "description": "A reviewed meeting summary, carried on the meeting timeline so it reaches the vault through the same marker-delimited three-way merge as every other runtime-owned section. Before this contract existed the summary was appended straight into the note by a second writer with its own idempotency marker, so a user edit to it was outside the merge and could be destroyed without anything reporting it. A summary is a *derived* record: it never carries transcript authority and never replaces the segments it was compiled from.",
+  "type": "object",
+  "required": [
+    "version",
+    "meeting_id",
+    "summary_id",
+    "revision",
+    "provider",
+    "model",
+    "template",
+    "inputs",
+    "markdown",
+    "approved_by_human",
+    "produced_at"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "meeting_id": {
+      "type": "string",
+      "description": "The meeting this summary describes. UUIDv4 only, not the wider v4-or-v5 pattern the transcription contracts use: this id has to name a meeting the journal already holds, and the journal admits no other shape. Accepting v5 here would let a summary be published against a meeting id the journal will reject, and the rejection would land in a writer at runtime rather than in a validator.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "summary_id": {
+      "type": "string",
+      "description": "Identifier for this summary. UUIDv4 when randomly minted, UUIDv5 when derived deterministically so a replayed approval republishes the same id instead of appending a second summary.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "revision": {
+      "type": "integer",
+      "description": "Monotonic per meeting. A meeting can be re-summarised (a different template, a longer recording), and the renderer shows exactly one summary, so it needs a total order that does not depend on journal arrival order.",
+      "minimum": 1
+    },
+    "provider": {
+      "type": "string",
+      "description": "Which summariser produced the text.",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "model": {
+      "type": "string",
+      "description": "The model or deployment name. Recorded because a summary is only as trustworthy as the model behind it, and 'which model wrote this' is unrecoverable once the text is in the vault.",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "template": {
+      "type": "string",
+      "description": "The meeting template that shaped the sections.",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "inputs": {
+      "type": "object",
+      "description": "What the summary was compiled from. Present so the claim 'the summary merges the in-meeting quick notes with the post-meeting transcript' is checkable from the record rather than asserted in prose: a summary reporting zero quick notes and zero transcript characters did not merge anything.",
+      "required": [
+        "quick_notes",
+        "transcript_chars"
+      ],
+      "properties": {
+        "quick_notes": {
+          "type": "integer",
+          "description": "Quick notes, decisions, questions and highlights on the timeline at the moment the summary was compiled.",
+          "minimum": 0
+        },
+        "transcript_chars": {
+          "type": "integer",
+          "description": "Characters of transcript handed to the summariser.",
+          "minimum": 0
+        },
+        "transcript_segments": {
+          "type": "integer",
+          "description": "Authoritative transcript segments on the timeline, when the summariser was given segmented input.",
+          "minimum": 0
+        },
+        "participant_evidence": {
+          "type": "integer",
+          "description": "Roster evidence rows supplied to the summariser, including unconfirmed invited/observed names.",
+          "minimum": 0
+        },
+        "ocr_captures": {
+          "type": "integer",
+          "description": "Unverified screenshot OCR captures supplied as evidence.",
+          "minimum": 0
+        },
+        "context_hash": {
+          "type": "string",
+          "description": "SHA-256 of the exact quick-note, roster and OCR inputs used for this draft. A same-template rerun after context changes must be a new summary revision.",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "markdown": {
+      "type": "string",
+      "description": "The summary body as Markdown, without an outer heading -- the renderer owns the heading so a summary cannot escape its region by opening one. Never empty: an empty summary is an absent summary, and writing an empty runtime region into a note claims the meeting had nothing in it.",
+      "minLength": 1,
+      "maxLength": 200000
+    },
+    "approved_by_human": {
+      "const": true,
+      "description": "Always true, structurally. An unreviewed draft has exactly one legitimate home -- its own `.ai-draft.md` file, clearly labelled unreviewed -- and the moment machine text can reach the vault without a person saying so, the vault stops being a record of what people decided. Making this a const rather than a boolean means a producer cannot ship the unreviewed case by forgetting a flag."
+    },
+    "produced_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 timestamp with a UTC offset for when the summary text was produced."
+    }
+  },
+  "additionalProperties": false
+}

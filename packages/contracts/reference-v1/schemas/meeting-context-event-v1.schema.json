@@ -1,0 +1,477 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/meeting-context-event-v1.schema.json",
+  "title": "MeetingContextEvent v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "meeting_id",
+    "event_id",
+    "idempotency_key",
+    "media_offset_ms",
+    "event_type",
+    "source",
+    "authority",
+    "payload"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "meeting_id": {
+      "$ref": "#/$defs/uuid4"
+    },
+    "event_id": {
+      "$ref": "#/$defs/uuid4"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/uuid4"
+    },
+    "media_offset_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400000
+    },
+    "event_type": {
+      "enum": [
+        "marker",
+        "participant_changed",
+        "quick_note",
+        "relation_changed",
+        "screenshot",
+        "speaker_mapping_confirmed",
+        "voiceprint_enrollment_requested"
+      ]
+    },
+    "source": {
+      "enum": [
+        "ai",
+        "system",
+        "user"
+      ]
+    },
+    "authority": {
+      "enum": [
+        "confirmed",
+        "manual",
+        "suggested",
+        "system"
+      ]
+    },
+    "payload": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/quick_note"
+        },
+        {
+          "$ref": "#/$defs/marker"
+        },
+        {
+          "$ref": "#/$defs/participant_changed"
+        },
+        {
+          "$ref": "#/$defs/relation_changed"
+        },
+        {
+          "$ref": "#/$defs/speaker_mapping_confirmed"
+        },
+        {
+          "$ref": "#/$defs/voiceprint_enrollment_requested"
+        },
+        {
+          "$ref": "#/$defs/screenshot"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "ai"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "authority": {
+            "const": "suggested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "system"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "authority": {
+            "const": "system"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "user"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "authority": {
+            "enum": [
+              "confirmed",
+              "manual"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "quick_note"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/quick_note"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "marker"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/marker"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "participant_changed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/participant_changed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "relation_changed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/relation_changed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "speaker_mapping_confirmed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "user"
+          },
+          "authority": {
+            "const": "confirmed"
+          },
+          "payload": {
+            "$ref": "#/$defs/speaker_mapping_confirmed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "voiceprint_enrollment_requested"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "user"
+          },
+          "authority": {
+            "const": "confirmed"
+          },
+          "payload": {
+            "$ref": "#/$defs/voiceprint_enrollment_requested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "screenshot"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "user"
+          },
+          "authority": {
+            "enum": [
+              "confirmed",
+              "manual"
+            ]
+          },
+          "payload": {
+            "$ref": "#/$defs/screenshot"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "uuid4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "quick_note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      }
+    },
+    "marker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "note"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "action",
+            "decision",
+            "highlight",
+            "question"
+          ]
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "participant_changed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "participant_id",
+        "change",
+        "display_label"
+      ],
+      "properties": {
+        "participant_id": {
+          "$ref": "#/$defs/uuid4"
+        },
+        "change": {
+          "enum": [
+            "joined",
+            "left",
+            "updated"
+          ]
+        },
+        "display_label": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "relation_changed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_meeting_id",
+        "relation",
+        "operation"
+      ],
+      "properties": {
+        "target_meeting_id": {
+          "$ref": "#/$defs/uuid4"
+        },
+        "relation": {
+          "enum": [
+            "follows",
+            "related_to",
+            "supersedes"
+          ]
+        },
+        "operation": {
+          "enum": [
+            "added",
+            "removed"
+          ]
+        }
+      }
+    },
+    "speaker_mapping_confirmed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "speaker_id",
+        "diarization_label",
+        "mapping_scope"
+      ],
+      "properties": {
+        "speaker_id": {
+          "$ref": "#/$defs/uuid4"
+        },
+        "diarization_label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "mapping_scope": {
+          "const": "meeting"
+        }
+      }
+    },
+    "voiceprint_enrollment_requested": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "speaker_id",
+        "requested_by_user",
+        "consent_confirmed"
+      ],
+      "properties": {
+        "speaker_id": {
+          "$ref": "#/$defs/uuid4"
+        },
+        "requested_by_user": {
+          "const": true
+        },
+        "consent_confirmed": {
+          "const": true
+        }
+      }
+    },
+    "screenshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asset_relative_path",
+        "sha256",
+        "width_px",
+        "height_px",
+        "media_offset_ms",
+        "user_triggered",
+        "confirmed",
+        "default_ai_share"
+      ],
+      "properties": {
+        "asset_relative_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9._ -]+(?:/[A-Za-z0-9._ -]+)*$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "width_px": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        },
+        "height_px": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        },
+        "media_offset_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "user_triggered": {
+          "const": true
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "default_ai_share": {
+          "const": false
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "meeting_id": "11111111-1111-4111-8111-111111111111",
+  "summary_id": "2b2b2b2b-2b2b-4b2b-8b2b-2b2b2b2b2b2b",
+  "revision": 1,
+  "provider": "litellm",
+  "model": "gpt-5.6",
+  "template": "general",
+  "inputs": {
+    "quick_notes": 4,
+    "transcript_chars": 18422,
+    "transcript_segments": 96
+  },
+  "markdown": "### 摘要\n\n- 路线图评审通过，定价方案下周复议。\n\n### 待办\n\n- [ ] 出定价对比 👤 [[Aki Liu]] 📅 2026-09-05\n",
+  "approved_by_human": true,
+  "produced_at": "2026-08-29T11:02:31+00:00"
+}

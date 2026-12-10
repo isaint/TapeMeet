@@ -1,0 +1,451 @@
+import Foundation
+import XCTest
+@testable import RecorderCore
+
+/// Azure CLI (Entra ID / AAD) 资源发现、4 桶分类、持久化与跨资源路由测试。
+/// 全部使用虚构订阅 ID、虚构账号与虚构资源名。
+final class AzureResourceDiscoveryTests: XCTestCase {
+    private let demoSub1 = "00000000-0000-0000-0000-000000000001"
+    private let demoSub2 = "00000000-0000-0000-0000-000000000002"
+    private let demoTenant = "00000000-0000-0000-0000-000000000099"
+
+    private func freshDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "azure-discovery-test-\(UUID().uuidString)")!
+    }
+
+    // MARK: CLI Status
+
+    func testCheckCLIStatusNotInstalled() async {
+        let runner: AzureResourceDiscovery.CLIRunner = { _, _ in
+            (-1, Data(), Data("not found".utf8))
+        }
+        let status = await AzureResourceDiscovery.checkCLIStatus(runner: runner)
+        XCTAssertEqual(status, .notInstalled)
+        XCTAssertFalse(status.isLoggedIn)
+    }
+
+    func testCheckCLIStatusNotLoggedIn() async {
+        let runner: AzureResourceDiscovery.CLIRunner = { args, _ in
+            if args == ["account", "show", "-o", "json"] {
+                return (1, Data(), Data("Please run 'az login' to setup account.".utf8))
+            }
+            return (0, Data(), Data())
+        }
+        let status = await AzureResourceDiscovery.checkCLIStatus(runner: runner)
+        if case .notLoggedIn(let msg) = status {
+            XCTAssertTrue(msg.contains("az login"))
+        } else {
+            XCTFail("Expected .notLoggedIn, got \(status)")
+        }
+    }
+
+    func testCheckCLIStatusLoggedInParsesSubscriptions() async {
+        let showJSON = """
+        {
+          "id": "\(demoSub1)",
+          "name": "Contoso AI Dev",
+          "tenantId": "\(demoTenant)",
+          "isDefault": true,
+          "state": "Enabled",
+          "user": { "name": "alex@contoso.com", "type": "user" }
+        }
+        """
+        let listJSON = """
+        [
+          {
+            "id": "\(demoSub2)",
+            "name": "Contoso AI Prod",
+            "tenantId": "\(demoTenant)",
+            "isDefault": false,
+            "state": "Enabled",
+            "user": { "name": "alex@contoso.com" }
+          },
+          {
+            "id": "\(demoSub1)",
+            "name": "Contoso AI Dev",
+            "tenantId": "\(demoTenant)",
+            "isDefault": true,
+            "state": "Enabled",
+            "user": { "name": "alex@contoso.com" }
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000003",
+            "name": "Disabled Sub",
+            "tenantId": "\(demoTenant)",
+            "isDefault": false,
+            "state": "Disabled",
+            "user": { "name": "alex@contoso.com" }
+          }
+        ]
+        """
+        let runner: AzureResourceDiscovery.CLIRunner = { args, _ in
+            if args.prefix(2) == ["account", "show"] {
+                return (0, Data(showJSON.utf8), Data())
+            }
+            if args.prefix(2) == ["account", "list"] {
+                return (0, Data(listJSON.utf8), Data())
+            }
+            return (1, Data(), Data())
+        }
+        let status = await AzureResourceDiscovery.checkCLIStatus(runner: runner)
+        guard case .loggedIn(let current, let subs) = status else {
+            return XCTFail("Expected .loggedIn, got \(status)")
+        }
+        XCTAssertEqual(current.id, demoSub1)
+        XCTAssertEqual(current.userName, "alex@contoso.com")
+        XCTAssertEqual(subs.count, 2, "Disabled 订阅应被过滤")
+        XCTAssertEqual(subs.first?.id, demoSub1, "默认订阅排第一")
+    }
+
+    // MARK: ARM Resource & Parallel Deployment Discovery
+
+    func testDiscoverAccountsAndDeploymentsInParallel() async throws {
+        let accountsJSON = """
+        {
+          "value": [
+            {
+              "id": "/subscriptions/\(demoSub1)/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-foundry",
+              "name": "demo-foundry",
+              "kind": "AIServices",
+              "location": "swedencentral",
+              "properties": {
+                "endpoint": "https://demo-foundry.cognitiveservices.azure.com/",
+                "customSubDomainName": "demo-foundry"
+              }
+            },
+            {
+              "id": "/subscriptions/\(demoSub1)/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-speech",
+              "name": "demo-speech",
+              "kind": "SpeechServices",
+              "location": "eastus",
+              "properties": {
+                "endpoint": "https://demo-speech.cognitiveservices.azure.com/",
+                "customSubDomainName": "demo-speech"
+              }
+            },
+            {
+              "id": "/subscriptions/\(demoSub1)/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-openai",
+              "name": "demo-openai",
+              "kind": "OpenAI",
+              "location": "eastus2",
+              "properties": {
+                "endpoint": "https://demo-openai.openai.azure.com/",
+                "customSubDomainName": "demo-openai"
+              }
+            },
+            {
+              "id": "/subscriptions/\(demoSub1)/resourceGroups/rg-other/providers/Microsoft.CognitiveServices/accounts/demo-face",
+              "name": "demo-face",
+              "kind": "Face",
+              "location": "westus",
+              "properties": {
+                "endpoint": "https://demo-face.cognitiveservices.azure.com/"
+              }
+            }
+          ]
+        }
+        """
+
+        let foundryDeploymentsJSON = """
+        {
+          "value": [
+            {
+              "name": "claude-sonnet-5-5",
+              "properties": {
+                "provisioningState": "Succeeded",
+                "model": { "name": "claude-sonnet-5-5", "format": "Anthropic", "version": "1" },
+                "capabilities": { "chatCompletion": "true", "vision": "true" }
+              }
+            },
+            {
+              "name": "mai-transcribe-2-streaming",
+              "properties": {
+                "provisioningState": "Succeeded",
+                "model": { "name": "mai-transcribe-2-streaming", "format": "Microsoft" }
+              }
+            },
+            {
+              "name": "text-embedding-3-large",
+              "properties": {
+                "provisioningState": "Succeeded",
+                "model": { "name": "text-embedding-3-large", "format": "OpenAI" },
+                "capabilities": { "embeddings": "true" }
+              }
+            },
+            {
+              "name": "deepseek-r1",
+              "properties": {
+                "provisioningState": "Succeeded",
+                "model": { "name": "DeepSeek-R1", "format": "DeepSeek" },
+                "capabilities": { "chatCompletion": "true" }
+              }
+            }
+          ]
+        }
+        """
+
+        let openaiDeploymentsJSON = """
+        {
+          "value": [
+            {
+              "name": "gpt-5.4-mini",
+              "properties": {
+                "provisioningState": "Succeeded",
+                "model": { "name": "gpt-5.4-mini", "format": "OpenAI" },
+                "capabilities": { "chatCompletion": "true" }
+              }
+            },
+            {
+              "name": "gpt-4o-transcribe-diarize",
+              "properties": {
+                "provisioningState": "Succeeded",
+                "model": { "name": "gpt-4o-transcribe-diarize", "format": "OpenAI" }
+              }
+            },
+            {
+              "name": "gpt-realtime-whisper",
+              "properties": {
+                "provisioningState": "Succeeded",
+                "model": { "name": "gpt-realtime-whisper", "format": "OpenAI" }
+              }
+            },
+            {
+              "name": "dall-e-3",
+              "properties": {
+                "provisioningState": "Succeeded",
+                "model": { "name": "dall-e-3", "format": "OpenAI" }
+              }
+            }
+          ]
+        }
+        """
+
+        let fetcher: AzureResourceDiscovery.HTTPFetcher = { req in
+            let url = req.url?.absoluteString ?? ""
+            XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer fake-arm-token")
+            if url.contains("/accounts/demo-foundry/deployments") {
+                return (Data(foundryDeploymentsJSON.utf8), 200)
+            }
+            if url.contains("/accounts/demo-openai/deployments") {
+                return (Data(openaiDeploymentsJSON.utf8), 200)
+            }
+            if url.contains("/providers/Microsoft.CognitiveServices/accounts?") {
+                return (Data(accountsJSON.utf8), 200)
+            }
+            return (Data(), 404)
+        }
+
+        let catalog = try await AzureResourceDiscovery.discover(subscriptionId: demoSub1, armToken: "fake-arm-token", fetcher: fetcher)
+
+        XCTAssertEqual(catalog.accountCount, 4)
+        XCTAssertEqual(catalog.deploymentCount, 8)
+
+        // Bucket 1: speechStreaming
+        XCTAssertTrue(catalog.speechStreaming.contains { $0.wireFormat == .maiRealtime && $0.model == "mai-transcribe-2-streaming" && $0.toBinding().realtimeHost == "demo-foundry.services.ai.azure.com" })
+        XCTAssertTrue(catalog.speechStreaming.contains { $0.wireFormat == .openaiRealtime && $0.model == "gpt-realtime-whisper" })
+        XCTAssertTrue(catalog.speechStreaming.contains { $0.wireFormat == .speechUniversalV2 && $0.accountName == "demo-speech" })
+
+        // Bucket 2: fastTranscription
+        XCTAssertTrue(catalog.fastTranscription.contains { $0.wireFormat == .fastTranscription && $0.accountName == "demo-speech" })
+        XCTAssertTrue(catalog.fastTranscription.contains { $0.wireFormat == .openaiAudio && $0.model == "gpt-4o-transcribe-diarize" })
+
+        // Bucket 3: aiText
+        let claudeOpt = catalog.aiText.first { $0.model == "claude-sonnet-5-5" }
+        XCTAssertEqual(claudeOpt?.wireFormat, .anthropic)
+        XCTAssertEqual(claudeOpt?.endpoint, "https://demo-foundry.cognitiveservices.azure.com")
+        let gptOpt = catalog.aiText.first { $0.model == "gpt-5.4-mini" }
+        XCTAssertEqual(gptOpt?.wireFormat, .openai)
+        XCTAssertEqual(gptOpt?.endpoint, "https://demo-openai.openai.azure.com")
+        XCTAssertTrue(catalog.aiText.contains { $0.model == "deepseek-r1" && $0.wireFormat == .openai })
+        XCTAssertFalse(catalog.aiText.contains { $0.model == "text-embedding-3-large" }, "embedding 不应进入文本桶")
+        XCTAssertFalse(catalog.aiText.contains { $0.model == "dall-e-3" }, "生图模型不应进入文本桶")
+
+        // Bucket 4: aiVision
+        XCTAssertTrue(catalog.aiVision.contains { $0.model == "claude-sonnet-5-5" && $0.wireFormat == .anthropic })
+        XCTAssertTrue(catalog.aiVision.contains { $0.model == "gpt-5.4-mini" && $0.wireFormat == .openai })
+        XCTAssertFalse(catalog.aiVision.contains { $0.model == "deepseek-r1" }, "纯文本推理模型不应进入视觉桶")
+        XCTAssertFalse(catalog.aiVision.contains { $0.model == "text-embedding-3-large" })
+    }
+
+    func testDiscoverGracefullySkipsForbiddenAccountDeployments() async throws {
+        let accountsJSON = """
+        {
+          "value": [
+            {
+              "id": "/subscriptions/\(demoSub1)/resourceGroups/rg-1/providers/Microsoft.CognitiveServices/accounts/locked-ai",
+              "name": "locked-ai",
+              "kind": "OpenAI",
+              "location": "eastus",
+              "properties": { "endpoint": "https://locked-ai.openai.azure.com/" }
+            },
+            {
+              "id": "/subscriptions/\(demoSub1)/resourceGroups/rg-1/providers/Microsoft.CognitiveServices/accounts/open-ai",
+              "name": "open-ai",
+              "kind": "OpenAI",
+              "location": "eastus",
+              "properties": { "endpoint": "https://open-ai.openai.azure.com/" }
+            }
+          ]
+        }
+        """
+        let openDepsJSON = """
+        {
+          "value": [
+            { "name": "gpt-4o", "properties": { "provisioningState": "Succeeded", "model": { "name": "gpt-4o", "format": "OpenAI" } } }
+          ]
+        }
+        """
+        let fetcher: AzureResourceDiscovery.HTTPFetcher = { req in
+            let url = req.url?.absoluteString ?? ""
+            if url.contains("locked-ai/deployments") { return (Data("Forbidden".utf8), 403) }
+            if url.contains("open-ai/deployments") { return (Data(openDepsJSON.utf8), 200) }
+            return (Data(accountsJSON.utf8), 200)
+        }
+        let catalog = try await AzureResourceDiscovery.discover(subscriptionId: demoSub1, armToken: "tok", fetcher: fetcher)
+        XCTAssertEqual(catalog.accountCount, 2)
+        XCTAssertEqual(catalog.aiText.map(\.model), ["gpt-4o"])
+    }
+
+    // MARK: Gateway /v1/models Classification
+
+    func testClassifyGatewayModels() {
+        let models = [
+            "claude-sonnet-5-5",
+            "gpt-5.4-mini",
+            "MAI-Transcribe-2-Streaming",
+            "gpt-realtime-whisper",
+            "mai-transcribe-2.5",
+            "whisper-1",
+            "text-embedding-3-large",
+            "tts-1-hd",
+            "dall-e-3",
+            "deepseek-r1"
+        ]
+        let cat = AzureResourceDiscovery.classifyGateway(endpoint: "https://gw.contoso.example/v1", models: models)
+        XCTAssertEqual(cat.speechStreaming.first?.model, "MAI-Transcribe-2-Streaming")
+        XCTAssertEqual(cat.speechStreaming.first?.wireFormat, .maiRealtime)
+        XCTAssertTrue(cat.speechStreaming.contains { $0.model == "gpt-realtime-whisper" && $0.wireFormat == .openaiRealtime })
+
+        XCTAssertEqual(cat.fastTranscription.first?.model, "mai-transcribe-2.5")
+        XCTAssertEqual(cat.fastTranscription.first?.wireFormat, .fastTranscription)
+        XCTAssertTrue(cat.fastTranscription.contains { $0.model == "whisper-1" && $0.wireFormat == .openaiAudio })
+
+        XCTAssertTrue(cat.aiText.contains { $0.model == "claude-sonnet-5-5" && $0.wireFormat == .anthropic })
+        XCTAssertTrue(cat.aiText.contains { $0.model == "gpt-5.4-mini" && $0.wireFormat == .openai })
+        XCTAssertTrue(cat.aiText.contains { $0.model == "deepseek-r1" && $0.wireFormat == .openai })
+        XCTAssertFalse(cat.aiText.contains { $0.model == "text-embedding-3-large" })
+        XCTAssertFalse(cat.aiText.contains { $0.model == "tts-1-hd" })
+        XCTAssertFalse(cat.aiText.contains { $0.model == "dall-e-3" })
+
+        XCTAssertTrue(cat.aiVision.contains { $0.model == "claude-sonnet-5-5" })
+        XCTAssertTrue(cat.aiVision.contains { $0.model == "gpt-5.4-mini" })
+        XCTAssertFalse(cat.aiVision.contains { $0.model == "deepseek-r1" })
+    }
+
+    // MARK: Endpoint Helpers
+
+    func testAzureEndpointHelper() {
+        XCTAssertEqual(AzureEndpointHelper.resourceBase("https://demo-foundry.cognitiveservices.azure.com/openai/v1/"),
+                       "https://demo-foundry.cognitiveservices.azure.com")
+        XCTAssertEqual(AzureEndpointHelper.host(of: "https://demo-speech.cognitiveservices.azure.com/"),
+                       "demo-speech.cognitiveservices.azure.com")
+        XCTAssertEqual(AzureEndpointHelper.servicesAIHost(from: "https://demo-foundry.cognitiveservices.azure.com"),
+                       "demo-foundry.services.ai.azure.com")
+        XCTAssertEqual(AzureEndpointHelper.openAIHost(from: "https://demo-foundry.cognitiveservices.azure.com"),
+                       "demo-foundry.openai.azure.com")
+        XCTAssertEqual(AzureEndpointHelper.customSubdomain(of: "https://demo-foundry.services.ai.azure.com"),
+                       "demo-foundry")
+        XCTAssertEqual(CaptionTranslator.llmURL(model: "claude-sonnet-5-5", endpoint: "https://demo-foundry.cognitiveservices.azure.com")?.absoluteString,
+                       "https://demo-foundry.cognitiveservices.azure.com/anthropic/v1/messages")
+        XCTAssertEqual(CaptionTranslator.llmURL(model: "gpt-5.4-mini", endpoint: "https://demo-foundry.cognitiveservices.azure.com")?.absoluteString,
+                       "https://demo-foundry.cognitiveservices.azure.com/openai/v1/chat/completions")
+    }
+
+    // MARK: Persistence & Cross-Resource Routing
+
+    func testRoleSelectionStoreIsolationAndCrossResourceWiring() throws {
+        let d = freshDefaults()
+        RoleSelectionStore.setSubscription(demoSub1, d)
+        XCTAssertEqual(RoleSelectionStore.subscription(d), demoSub1)
+
+        let textBinding = RoleBinding(endpoint: "https://demo-foundry-a.cognitiveservices.azure.com",
+                                      model: "claude-sonnet-5-5", wireFormat: .anthropic, displayName: "claude-sonnet-5-5")
+        let visionBinding = RoleBinding(endpoint: "https://demo-foundry-b.cognitiveservices.azure.com",
+                                        model: "gpt-5.4-mini", wireFormat: .openai, displayName: "gpt-5.4-mini")
+        let streamBinding = RoleBinding(endpoint: "https://demo-speech-c.cognitiveservices.azure.com",
+                                        model: "mai-transcribe-2-streaming", wireFormat: .maiRealtime, displayName: "mai-transcribe-2-streaming")
+        let fastBinding = RoleBinding(endpoint: "https://demo-speech-d.cognitiveservices.azure.com",
+                                      model: "mai-transcribe-2.5", wireFormat: .fastTranscription, displayName: "mai-transcribe-2.5")
+
+        RoleSelectionStore.save(textBinding, for: .aiText, scope: .azure, d)
+        RoleSelectionStore.save(visionBinding, for: .aiVision, scope: .azure, d)
+        RoleSelectionStore.save(streamBinding, for: .speechStreaming, scope: .azure, d)
+        RoleSelectionStore.save(fastBinding, for: .fastTranscription, scope: .azure, d)
+
+        // Gateway scope stays completely separate
+        let gwText = RoleBinding(endpoint: "https://gw.contoso.example", model: "gpt-5.4", wireFormat: .openai, displayName: "gpt-5.4")
+        RoleSelectionStore.save(gwText, for: .aiText, scope: .gateway, d)
+        XCTAssertEqual(RoleSelectionStore.load(.aiText, scope: .azure, d)?.model, "claude-sonnet-5-5")
+        XCTAssertEqual(RoleSelectionStore.load(.aiText, scope: .gateway, d)?.model, "gpt-5.4")
+
+        // Verify downstream consumers pick up the persisted cross-resource bindings
+        let comp = CompanionSettings.load(d)
+        XCTAssertEqual(comp.endpoint, "https://demo-foundry-a.cognitiveservices.azure.com")
+        XCTAssertEqual(comp.recapModel, "claude-sonnet-5-5")
+        XCTAssertEqual(comp.subscription, demoSub1)
+
+        let trans = TranslationSettings.load(d)
+        XCTAssertEqual(trans.llmEndpoint, "https://demo-foundry-a.cognitiveservices.azure.com")
+        XCTAssertEqual(trans.llmModel, "claude-sonnet-5-5")
+
+        let rt = RealtimeSettings.load(d)
+        XCTAssertEqual(rt.host, "demo-speech-c.services.ai.azure.com")
+        XCTAssertEqual(rt.model, "mai-transcribe-2-streaming")
+        XCTAssertEqual(rt.rate, 16000)
+        XCTAssertEqual(rt.subscription, demoSub1)
+
+        let post = try XCTUnwrap(PostTranscript.AzureOptions.load(d))
+        XCTAssertEqual(post.host, "demo-speech-d.cognitiveservices.azure.com")
+        XCTAssertEqual(post.subscription, demoSub1)
+
+        XCTAssertEqual(ScreenReader.model(d), "gpt-5.4-mini")
+    }
+
+    func testApplyDefaultsPreservesExistingValidSelection() {
+        let d = freshDefaults()
+        let cat = AzureResourceDiscovery.classifyGateway(endpoint: "https://gw.contoso.example",
+                                                         models: ["claude-sonnet-5-5", "gpt-5.4-mini", "mai-transcribe-2.5", "mai-transcribe-2-streaming"])
+        let custom = RoleBinding(endpoint: "https://gw.contoso.example", model: "gpt-5.4-mini", wireFormat: .openai, displayName: "gpt-5.4-mini")
+        RoleSelectionStore.save(custom, for: .aiText, scope: .gateway, d)
+
+        let applied = RoleSelectionStore.applyDefaults(from: cat, scope: .gateway, d)
+        XCTAssertEqual(applied[.aiText]?.model, "gpt-5.4-mini", "已选的有效模型不应被覆盖")
+        XCTAssertEqual(applied[.speechStreaming]?.model, "mai-transcribe-2-streaming", "未选的桶应自动填入默认选项")
+        XCTAssertEqual(applied[.fastTranscription]?.model, "mai-transcribe-2.5")
+        XCTAssertNotNil(applied[.aiVision])
+    }
+
+    /// 只读联调冒烟测试（仅当设置 AIME_LIVE_AZ_SMOKE=1 时执行）：只输出数量与分类统计，不打印任何订阅 ID、账号或资源名。
+    func testLiveAzureCLIDiscoverySmoke() async throws {
+        guard ProcessInfo.processInfo.environment["AIME_LIVE_AZ_SMOKE"] == "1" else {
+            throw XCTSkip("仅在 AIME_LIVE_AZ_SMOKE=1 时执行本机只读 Azure CLI 发现冒烟测试")
+        }
+        let status = await AzureResourceDiscovery.checkCLIStatus()
+        guard case .loggedIn(let current, let subs) = status else {
+            return XCTFail("Azure CLI 未登录或不可用：\(status)")
+        }
+        let catalog = try await AzureResourceDiscovery.discover(subscriptionId: current.id)
+        let anthropicCount = catalog.aiText.filter { $0.wireFormat == .anthropic }.count
+        let openaiCount = catalog.aiText.filter { $0.wireFormat == .openai }.count
+        let maiStreamCount = catalog.speechStreaming.filter { $0.wireFormat == .maiRealtime }.count
+        let oaiStreamCount = catalog.speechStreaming.filter { $0.wireFormat == .openaiRealtime }.count
+        let speechV2Count = catalog.speechStreaming.filter { $0.wireFormat == .speechUniversalV2 }.count
+        print("LIVE_AZ_SMOKE_COUNTS: subscriptions=\(subs.count) accounts=\(catalog.accountCount) deployments=\(catalog.deploymentCount) "
+              + "speechStreaming=\(catalog.speechStreaming.count) (speechV2=\(speechV2Count), mai=\(maiStreamCount), openaiRealtime=\(oaiStreamCount)) "
+              + "fastTranscription=\(catalog.fastTranscription.count) "
+              + "aiText=\(catalog.aiText.count) (anthropic=\(anthropicCount), openai=\(openaiCount)) "
+              + "aiVision=\(catalog.aiVision.count)")
+        XCTAssertGreaterThan(subs.count, 0)
+        XCTAssertGreaterThan(catalog.accountCount, 0)
+    }
+}

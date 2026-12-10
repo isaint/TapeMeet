@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/transcription-metrics-v1.schema.json",
+  "title": "AIMeetings TranscriptionMetrics v1",
+  "description": "Observability for one transcription path over one reporting window, so operational health is contractual rather than ad-hoc logging. The two paths are measured separately: a realtime report carries only the realtime block and a fast report carries only the fast block, so path health can never be averaged together or used to justify a silent cross-path fallback.",
+  "type": "object",
+  "required": [
+    "version",
+    "meeting_id",
+    "provider_id",
+    "path",
+    "window_started_at",
+    "window_ended_at"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "meeting_id": {
+      "type": "string",
+      "description": "The meeting this record belongs to. Two identity spaces mint values that are valid here and denote different things: the meeting-journal mints a random id per meeting, while the transcription queue derives one from the recording's content hash because a queue job has no meeting to point at. A producer MUST carry through the id of the meeting this record actually describes, and MUST NOT mint a fresh one to satisfy the pattern. Shape cannot detect a violation: both spaces produce ids matching this pattern, so validating a record says nothing about whether its meeting exists. UUIDv4 when randomly minted, UUIDv5 when derived deterministically. The journal admits v4 only, so an id that must also resolve there must both be v4 and originate from the journal's identity space -- reshaping a derived id into v4 form satisfies the pattern while still naming nothing in the journal.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "provider_id": {
+      "type": "string",
+      "description": "Provider being measured. Azure AI Speech, Azure OpenAI audio transcription and Azure OpenAI Realtime are measured separately and are never conflated.",
+      "enum": ["azure_speech", "azure_openai_audio", "azure_openai_realtime", "on_device"]
+    },
+    "path": {
+      "type": "string",
+      "description": "Which path this report measures.",
+      "enum": ["realtime", "fast"]
+    },
+    "window_started_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 timestamp with a UTC offset for the start of the reporting window."
+    },
+    "window_ended_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 timestamp with a UTC offset for the end of the reporting window."
+    },
+    "realtime": {
+      "type": "object",
+      "description": "Realtime path observability. Required when path is realtime, forbidden otherwise.",
+      "required": [
+        "first_token_latency_ms",
+        "final_latency_ms",
+        "reconnect_attempts",
+        "reconnect_successes",
+        "dropped_frame_rate"
+      ],
+      "properties": {
+        "first_token_latency_ms": {
+          "type": "integer",
+          "description": "Milliseconds from audio start to the first caption revision.",
+          "minimum": 0
+        },
+        "final_latency_ms": {
+          "type": "integer",
+          "description": "Milliseconds from audio start to the final revision of a segment.",
+          "minimum": 0
+        },
+        "reconnect_attempts": {
+          "type": "integer",
+          "description": "Realtime session reconnection attempts in this window.",
+          "minimum": 0
+        },
+        "reconnect_successes": {
+          "type": "integer",
+          "description": "Successful reconnections in this window. Must never exceed reconnect_attempts.",
+          "minimum": 0
+        },
+        "dropped_frame_rate": {
+          "type": "number",
+          "description": "Fraction of captured audio frames dropped before reaching the provider, in [0, 1].",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "fast": {
+      "type": "object",
+      "description": "Fast transcription path observability. Required when path is fast, forbidden otherwise.",
+      "required": [
+        "transcription_duration_ms",
+        "failure_rate",
+        "retry_count_429",
+        "retry_count_5xx"
+      ],
+      "properties": {
+        "transcription_duration_ms": {
+          "type": "integer",
+          "description": "Wall-clock milliseconds for the fast transcription job.",
+          "minimum": 0
+        },
+        "failure_rate": {
+          "type": "number",
+          "description": "Fraction of fast transcription jobs that failed in this window, in [0, 1].",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "retry_count_429": {
+          "type": "integer",
+          "description": "Retries caused by HTTP 429 throttling.",
+          "minimum": 0
+        },
+        "retry_count_5xx": {
+          "type": "integer",
+          "description": "Retries caused by HTTP 5xx service failures.",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "path": {
+            "const": "realtime"
+          }
+        },
+        "required": ["path"]
+      },
+      "then": {
+        "required": ["realtime"],
+        "not": {
+          "required": ["fast"]
+        }
+      },
+      "else": {
+        "required": ["fast"],
+        "not": {
+          "required": ["realtime"]
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

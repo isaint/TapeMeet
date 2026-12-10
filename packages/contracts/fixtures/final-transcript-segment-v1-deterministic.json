@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "meeting_id": "04332be0-fafc-5478-8090-fd65effbce4b",
+  "segment_id": "83285722-f7b7-5fdf-85d1-c34552fa66b4",
+  "authority": "authoritative",
+  "source": "azure_speech_fast_transcription",
+  "provider_id": "azure_speech",
+  "start_ms": 12000,
+  "end_ms": 13920,
+  "text": "Let's start with the roadmap review.",
+  "produced_at": "2026-08-29T11:04:31+00:00",
+  "confidence": 0.94,
+  "speaker_tag": "speaker-1"
+}

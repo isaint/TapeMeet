@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "title": null,
+  "appName": null,
+  "startedAt": "2026-08-24T11:15:00.125Z",
+  "stoppedAt": "2026-08-24T11:47:09.500Z",
+  "participants": [],
+  "micDelaySeconds": 0.0,
+  "noteRelativePath": null,
+  "files": {
+    "mix": null,
+    "app": null,
+    "mic": "20260824_111500_mic.wav"
+  },
+  "capture": {
+    "farEndMode": "ACOUSTIC",
+    "micSource": "UNPROCESSED",
+    "micSampleRate": 48000,
+    "appSampleRate": 0,
+    "appTrackSilent": true,
+    "escalatedToAcoustic": false,
+    "device": "Android reference device",
+    "androidSdk": 35
+  }
+}

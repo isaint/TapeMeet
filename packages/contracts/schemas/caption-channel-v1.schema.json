@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/caption-channel-v1.schema.json",
+  "title": "AIMeetings CaptionChannel v1",
+  "description": "A stable machine-readable identifier for the side of the meeting that produced caption audio. Caption channels cross file and wire boundaries as these tokens only; they are never localized display strings such as `Me`, `Meeting`, `我`, or `对方`. Human-readable labels are a presentation concern resolved by each client, so adding a language or changing UI copy does not change persisted channel identity. Evolution within v1 is additive: add a new token only for a new capture source, and never change the meaning of an existing token.",
+  "type": "object",
+  "required": [
+    "version",
+    "channel_id"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "channel_id": {
+      "type": "string",
+      "description": "`mic` is audio captured by the local microphone. `app` is audio rendered by the conferencing app. These are stable source identifiers, not user-facing labels, and must not be translated.",
+      "enum": ["mic", "app"]
+    }
+  },
+  "additionalProperties": false
+}

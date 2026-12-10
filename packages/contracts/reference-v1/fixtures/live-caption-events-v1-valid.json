@@ -1,0 +1,56 @@
+[
+  {
+    "version": 1,
+    "event_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "meeting_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "session_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    "segment_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "provider_id": "azure_speech_realtime",
+    "channel": "meeting_audio",
+    "revision": 0,
+    "status": "partial",
+    "text": "Good",
+    "speaker": null,
+    "media_start_ms": 1250,
+    "media_end_ms": 1540,
+    "emitted_at": "2026-04-20T10:00:01.540Z",
+    "authority": "provisional"
+  },
+  {
+    "version": 1,
+    "event_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    "meeting_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "session_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    "segment_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "provider_id": "azure_speech_realtime",
+    "channel": "meeting_audio",
+    "revision": 1,
+    "status": "partial",
+    "text": "Good morning",
+    "speaker": null,
+    "media_start_ms": 1250,
+    "media_end_ms": 1800,
+    "emitted_at": "2026-04-20T10:00:01.800Z",
+    "authority": "provisional"
+  },
+  {
+    "version": 1,
+    "event_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+    "meeting_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "session_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    "segment_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "provider_id": "azure_speech_realtime",
+    "channel": "meeting_audio",
+    "revision": 2,
+    "status": "final",
+    "text": "Good morning.",
+    "speaker": {
+      "label": "Guest-1",
+      "scope": "session_diarization"
+    },
+    "media_start_ms": 1250,
+    "media_end_ms": 2150,
+    "emitted_at": "2026-04-20T10:00:02.150Z",
+    "authority": "provisional"
+  }
+]

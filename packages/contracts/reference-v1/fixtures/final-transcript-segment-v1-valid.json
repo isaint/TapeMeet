@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "meeting_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "session_id": "77777777-7777-4777-8777-777777777777",
+  "transcript_id": "11111111-1111-4111-8111-111111111111",
+  "segment_id": "22222222-2222-4222-8222-222222222222",
+  "segment_index": 0,
+  "provider_id": "azure_speech_fast",
+  "text": "Good morning.",
+  "media_start_ms": 1250,
+  "media_end_ms": 2150,
+  "speaker_evidence": [
+    {
+      "version": 1,
+      "evidence_id": "33333333-3333-4333-8333-333333333333",
+      "kind": "session_diarization",
+      "label": "Guest-1",
+      "scope": "session",
+      "confidence": null,
+      "source_provider_id": "azure_speech_fast",
+      "source_session_id": "77777777-7777-4777-8777-777777777777"
+    }
+  ],
+  "generated_at": "2026-04-20T10:30:00Z",
+  "authority": "authoritative"
+}

@@ -1,0 +1,5 @@
+module AimeAECC {
+    header "aime_aec.h"
+    link "c++"
+    export *
+}

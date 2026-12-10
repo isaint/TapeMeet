@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/provider-capabilities-v1.schema.json",
+  "title": "AIMeetings ProviderCapabilities v1",
+  "description": "Declares what one transcription provider can actually do, so callers never assume a capability from a provider name. Azure AI Speech, Azure OpenAI audio transcription and Azure OpenAI Realtime are distinct provider_ids with distinct capabilities and limits. The seeded Azure Fast Transcription limits (7200 seconds / 262144000 bytes) are conservative placeholders and are unverified production limits: they must be measured against the live service before they are raised, and limits_verified records whether that measurement has happened.",
+  "type": "object",
+  "required": [
+    "version",
+    "provider_id",
+    "supports_realtime",
+    "supports_fast_transcription",
+    "supports_diarization",
+    "supports_speaker_identification",
+    "max_audio_duration_seconds",
+    "max_audio_bytes",
+    "limits_verified"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "provider_id": {
+      "type": "string",
+      "description": "Stable provider identifier. These are never interchangeable.",
+      "enum": ["azure_speech", "azure_openai_audio", "azure_openai_realtime", "on_device"]
+    },
+    "supports_realtime": {
+      "type": "boolean",
+      "description": "Provider can stream provisional captions during a meeting."
+    },
+    "supports_fast_transcription": {
+      "type": "boolean",
+      "description": "Provider can produce the authoritative post-meeting transcript. Realtime support never implies fast support, or the reverse."
+    },
+    "supports_diarization": {
+      "type": "boolean",
+      "description": "Provider can emit session-local speaker tags."
+    },
+    "supports_speaker_identification": {
+      "type": "boolean",
+      "description": "Provider can map audio to a durable person identity. Diarization support never implies this."
+    },
+    "max_audio_duration_seconds": {
+      "type": "integer",
+      "description": "Conservative maximum accepted audio duration. Seeded at 7200 for Azure Fast Transcription; this is an unverified production limit that must be measured before it is raised.",
+      "minimum": 1
+    },
+    "max_audio_bytes": {
+      "type": "integer",
+      "description": "Conservative maximum accepted payload size in bytes. Seeded at 262144000 (250 MiB) for Azure Fast Transcription; this is an unverified production limit that must be measured before it is raised.",
+      "minimum": 1
+    },
+    "limits_verified": {
+      "type": "boolean",
+      "description": "False while max_audio_duration_seconds and max_audio_bytes remain unverified seeded values. It may only be set true once the limits have been measured against the live service."
+    }
+  },
+  "additionalProperties": false
+}

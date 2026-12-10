@@ -1,0 +1,36 @@
+{
+  "version": 3,
+  "title": "Weekly Product Sync",
+  "appName": "In-Person",
+  "startedAt": "2026-08-24T09:00:00Z",
+  "stoppedAt": "2026-08-24T09:42:18Z",
+  "participants": ["Aki Liu", "Jordan Smith"],
+  "calendarEvent": {
+    "eventIdentifier": "calendar-event-123",
+    "title": "Weekly Product Sync",
+    "startAt": "2026-08-24T09:00:00Z",
+    "endAt": "2026-08-24T09:45:00Z",
+    "participants": [
+      {
+        "name": "Aki Liu",
+        "email": "aki@example.com",
+        "isOrganizer": true,
+        "isCurrentUser": false
+      },
+      {
+        "name": "Jordan Smith",
+        "email": "jordan@example.com",
+        "isOrganizer": false,
+        "isCurrentUser": false
+      }
+    ]
+  },
+  "micDelaySeconds": 0.0,
+  "meetingId": "9d2b6f14-5c83-4a17-9f0e-2c7b1d4a6e58",
+  "noteRelativePath": "Meetings/2026-08-24 Weekly Product Sync.md",
+  "files": {
+    "mix": "20260824_090000_mix.wav",
+    "app": null,
+    "mic": "20260824_090000_mic.wav"
+  }
+}

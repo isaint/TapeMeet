@@ -1,0 +1,171 @@
+{
+  "state_dir": "./state",
+  "library": {
+    "root": "./state/workbench",
+    "meetings_dir": "Meetings",
+    "inbox_dir": "Inbox",
+    "assets_dir": "_assets"
+  },
+  "vault_root": "./example-vault",
+  "note_targets": [
+    {
+      "id": "default",
+      "label": "Obsidian vault",
+      "kind": "obsidian",
+      "location": "./example-vault",
+      "write_mode": "new_file",
+      "dialect": "obsidian",
+      "naming_template": "{date} {title}"
+    },
+    {
+      "id": "plain-folder",
+      "label": "Plain Markdown folder",
+      "kind": "folder",
+      "location": "./example-notes",
+      "write_mode": "new_file",
+      "dialect": "plain",
+      "naming_template": "{date} {title}"
+    },
+    {
+      "id": "journal",
+      "label": "Running journal file",
+      "kind": "existing_file",
+      "location": "./example-notes/journal.md",
+      "write_mode": "insert_under_heading",
+      "dialect": "plain",
+      "heading": "## Meetings"
+    }
+  ],
+  "default_note_target": "default",
+  "intake": {
+    "local": "./intake/local",
+    "mobile": "./intake/mobile"
+  },
+  "stability": {
+    "consecutive_scans": 2
+  },
+  "scan_interval_seconds": 10,
+  "lease_seconds": 900,
+  "min_capture_seconds": 1.0,
+  "audio": {
+    "silence_rms": 0.001
+  },
+  "retry": {
+    "max_attempts": 5,
+    "base_seconds": 30,
+    "max_seconds": 3600,
+    "jitter": 0.2
+  },
+  "tools": {
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe"
+  },
+  "provider": "azure_speech",
+  "azure_speech": {
+    "endpoint": "https://YOUR-RESOURCE-NAME.cognitiveservices.azure.com",
+    "region": "eastus2",
+    "auth_mode": "aad",
+    "api_path": "/speechtotext/transcriptions:transcribe",
+    "api_version": "2025-10-15",
+    "phrase_list": [],
+    "locales": [
+      "zh-CN",
+      "en-US"
+    ],
+    "diarization": true,
+    "max_speakers": 4,
+    "key_service": "meeting-transcription",
+    "key_account": "azure-speech",
+    "token_timeout_seconds": 30,
+    "token_command": [
+      "az",
+      "account",
+      "get-access-token",
+      "--resource",
+      "https://cognitiveservices.azure.com",
+      "--query",
+      "accessToken",
+      "-o",
+      "tsv"
+    ]
+  },
+  "litellm_speech": {
+    "endpoint": "https://YOUR-LITELLM.example/v1/audio/transcriptions",
+    "auth_mode": "api_key",
+    "model": "gpt-4o-transcribe-diarize",
+    "language": "zh",
+    "response_format": "diarized_json",
+    "chunking_strategy": "auto",
+    "key_service": "meeting-transcription",
+    "key_account": "litellm",
+    "key_lookup_timeout_seconds": 15,
+    "token_timeout_seconds": 30
+  },
+  "aoai_transcription": {
+    "endpoint": "https://YOUR-AOAI-RESOURCE.cognitiveservices.azure.com",
+    "auth_mode": "aad",
+    "deployment": "gpt-4o-transcribe-diarize",
+    "model": "gpt-4o-transcribe-diarize",
+    "api_version": "2025-03-01-preview",
+    "response_format": "diarized_json",
+    "chunking_strategy": "auto",
+    "key_service": "meeting-transcription",
+    "key_account": "azure-openai",
+    "token_timeout_seconds": 30,
+    "token_command": [
+      "az",
+      "account",
+      "get-access-token",
+      "--resource",
+      "https://cognitiveservices.azure.com",
+      "--query",
+      "accessToken",
+      "-o",
+      "tsv"
+    ]
+  },
+  "control_api": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 9877,
+    "token_file": "control-api.token"
+  },
+  "ai_draft": {
+    "enabled": false,
+    "provider": "litellm",
+    "auth_mode": "api_key",
+    "endpoint": "https://YOUR-LITELLM.example/v1/chat/completions",
+    "model": "gpt-5.6",
+    "model_presets": [
+      "gpt-5.6",
+      "claude-sonnet-5"
+    ],
+    "custom_instructions": "",
+    "prompt": "",
+    "language": "",
+    "default_template": "general",
+    "templates": {
+      "standup": {
+        "label": "每日站会",
+        "sections": [
+          { "key": "yesterday", "title": "昨日完成" },
+          { "key": "speaker_views", "title": "发言人观点", "style": "speakers" },
+          { "key": "action_items", "title": "待办项", "style": "tasks" },
+          { "key": "unconfirmed_facts", "title": "未经确认的事实" }
+        ]
+      }
+    },
+    "key_service": "meeting-ai-draft",
+    "key_account": "litellm",
+    "max_input_chars": 200000,
+    "timeout_seconds": 300,
+    "temperature": 0.1,
+    "token_timeout_seconds": 30
+  },
+  "realtime_captions": {
+    "enabled": false,
+    "api_version": "2025-04-01-preview",
+    "intent": "transcription",
+    "auth_mode": "aad"
+  }
+}

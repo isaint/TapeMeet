@@ -1,0 +1,21 @@
+# Build output
+build/
+dist/
+bin/
+obj/
+*.user
+
+# Upstream macOS source, cloned for reference only — not part of this repository
+AIMeetings/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# Local runtime state
+*.log
+
+# Test scratch left behind by the queue suite
+.test-scratch/

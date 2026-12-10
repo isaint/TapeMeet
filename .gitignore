@@ -1,0 +1,23 @@
+.DS_Store
+
+# Python bytecode, wherever it is generated
+__pycache__/
+*.py[cod]
+
+# Platform build and local signing state
+apps/macos/.build/
+apps/macos/.env
+apps/recorder/.build/
+apps/recorder/.build-public/
+apps/recorder/.swiftpm/
+apps/recorder/dist/
+apps/windows/**/bin/
+apps/windows/**/obj/
+apps/windows/dist/
+*.dmg
+
+# Embedded transcription runtime development state
+packages/transcription-runtime/.venv/
+packages/transcription-runtime/*.egg-info/
+packages/transcription-runtime/config.json
+packages/contracts/.venv/

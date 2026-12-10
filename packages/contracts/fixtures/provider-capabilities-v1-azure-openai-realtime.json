@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "provider_id": "azure_openai_realtime",
+  "supports_realtime": true,
+  "supports_fast_transcription": false,
+  "supports_diarization": false,
+  "supports_speaker_identification": false,
+  "max_audio_duration_seconds": 3600,
+  "max_audio_bytes": 26214400,
+  "limits_verified": false
+}

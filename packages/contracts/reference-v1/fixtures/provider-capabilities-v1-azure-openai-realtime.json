@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "provider_id": "azure_openai_realtime",
+  "mode": "realtime",
+  "output": {
+    "kind": "live_caption",
+    "authority": "provisional"
+  },
+  "features": {
+    "bounded_backpressure": true,
+    "continuous_recognition": true,
+    "disconnect_rebuild": true,
+    "live_diarization_modes": [],
+    "media_timestamps": true,
+    "token_refresh": true,
+    "turn_rollover": true
+  },
+  "limits": {
+    "max_media_duration_ms": null,
+    "max_media_bytes": null
+  },
+  "metrics": [
+    "first_caption_latency_ms",
+    "final_caption_latency_ms",
+    "reconnect_attempts",
+    "reconnect_successes",
+    "frames_accepted",
+    "frames_dropped",
+    "token_refreshes",
+    "turn_rollovers"
+  ]
+}

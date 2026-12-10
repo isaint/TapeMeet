@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/quick-note-v1.schema.json",
+  "title": "AIMeetings QuickNote v1",
+  "description": "One captured thought, with or without a meeting behind it. Quick notes previously required a meeting id, so an idea captured between meetings had nowhere to land. This contract is the request body of POST /v1/notes/quick and the payload of the journal event it becomes; the two are the same shape on purpose, so what the client sent is what the timeline stores and nothing is reinterpreted in between.",
+  "type": "object",
+  "required": [
+    "version",
+    "note_id",
+    "text",
+    "captured_at",
+    "source"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "note_id": {
+      "type": "string",
+      "description": "Client-generated UUIDv4, and the idempotency key. Not optional: the capture trigger is a global hot key, so a double fire and a network retry are the normal case rather than the exception, and without a key each of them lands a duplicate note. UUIDv4 specifically because the journal admits no other shape for an idempotency key.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "text": {
+      "type": "string",
+      "description": "The note body, UTF-8. Never empty: an empty note is a misfire of the hot key, and storing it would train the user to ignore their own inbox.",
+      "minLength": 1,
+      "maxLength": 8192
+    },
+    "captured_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 carrying the client's LOCAL UTC offset, from the client's clock. The client's clock rather than the server's because the note is timestamped when the thought happened and the request may be a retry minutes later. The offset must be the local one: the vault is a human diary, so which page a note lands on and what time it shows are decided by the wall clock the user was looking at, not by UTC. 2026-09-01T23:30:00Z and 2026-09-02T07:30:00+08:00 are the same instant and deliberately file to different days -- only the second says where the user was, and normalising to GMT destroys that permanently. The pattern enforces an explicit offset because a bare local timestamp does not answer the question at all; `Z` remains legal for a client genuinely at UTC+0. Note that Swift's JSONEncoder .iso8601 strategy always emits GMT and must not be used.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}[Tt]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-]\\d{2}:\\d{2})$"
+    },
+    "media_offset_ms": {
+      "type": "integer",
+      "description": "Where in the recording this note was taken, in milliseconds, for an in-meeting capture. Absent means the note has no position in the media -- a thought captured before recording started is the ordinary case -- and it is rendered without a timecode. Absent rather than zero on purpose: a zero is indistinguishable from a note genuinely taken at the top of the recording, and it sorted every untimed note above every measured one.",
+      "minimum": 0,
+      "maximum": 86400000
+    },
+    "source": {
+      "type": "string",
+      "description": "How the text was captured. It decides the note's provenance label and, more importantly, keeps typed text distinguishable from machine-recognised text: those two are not equally trustworthy and a note that merges them cannot be audited later.",
+      "enum": [
+        "hotkey",
+        "menu",
+        "dictation",
+        "ocr",
+        "import"
+      ]
+    },
+    "meeting_id": {
+      "description": "The meeting this note belongs to, or null for an idea captured outside any meeting. Null routes the note to the configured inbox; a non-null id must name a meeting that already exists, and the note lands in that meeting's context section exactly as an in-meeting quick note always has.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "tags": {
+      "type": "array",
+      "description": "Optional free tags carried through to the note.",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "attachment": {
+      "type": "object",
+      "description": "Optional locally-stored screenshot referenced by an OCR capture. Bytes are never carried on this wire and are never uploaded to the summary model.",
+      "required": ["name", "sha256", "media_type", "byte_size", "width_px", "height_px"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^aimeetings-screenshot-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.png$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "media_type": {
+          "const": "image/png"
+        },
+        "byte_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8388608
+        },
+        "width_px": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        },
+        "height_px": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["attachment"]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "ocr"
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

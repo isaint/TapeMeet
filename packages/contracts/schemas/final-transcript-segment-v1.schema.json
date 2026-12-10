@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/final-transcript-segment-v1.schema.json",
+  "title": "AIMeetings FinalTranscriptSegment v1",
+  "description": "A post-meeting Azure Speech Fast Transcription segment. This is the authoritative transcript of record. `source` is pinned to the fast path so realtime caption output can never be laundered into an authoritative segment, and this schema has no field that can express a fallback to the realtime path.",
+  "type": "object",
+  "required": [
+    "version",
+    "meeting_id",
+    "segment_id",
+    "authority",
+    "source",
+    "provider_id",
+    "start_ms",
+    "end_ms",
+    "text",
+    "produced_at"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "meeting_id": {
+      "type": "string",
+      "description": "The meeting this record belongs to. Two identity spaces mint values that are valid here and denote different things: the meeting-journal mints a random id per meeting, while the transcription queue derives one from the recording's content hash because a queue job has no meeting to point at. A producer MUST carry through the id of the meeting this record actually describes, and MUST NOT mint a fresh one to satisfy the pattern. Shape cannot detect a violation: both spaces produce ids matching this pattern, so validating a record says nothing about whether its meeting exists. UUIDv4 when randomly minted, UUIDv5 when derived deterministically. The journal admits v4 only, so an id that must also resolve there must both be v4 and originate from the journal's identity space -- reshaping a derived id into v4 form satisfies the pattern while still naming nothing in the journal.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "segment_id": {
+      "type": "string",
+      "description": "Stable identifier for this authoritative segment. It is independent of any realtime caption segment_id. UUIDv4 when randomly minted, or UUIDv5 when derived deterministically from a stable name such as the job's content hash, so reruns republish identical ids.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "authority": {
+      "const": "authoritative",
+      "description": "Only fast transcription output may claim authority. Realtime captions are always provisional."
+    },
+    "source": {
+      "const": "azure_speech_fast_transcription",
+      "description": "Pins this segment to the Azure Speech Fast Transcription path."
+    },
+    "provider_id": {
+      "type": "string",
+      "description": "Provider that produced the segment. Azure AI Speech, Azure OpenAI audio transcription and Azure OpenAI Realtime are distinct providers and are never conflated.",
+      "enum": [
+        "azure_speech",
+        "azure_openai_audio",
+        "azure_openai_realtime",
+        "on_device"
+      ]
+    },
+    "start_ms": {
+      "type": "integer",
+      "description": "Segment start offset from the start of the meeting media, in milliseconds.",
+      "minimum": 0
+    },
+    "end_ms": {
+      "type": "integer",
+      "description": "Segment end offset from the start of the meeting media, in milliseconds. Must be greater than or equal to start_ms.",
+      "minimum": 0
+    },
+    "text": {
+      "type": "string",
+      "description": "Authoritative text for this segment."
+    },
+    "produced_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 timestamp with a UTC offset for when fast transcription produced this segment."
+    },
+    "confidence": {
+      "type": "number",
+      "description": "Provider-reported confidence in [0, 1], when the provider supplies one.",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "speaker_tag": {
+      "type": "string",
+      "description": "Session-local Azure diarization tag only. It is never a cross-meeting identity and must not be treated as a person_id. A spaced 'Speaker 1' is a display label, not this field, and is rejected here as it already is by LiveCaptionEvent.sanitizedSpeakerTag and by control_api. The UUID exclusion below makes that structural: a person_id written into this field is invalid, not merely discouraged.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+      "not": {
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+      }
+    }
+  },
+  "additionalProperties": false
+}

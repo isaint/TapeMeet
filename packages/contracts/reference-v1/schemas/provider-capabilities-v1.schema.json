@@ -1,0 +1,301 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aimeetings.local/contracts/provider-capabilities-v1.schema.json",
+  "title": "ProviderCapabilities v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "provider_id",
+    "mode",
+    "output",
+    "features",
+    "limits",
+    "metrics"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "provider_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "mode": {
+      "enum": [
+        "realtime",
+        "fast"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "authority"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "live_caption",
+            "final_transcript"
+          ]
+        },
+        "authority": {
+          "enum": [
+            "provisional",
+            "authoritative"
+          ]
+        }
+      }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bounded_backpressure",
+        "continuous_recognition",
+        "disconnect_rebuild",
+        "live_diarization_modes",
+        "media_timestamps",
+        "token_refresh",
+        "turn_rollover"
+      ],
+      "properties": {
+        "bounded_backpressure": {
+          "type": "boolean"
+        },
+        "continuous_recognition": {
+          "type": "boolean"
+        },
+        "disconnect_rebuild": {
+          "type": "boolean"
+        },
+        "live_diarization_modes": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "conversation_transcriber"
+            ]
+          }
+        },
+        "media_timestamps": {
+          "const": true
+        },
+        "token_refresh": {
+          "type": "boolean"
+        },
+        "turn_rollover": {
+          "type": "boolean"
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_media_duration_ms",
+        "max_media_bytes"
+      ],
+      "properties": {
+        "max_media_duration_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7200000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_media_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 262144000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 14,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "duration_ms",
+          "failures",
+          "final_caption_latency_ms",
+          "first_caption_latency_ms",
+          "frames_accepted",
+          "frames_dropped",
+          "reconnect_attempts",
+          "reconnect_successes",
+          "retries_429",
+          "retries_5xx",
+          "successes",
+          "timestamp_completeness",
+          "token_refreshes",
+          "turn_rollovers"
+        ]
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "realtime"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "output": {
+            "properties": {
+              "kind": {
+                "const": "live_caption"
+              },
+              "authority": {
+                "const": "provisional"
+              }
+            }
+          },
+          "limits": {
+            "properties": {
+              "max_media_duration_ms": {
+                "type": "null"
+              },
+              "max_media_bytes": {
+                "type": "null"
+              }
+            }
+          },
+          "metrics": {
+            "allOf": [
+              {
+                "contains": {
+                  "const": "first_caption_latency_ms"
+                }
+              },
+              {
+                "contains": {
+                  "const": "final_caption_latency_ms"
+                }
+              },
+              {
+                "contains": {
+                  "const": "reconnect_attempts"
+                }
+              },
+              {
+                "contains": {
+                  "const": "reconnect_successes"
+                }
+              },
+              {
+                "contains": {
+                  "const": "frames_accepted"
+                }
+              },
+              {
+                "contains": {
+                  "const": "frames_dropped"
+                }
+              },
+              {
+                "contains": {
+                  "const": "token_refreshes"
+                }
+              },
+              {
+                "contains": {
+                  "const": "turn_rollovers"
+                }
+              }
+            ],
+            "maxItems": 8
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "output": {
+            "properties": {
+              "kind": {
+                "const": "final_transcript"
+              },
+              "authority": {
+                "const": "authoritative"
+              }
+            }
+          },
+          "features": {
+            "properties": {
+              "live_diarization_modes": {
+                "maxItems": 0
+              }
+            }
+          },
+          "limits": {
+            "properties": {
+              "max_media_duration_ms": {
+                "type": "integer"
+              },
+              "max_media_bytes": {
+                "type": "integer"
+              }
+            }
+          },
+          "metrics": {
+            "allOf": [
+              {
+                "contains": {
+                  "const": "duration_ms"
+                }
+              },
+              {
+                "contains": {
+                  "const": "successes"
+                }
+              },
+              {
+                "contains": {
+                  "const": "failures"
+                }
+              },
+              {
+                "contains": {
+                  "const": "retries_429"
+                }
+              },
+              {
+                "contains": {
+                  "const": "retries_5xx"
+                }
+              },
+              {
+                "contains": {
+                  "const": "timestamp_completeness"
+                }
+              }
+            ],
+            "maxItems": 6
+          }
+        }
+      }
+    }
+  ]
+}

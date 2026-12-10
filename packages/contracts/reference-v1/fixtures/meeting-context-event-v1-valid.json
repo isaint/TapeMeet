@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "meeting_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "event_id": "81818181-8181-4181-8181-818181818181",
+  "idempotency_key": "82828282-8282-4282-8282-828282828282",
+  "media_offset_ms": 1250,
+  "event_type": "quick_note",
+  "source": "user",
+  "authority": "manual",
+  "payload": {
+    "text": "Follow up next week."
+  }
+}

@@ -1,0 +1,26 @@
+[project]
+name = "aime-meeting-transcription-queue"
+version = "0.1.0"
+description = "Durable local queue for meeting transcription and Obsidian publishing"
+requires-python = ">=3.11"
+dependencies = [
+    "keyring==25.6.0; sys_platform == 'win32'",
+    # AES-256-GCM for the encrypted voice store. macOS is excluded on purpose:
+    # it reaches the same primitive through CommonCrypto via ctypes, and its
+    # stock python3 is externally managed (PEP 668), so a hard wheel dependency
+    # would break macOS installs to fix a Windows/Linux problem.
+    "cryptography==50.0.0; sys_platform != 'darwin'",
+]
+
+[project.scripts]
+aime-meeting-queue = "transcription_queue.core:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["transcription_queue"]
+
+[tool.setuptools.package-data]
+transcription_queue = ["static/*.html"]
