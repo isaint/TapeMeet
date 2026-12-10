@@ -15,21 +15,30 @@ public sealed class CaptionsOverlayForm : Form
 
     public CaptionsOverlayForm(int opacityPercent)
     {
+        AutoScaleMode = AutoScaleMode.None;
+        var s = BrandTheme.ScaleFactor(this);
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
-        BackColor = Color.FromArgb(16, 16, 16);
+        BackColor = BrandTheme.BrandDeep;
         Opacity = Math.Clamp(opacityPercent, 30, 100) / 100.0;
-        Width = Math.Min(1100, Screen.PrimaryScreen?.WorkingArea.Width - 80 ?? 900);
-        Height = 132;
+        Width = Math.Min(BrandTheme.S(s, 860), (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - BrandTheme.S(s, 64));
+        Height = BrandTheme.S(s, 108);
+        HandleCreated += (_, _) => BrandTheme.ApplyWindowChrome(this, BrandTheme.BrandDeep);
+        Paint += (_, e) =>
+        {
+            using var pen = new Pen(Color.FromArgb(110, 0xA7, 0x8B, 0xFA), Math.Max(1f, s));
+            e.Graphics.DrawRectangle(pen, 0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        };
         _text = new Label
         {
             Dock = DockStyle.Fill,
+            BackColor = Color.Transparent,
             ForeColor = Color.White,
-            Font = new Font(SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericSansSerif, 14f, FontStyle.Regular),
+            Font = BrandTheme.UiFont(13f, FontStyle.Regular),
             TextAlign = ContentAlignment.MiddleLeft,
-            Padding = new Padding(18, 12, 18, 12),
+            Padding = BrandTheme.Pad(s, 20, 12, 20, 12),
             UseMnemonic = false
         };
         Controls.Add(_text);
@@ -49,7 +58,7 @@ public sealed class CaptionsOverlayForm : Form
 
     public void Show(IReadOnlyList<string> lines)
     {
-        _text.Text = lines.Count == 0 ? "Listening…" : string.Join(Environment.NewLine, lines);
+        _text.Text = lines.Count == 0 ? "正在聆听实时字幕…" : string.Join(Environment.NewLine, lines);
         if (!Visible) Show();
     }
 
@@ -57,8 +66,9 @@ public sealed class CaptionsOverlayForm : Form
 
     private void MoveToDefaultPosition()
     {
+        var s = BrandTheme.ScaleFactor(this);
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
-        Location = new Point(area.Left + ((area.Width - Width) / 2), area.Bottom - Height - 48);
+        Location = new Point(area.Left + ((area.Width - Width) / 2), area.Bottom - Height - BrandTheme.S(s, 48));
     }
 
     private void OnMouseDownDrag(object? sender, MouseEventArgs e)
