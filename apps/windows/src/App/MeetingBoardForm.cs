@@ -39,10 +39,12 @@ public sealed class MeetingBoardForm : Form
     private readonly string _companionPath;
     private MeetingCompanionDocument _document = new();
     private readonly MeetingBoardRenderer _renderer = new();
-    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill, AccessibleName = "会议画板视图" };
+    private readonly List<PillButton> _viewButtons = [];
     private readonly List<PictureBox> _canvases = [];
     private readonly List<Panel> _scrollPanels = [];
-    private MeetingBoardView CurrentView => (MeetingBoardView)Math.Max(0, _tabs.SelectedIndex);
+    private int _selectedIndex;
+
+    public MeetingBoardView CurrentView => (MeetingBoardView)_selectedIndex;
 
     public MeetingBoardForm(string companionPath)
     {
@@ -50,42 +52,118 @@ public sealed class MeetingBoardForm : Form
         AutoScaleMode = AutoScaleMode.None;
         var s = BrandTheme.ScaleFactor(this);
         Font = BrandTheme.UiFont(9.5f);
-        Text = "会议画板";
-        ClientSize = BrandTheme.Sz(s, 1120, 760);
-        MinimumSize = BrandTheme.Sz(s, 580, 440);
+        Text = $"{Brand.ProductName} · 会议画板";
+        ClientSize = BrandTheme.Sz(s, 1140, 780);
+        MinimumSize = BrandTheme.Sz(s, 620, 460);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = BrandTheme.Canvas;
         Icon = BrandLogo.CreateIcon(64);
         HandleCreated += (_, _) => BrandTheme.ApplyWindowChrome(this, BrandTheme.Surface);
 
-        var toolbar = new Panel { Dock = DockStyle.Top, Height = BrandTheme.S(s, 54), Padding = BrandTheme.Pad(s, 14, 10, 14, 10), BackColor = BrandTheme.Surface };
+        // Modern top toolbar: segmented view switcher on the left, live indicator + actions on the right.
+        var toolbar = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = BrandTheme.S(s, 58),
+            Padding = BrandTheme.Pad(s, 18, 11, 18, 11),
+            BackColor = BrandTheme.Surface
+        };
         toolbar.Paint += (_, e) =>
         {
             using var pen = new Pen(BrandTheme.Border, Math.Max(1, BrandTheme.S(s, 1)));
             e.Graphics.DrawLine(pen, 0, toolbar.Height - 1, toolbar.Width, toolbar.Height - 1);
         };
-        var rightBtns = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = BrandTheme.Surface };
-        var export = new PillButton { Text = "导出 PNG…", Variant = PillButtonVariant.Primary, Size = BrandTheme.Sz(s, 108, 34), Font = BrandTheme.UiFont(9f, FontStyle.Bold), AccessibleName = "导出 PNG", Margin = BrandTheme.Pad(s, 8, 0, 0, 0) };
+
+        var leftNav = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Left,
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = BrandTheme.Surface
+        };
+        var contentHost = new Panel { Dock = DockStyle.Fill, BackColor = MeetingBoardRenderer.Surface };
+
+        string[] viewNames = ["画板", "时间线", "脑图"];
+        for (var i = 0; i < viewNames.Length; i++)
+        {
+            var idx = i;
+            var name = viewNames[i];
+            var btn = new PillButton
+            {
+                Text = name,
+                Variant = idx == 0 ? PillButtonVariant.Primary : PillButtonVariant.Secondary,
+                CornerRadius = 9,
+                Size = BrandTheme.Sz(s, 84, 34),
+                Font = BrandTheme.UiFont(9f, idx == 0 ? FontStyle.Bold : FontStyle.Regular),
+                Margin = BrandTheme.Pad(s, 0, 0, 8, 0),
+                AccessibleName = name + "视图"
+            };
+            btn.Click += (_, _) => SelectView(idx);
+            _viewButtons.Add(btn);
+            leftNav.Controls.Add(btn);
+
+            var scroll = new Panel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = MeetingBoardRenderer.Surface,
+                TabStop = true,
+                Visible = idx == 0,
+                AccessibleName = name + "滚动画布"
+            };
+            var canvas = new PictureBox
+            {
+                Location = Point.Empty,
+                SizeMode = PictureBoxSizeMode.StretchImage,
+                BackColor = MeetingBoardRenderer.Surface,
+                AccessibleName = name + "完整画布"
+            };
+            scroll.Controls.Add(canvas);
+            contentHost.Controls.Add(scroll);
+            _canvases.Add(canvas);
+            _scrollPanels.Add(scroll);
+        }
+
+        var rightBtns = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+            BackColor = BrandTheme.Surface
+        };
+        var export = new PillButton
+        {
+            Text = "导出 PNG…",
+            Variant = PillButtonVariant.Primary,
+            CornerRadius = 9,
+            Size = BrandTheme.Sz(s, 108, 34),
+            Font = BrandTheme.UiFont(9f, FontStyle.Bold),
+            AccessibleName = "导出 PNG",
+            Margin = BrandTheme.Pad(s, 8, 0, 0, 0)
+        };
         export.Click += (_, _) => ExportPng();
-        var refresh = new PillButton { Text = "刷新", Variant = PillButtonVariant.Secondary, Size = BrandTheme.Sz(s, 76, 34), Font = BrandTheme.UiFont(9f), AccessibleName = "刷新画板", Margin = BrandTheme.Pad(s, 8, 0, 0, 0) };
+        var refresh = new PillButton
+        {
+            Text = "刷新",
+            Variant = PillButtonVariant.Secondary,
+            CornerRadius = 9,
+            Size = BrandTheme.Sz(s, 76, 34),
+            Font = BrandTheme.UiFont(9f),
+            AccessibleName = "刷新画板",
+            Margin = BrandTheme.Pad(s, 8, 0, 0, 0)
+        };
         refresh.Click += (_, _) => RefreshNow();
         rightBtns.Controls.Add(export);
         rightBtns.Controls.Add(refresh);
         rightBtns.Controls.Add(_liveMarker);
-        toolbar.Controls.Add(rightBtns);
 
-        foreach (var name in new[] { "画板", "时间线", "脑图" })
-        {
-            var tab = new TabPage(name) { BackColor = MeetingBoardRenderer.Surface };
-            var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = MeetingBoardRenderer.Surface, TabStop = true, AccessibleName = name + "滚动画布" };
-            var canvas = new PictureBox { Location = Point.Empty, SizeMode = PictureBoxSizeMode.StretchImage, BackColor = MeetingBoardRenderer.Surface, AccessibleName = name + "完整画布" };
-            scroll.Controls.Add(canvas);
-            tab.Controls.Add(scroll);
-            _tabs.TabPages.Add(tab);
-            _canvases.Add(canvas); _scrollPanels.Add(scroll);
-        }
-        _tabs.SelectedIndexChanged += (_, _) => RenderCurrent();
-        Controls.Add(_tabs); Controls.Add(toolbar);
+        toolbar.Controls.Add(rightBtns);
+        toolbar.Controls.Add(leftNav);
+        Controls.Add(contentHost);
+        Controls.Add(toolbar);
+
         Reload();
         _stamp = FileStamp.Read(_companionPath);
         // The runtime rewrites the companion file during a live meeting; a cheap mtime/size poll
@@ -98,13 +176,32 @@ public sealed class MeetingBoardForm : Form
     private readonly System.Windows.Forms.Timer _reloadTimer = new() { Interval = ReloadIntervalMilliseconds };
     private readonly Label _liveMarker = new()
     {
-        Text = "● 会中", AutoSize = true, Visible = false, ForeColor = MeetingBoardRenderer.Accent,
-        Margin = new Padding(8, 8, 12, 0), AccessibleName = "会中，画板会自动更新"
+        Text = "● 会中自动更新", AutoSize = true, Visible = false, ForeColor = BrandTheme.BrandBlue,
+        BackColor = BrandTheme.Surface, Margin = new Padding(8, 8, 12, 0), AccessibleName = "会中，画板会自动更新"
     };
     private (DateTime WriteTimeUtc, long Length)? _stamp;
 
     public bool IsLive => _document.Live;
     public string BoardTitle => _document.Title;
+    public Image? CurrentImage => _canvases[_selectedIndex].Image;
+
+    public void SelectView(MeetingBoardView view) => SelectView((int)view);
+
+    private void SelectView(int index)
+    {
+        if (index < 0 || index >= _scrollPanels.Count) return;
+        _selectedIndex = index;
+        for (var i = 0; i < _scrollPanels.Count; i++)
+        {
+            var active = i == index;
+            _scrollPanels[i].Visible = active;
+            if (active) _scrollPanels[i].BringToFront();
+            _viewButtons[i].Variant = active ? PillButtonVariant.Primary : PillButtonVariant.Secondary;
+            _viewButtons[i].Font = BrandTheme.UiFont(9f, active ? FontStyle.Bold : FontStyle.Regular);
+            _viewButtons[i].Invalidate();
+        }
+        RenderCurrent();
+    }
 
     public void Reload()
     {
@@ -112,11 +209,11 @@ public sealed class MeetingBoardForm : Form
         var document = MeetingCompanionDocument.Load(_companionPath);
         _document = document;
         _liveMarker.Visible = document.Live;
-        Text = document.Live ? "会议画板 · 会中" : "会议画板";
-        var scroll = _tabs.SelectedIndex >= 0 ? _scrollPanels[_tabs.SelectedIndex].AutoScrollPosition : Point.Empty;
+        Text = document.Live ? $"{Brand.ProductName} · 会议画板（会中）" : $"{Brand.ProductName} · 会议画板";
+        var scroll = _scrollPanels[_selectedIndex].AutoScrollPosition;
         foreach (var canvas in _canvases) { var previous = canvas.Image; canvas.Image = null; previous?.Dispose(); }
         RenderCurrent();
-        if (_tabs.SelectedIndex >= 0) _scrollPanels[_tabs.SelectedIndex].AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
+        _scrollPanels[_selectedIndex].AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
     }
 
     /// <summary>Reloads when the file's write time or size changed. Unreadable or half-written files keep the last good board.</summary>
@@ -151,15 +248,14 @@ public sealed class MeetingBoardForm : Form
 
     private void RenderCurrent()
     {
-        if (_tabs.SelectedIndex < 0) return;
-        var canvas = _canvases[_tabs.SelectedIndex];
+        var canvas = _canvases[_selectedIndex];
         if (canvas.Image is not null) return;
         var image = _renderer.Render(_document, CurrentView);
         canvas.Image = image;
         // Image is rendered at 2x scale; display at native DPI ratio so 200% displays show crisp 1:1 pixels.
         var factor = Math.Max(0.5f, (DeviceDpi / 96f) / 2f);
         canvas.Size = new Size(Math.Max(1, (int)MathF.Round(image.Width * factor)), Math.Max(1, (int)MathF.Round(image.Height * factor)));
-        _scrollPanels[_tabs.SelectedIndex].AutoScrollMinSize = canvas.Size;
+        _scrollPanels[_selectedIndex].AutoScrollMinSize = canvas.Size;
     }
 
     private void RefreshNow()

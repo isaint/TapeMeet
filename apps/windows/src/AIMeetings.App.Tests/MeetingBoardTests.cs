@@ -304,15 +304,25 @@ public sealed class OverviewRenderingTests
         using var dir = TestDir.Create();
         var input = Path.Combine(dir.Path, "meeting_companion.json"); File.WriteAllText(input, "{}");
         using var form = new MeetingBoardForm(input);
-        var tabs = Assert.Single(form.Controls.OfType<TabControl>());
-        Assert.Equal(new[] { "画板", "时间线", "脑图" }, tabs.TabPages.Cast<TabPage>().Select(t => t.Text));
-        Assert.True(tabs.TabStop);
-        var buttons = form.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<FlowLayoutPanel>()).SelectMany(p => p.Controls.OfType<PillButton>()).Select(b => b.AccessibleName).ToArray();
-        Assert.Contains("导出 PNG", buttons);
-        Assert.Contains("刷新画板", buttons);
-        tabs.SelectedIndex = 1; tabs.SelectedIndex = 2;
+        var buttons = form.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<FlowLayoutPanel>()).SelectMany(p => p.Controls.OfType<PillButton>()).ToArray();
+        var names = buttons.Select(b => b.AccessibleName).ToArray();
+        Assert.Contains("画板视图", names);
+        Assert.Contains("时间线视图", names);
+        Assert.Contains("脑图视图", names);
+        Assert.Contains("导出 PNG", names);
+        Assert.Contains("刷新画板", names);
+        Assert.All(buttons, b => Assert.True(b.TabStop));
+        Assert.Equal(MeetingBoardView.Board, form.CurrentView);
+        Assert.NotNull(form.CurrentImage);
+        form.SelectView(MeetingBoardView.Timeline);
+        Assert.Equal(MeetingBoardView.Timeline, form.CurrentView);
+        Assert.NotNull(form.CurrentImage);
+        form.SelectView(MeetingBoardView.Mind);
+        Assert.Equal(MeetingBoardView.Mind, form.CurrentView);
         File.WriteAllText(input, CompanionSamples.LongJson()); form.Reload();
-        Assert.All(tabs.TabPages.Cast<TabPage>(), tab => Assert.True(Assert.Single(tab.Controls.OfType<Panel>()).AutoScroll));
+        Assert.NotNull(form.CurrentImage);
+        var scrollers = form.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Panel>()).Where(p => p.AutoScroll).ToArray();
+        Assert.Equal(3, scrollers.Length);
     });
     [Fact]
     public void Stat_cards_and_colored_banners_render_cleanly() => CompanionSamples.Sta(() =>
