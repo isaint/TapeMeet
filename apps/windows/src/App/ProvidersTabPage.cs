@@ -41,10 +41,10 @@ public sealed class ProvidersTabPage : UserControl
         BorderStyle = BorderStyle.FixedSingle,
         BackColor = BrandTheme.Surface
     };
-    private readonly TextBox _endpoint = new() { Dock = DockStyle.Fill };
+    private readonly ModernTextBox _endpoint = new() { Dock = DockStyle.Fill };
     private readonly ComboBox _model = new() { Dock = DockStyle.Fill };
-    private readonly ComboBox _auth = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly CheckBox _enabled = new() { Text = "启用 AI 会议总结与一图流画板", AutoSize = true, Visible = false, BackColor = BrandTheme.Surface };
+    private readonly ModernComboBox _auth = new() { Dock = DockStyle.Fill };
+    private readonly ModernToggle _enabled = new() { Text = "启用 AI 会议总结与一图流画板", Visible = false };
     private readonly PillButton _save;
     private readonly PillButton _test;
     private readonly PillButton _setKey;
@@ -55,7 +55,7 @@ public sealed class ProvidersTabPage : UserControl
         Dock = DockStyle.Fill,
         ForeColor = BrandTheme.TextSecondary,
         BackColor = BrandTheme.Surface,
-        Font = BrandTheme.UiFont(8.5f)
+        Font = BrandTheme.Typography.Caption()
     };
 
     private IReadOnlyList<ProviderInfo> _providers = [];
@@ -69,16 +69,16 @@ public sealed class ProvidersTabPage : UserControl
         _s = scale ?? BrandTheme.ScaleFactor(this);
 
         BackColor = BrandTheme.Surface;
-        Font = BrandTheme.UiFont(9f);
+        Font = BrandTheme.Typography.Body();
 
-        _cliAuthBtn = new PillButton { Text = "Azure CLI 一键认证", Variant = PillButtonVariant.Primary, Size = Sz(148, 32), Font = BrandTheme.UiFont(8.5f, FontStyle.Bold) };
-        _cliSwitchBtn = new PillButton { Text = "切换账号", Variant = PillButtonVariant.Secondary, Size = Sz(84, 32), Font = BrandTheme.UiFont(8.5f) };
+        _cliAuthBtn = new PillButton { Text = "Azure CLI 一键认证", Variant = PillButtonVariant.Primary, Size = Sz(164, 34), Font = BrandTheme.Typography.Control(bold: true) };
+        _cliSwitchBtn = new PillButton { Text = "切换账号", Variant = PillButtonVariant.Secondary, Size = Sz(92, 34), Font = BrandTheme.Typography.Control() };
 
-        _save = new PillButton { Text = "保存配置", Variant = PillButtonVariant.Primary, Size = Sz(92, 34) };
-        _test = new PillButton { Text = "测试连接", Variant = PillButtonVariant.Secondary, Size = Sz(92, 34) };
-        _setKey = new PillButton { Text = "设置 Key…", Variant = PillButtonVariant.Secondary, Size = Sz(92, 34) };
-        _clearKey = new PillButton { Text = "清除 Key", Variant = PillButtonVariant.Secondary, Size = Sz(88, 34) };
-        _refresh = new PillButton { Text = "刷新", Variant = PillButtonVariant.Ghost, Size = Sz(64, 34) };
+        _save = new PillButton { Text = "保存配置", Variant = PillButtonVariant.Primary, Size = Sz(96, 36) };
+        _test = new PillButton { Text = "测试连接", Variant = PillButtonVariant.Secondary, Size = Sz(96, 36) };
+        _setKey = new PillButton { Text = "设置 Key…", Variant = PillButtonVariant.Secondary, Size = Sz(96, 36) };
+        _clearKey = new PillButton { Text = "清除 Key", Variant = PillButtonVariant.Secondary, Size = Sz(92, 36) };
+        _refresh = new PillButton { Text = "刷新", Variant = PillButtonVariant.Ghost, Size = Sz(68, 36) };
 
         _list.Columns.Add("服务", Px(142));
         _list.Columns.Add("状态", Px(58));
@@ -86,6 +86,9 @@ public sealed class ProvidersTabPage : UserControl
         _list.Columns.Add("凭据", Px(136));
         _list.Columns.Add("模型", Px(200));
         _auth.Items.AddRange(["Azure CLI（AAD 免 Key 令牌）", "API Key（凭据管理器）"]);
+        _endpoint.Height = Px(34);
+        _enabled.Size = Sz(380, 30);
+        _enabled.Font = BrandTheme.Typography.Body();
 
         var layout = new TableLayoutPanel
         {
@@ -95,15 +98,15 @@ public sealed class ProvidersTabPage : UserControl
             BackColor = BrandTheme.Surface
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(76)));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(82)));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(46)));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(48)));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(44)));
 
         // Row 0: Azure CLI One-Click Auth Card
         _cliCard.Margin = Pad(0, 0, 0, 10);
-        _cliCard.Padding = Pad(14, 10, 14, 10);
+        _cliCard.Padding = Pad(16, 12, 16, 12);
         var cliGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -116,11 +119,11 @@ public sealed class ProvidersTabPage : UserControl
 
         var cliInfo = new Panel { Dock = DockStyle.Fill, BackColor = BrandTheme.SurfaceAlt };
         _cliPill.Location = BrandTheme.Pt(_s, 0, 0);
-        _cliPill.Size = Sz(142, 24);
-        _cliPill.Font = BrandTheme.UiFont(8f, FontStyle.Bold);
-        _cliAccountLabel.Location = BrandTheme.Pt(_s, 0, 27);
-        _cliAccountLabel.Size = Sz(360, 20);
-        _cliAccountLabel.Font = BrandTheme.UiFont(8.5f);
+        _cliPill.Size = Sz(156, 26);
+        _cliPill.Font = BrandTheme.Typography.Caption(bold: true);
+        _cliAccountLabel.Location = BrandTheme.Pt(_s, 0, 30);
+        _cliAccountLabel.Size = Sz(360, 22);
+        _cliAccountLabel.Font = BrandTheme.Typography.Caption();
         _cliAccountLabel.Text = "正在检查本机 Azure CLI 登录状态…";
         cliInfo.Controls.AddRange([_cliPill, _cliAccountLabel]);
 
@@ -133,7 +136,7 @@ public sealed class ProvidersTabPage : UserControl
             BackColor = BrandTheme.SurfaceAlt,
             Padding = Pad(0, 6, 0, 0)
         };
-        _cliAuthBtn.Margin = Pad(0, 0, 6, 0);
+        _cliAuthBtn.Margin = Pad(0, 0, 8, 0);
         cliBtns.Controls.AddRange([_cliAuthBtn, _cliSwitchBtn]);
         cliGrid.Controls.Add(cliInfo, 0, 0);
         cliGrid.Controls.Add(cliBtns, 1, 0);
@@ -150,10 +153,10 @@ public sealed class ProvidersTabPage : UserControl
             AutoSize = true,
             ColumnCount = 2,
             RowCount = 4,
-            Padding = Pad(0, 10, 0, 4),
+            Padding = Pad(0, 12, 0, 6),
             BackColor = BrandTheme.Surface
         };
-        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(88)));
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(96)));
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         fields.Controls.Add(FieldLabel("接口地址"), 0, 0);
@@ -162,8 +165,8 @@ public sealed class ProvidersTabPage : UserControl
         fields.Controls.Add(_model, 1, 1);
         fields.Controls.Add(FieldLabel("认证方式"), 0, 2);
         fields.Controls.Add(_auth, 1, 2);
-        fields.Controls.Add(new Panel { Height = Px(24), BackColor = BrandTheme.Surface }, 0, 3);
-        _enabled.Margin = Pad(0, 4, 0, 0);
+        fields.Controls.Add(new Panel { Height = Px(28), BackColor = BrandTheme.Surface }, 0, 3);
+        _enabled.Margin = Pad(0, 6, 0, 0);
         fields.Controls.Add(_enabled, 1, 3);
         layout.Controls.Add(fields, 0, 2);
 
@@ -178,7 +181,7 @@ public sealed class ProvidersTabPage : UserControl
         };
         foreach (var b in new[] { _save, _test, _setKey, _clearKey, _refresh })
         {
-            b.Font = BrandTheme.UiFont(8.5f, b == _save ? FontStyle.Bold : FontStyle.Regular);
+            b.Font = BrandTheme.Typography.Control(bold: b == _save);
             b.Margin = Pad(0, 0, 8, 0);
             bar.Controls.Add(b);
         }
@@ -461,16 +464,16 @@ public sealed class ProvidersTabPage : UserControl
 
 internal sealed class SecretPromptForm : Form
 {
-    private readonly TextBox _secret;
+    private readonly ModernTextBox _secret;
 
     public SecretPromptForm(string provider)
     {
         AutoScaleMode = AutoScaleMode.None;
         var s = BrandTheme.ScaleFactor(this);
 
-        Font = BrandTheme.UiFont(9.5f);
+        Font = BrandTheme.Typography.Body();
         Text = $"设置 {provider} 的 API Key";
-        ClientSize = BrandTheme.Sz(s, 460, 148);
+        ClientSize = BrandTheme.Sz(s, 480, 162);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
@@ -478,9 +481,9 @@ internal sealed class SecretPromptForm : Form
         BackColor = BrandTheme.Surface;
         HandleCreated += (_, _) => BrandTheme.ApplyWindowChrome(this, BrandTheme.Surface);
 
-        _secret = new TextBox { Location = BrandTheme.Pt(s, 20, 50), Width = BrandTheme.S(s, 420), UseSystemPasswordChar = true };
-        var ok = new PillButton { Text = "保存 Key", Variant = PillButtonVariant.Primary, Location = BrandTheme.Pt(s, 260, 96), Size = BrandTheme.Sz(s, 92, 34), Font = BrandTheme.UiFont(9f, FontStyle.Bold) };
-        var cancel = new PillButton { Text = "取消", Variant = PillButtonVariant.Secondary, Location = BrandTheme.Pt(s, 360, 96), Size = BrandTheme.Sz(s, 80, 34), Font = BrandTheme.UiFont(9f) };
+        _secret = new ModernTextBox { Location = BrandTheme.Pt(s, 22, 54), Size = BrandTheme.Sz(s, 436, 36), UseSystemPasswordChar = true, Font = BrandTheme.Typography.Body() };
+        var ok = new PillButton { Text = "保存 Key", Variant = PillButtonVariant.Primary, Location = BrandTheme.Pt(s, 270, 108), Size = BrandTheme.Sz(s, 96, 36), Font = BrandTheme.Typography.Control(bold: true) };
+        var cancel = new PillButton { Text = "取消", Variant = PillButtonVariant.Secondary, Location = BrandTheme.Pt(s, 374, 108), Size = BrandTheme.Sz(s, 84, 36), Font = BrandTheme.Typography.Control() };
         ok.Click += (_, _) =>
         {
             if (_secret.Text.Trim().Length == 0) return;

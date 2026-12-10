@@ -60,22 +60,22 @@ public sealed class ConnectionPage : UserControl
         AutoScaleMode = AutoScaleMode.None;
         _s = scale ?? BrandTheme.ScaleFactor(this);
         BackColor = BrandTheme.Surface;
-        Font = BrandTheme.UiFont(9f);
+        Font = BrandTheme.Typography.Body();
 
-        _modeAzure = new PillButton { Text = "Azure CLI（Entra ID · 免 Key）", Size = Sz(220, 34), Font = BrandTheme.UiFont(9f, FontStyle.Bold), Margin = Pad(0, 0, 8, 0) };
-        _modeGateway = new PillButton { Text = "API 网关（Key）", Size = Sz(150, 34), Font = BrandTheme.UiFont(9f, FontStyle.Bold) };
-        _cliConnect = new PillButton { Text = "一键连接 Azure", Variant = PillButtonVariant.Primary, Size = Sz(132, 32), Font = BrandTheme.UiFont(8.5f, FontStyle.Bold), Margin = Pad(0, 0, 6, 0) };
-        _cliSwitch = new PillButton { Text = "切换账号", Variant = PillButtonVariant.Secondary, Size = Sz(84, 32), Font = BrandTheme.UiFont(8.5f) };
-        _discoverAzure = new PillButton { Text = "加载 / 刷新 Azure 资源", Variant = PillButtonVariant.Secondary, Size = Sz(170, 30), Font = BrandTheme.UiFont(8.5f) };
-        _discoverGateway = new PillButton { Text = "测试连接并加载模型", Variant = PillButtonVariant.Primary, Size = Sz(160, 30), Font = BrandTheme.UiFont(8.5f, FontStyle.Bold) };
-        _apply = new PillButton { Text = "应用并测试", Variant = PillButtonVariant.Primary, Size = Sz(116, 36), Font = BrandTheme.UiFont(9.5f, FontStyle.Bold), Enabled = false };
+        _modeAzure = new PillButton { Text = "Azure CLI（Entra ID · 免 Key）", Size = Sz(238, 36), Font = BrandTheme.Typography.Control(bold: true), Margin = Pad(0, 0, 8, 0) };
+        _modeGateway = new PillButton { Text = "API 网关（Key）", Size = Sz(156, 36), Font = BrandTheme.Typography.Control(bold: true) };
+        _cliConnect = new PillButton { Text = "一键连接 Azure", Variant = PillButtonVariant.Primary, Size = Sz(138, 34), Font = BrandTheme.Typography.Control(bold: true), Margin = Pad(0, 0, 8, 0) };
+        _cliSwitch = new PillButton { Text = "切换账号", Variant = PillButtonVariant.Secondary, Size = Sz(90, 34), Font = BrandTheme.Typography.Control() };
+        _discoverAzure = new PillButton { Text = "加载 / 刷新 Azure 资源", Variant = PillButtonVariant.Secondary, Size = Sz(184, 34), Font = BrandTheme.Typography.Control() };
+        _discoverGateway = new PillButton { Text = "测试连接并加载模型", Variant = PillButtonVariant.Primary, Size = Sz(172, 34), Font = BrandTheme.Typography.Control(bold: true) };
+        _apply = new PillButton { Text = "应用并测试", Variant = PillButtonVariant.Primary, Size = Sz(124, 38), Font = BrandTheme.Typography.Control(bold: true), Enabled = false };
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = BrandTheme.Surface };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(46)));   // mode switch
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(124)));  // mode card
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(30)));   // section title
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));           // pickers
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(132)));  // mode card
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(34)));   // section title
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(204)));  // 3 pickers * (42 + 24) + 6
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(52)));   // apply
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));       // hint
 
@@ -85,7 +85,7 @@ public sealed class ConnectionPage : UserControl
 
         BuildAzurePanel();
         BuildGatewayPanel();
-        _modeCard.Padding = Pad(14, 10, 14, 10);
+        _modeCard.Padding = Pad(16, 12, 16, 12);
         _modeCard.Margin = Pad(0, 0, 0, 8);
         _modeCard.Controls.Add(_azurePanel);
         _modeCard.Controls.Add(_gatewayPanel);
@@ -94,28 +94,56 @@ public sealed class ConnectionPage : UserControl
         layout.Controls.Add(new Label
         {
             Text = "按能力选择模型（推荐项已自动选中）",
-            Font = BrandTheme.UiFont(10f, FontStyle.Bold),
+            Font = BrandTheme.Typography.SectionTitle(),
             ForeColor = BrandTheme.TextPrimary,
             AutoSize = true,
             Anchor = AnchorStyles.Left | AnchorStyles.Bottom,
             BackColor = BrandTheme.Surface,
-            Margin = Pad(0, 6, 0, 2)
+            Margin = Pad(0, 6, 0, 4)
         }, 0, 2);
 
-        var grid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = Rows.Length * 2, BackColor = BrandTheme.Surface, Padding = Pad(0, 6, 0, 0) };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(92)));
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = Rows.Length * 2, BackColor = BrandTheme.Surface, Padding = Pad(0, 4, 0, 0) };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(98)));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (var i = 0; i < Rows.Length; i++)
         {
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(40)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(26)));
             var (bucket, label, hint) = Rows[i];
-            var combo = new ModernComboBox { Dock = DockStyle.Fill, Margin = Pad(0, 4, 0, 0), Enabled = false };
+            var combo = new ModernComboBox
+            {
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
+                Font = BrandTheme.Typography.Body(),
+                Margin = Pad(0, 2, 0, 2),
+                Enabled = false
+            };
             combo.Items.Add(NoChange);
             combo.SelectedIndex = 0;
             combo.SelectedIndexChanged += (_, _) => UpdatePickerNote(bucket);
-            var note = new Label { Text = hint, AutoSize = true, ForeColor = BrandTheme.TextMuted, BackColor = BrandTheme.Surface, Font = BrandTheme.UiFont(8f), Margin = Pad(0, 3, 0, 8) };
+            var note = new Label
+            {
+                Text = hint,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.TopLeft,
+                AutoEllipsis = true,
+                ForeColor = BrandTheme.TextMuted,
+                BackColor = BrandTheme.Surface,
+                Font = BrandTheme.Typography.Caption(),
+                Padding = Pad(2, 2, 0, 0),
+                Margin = Padding.Empty
+            };
             _pickers[bucket] = combo;
             _pickerNotes[bucket] = note;
-            grid.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Font = BrandTheme.UiFont(9f, FontStyle.Bold), ForeColor = BrandTheme.TextPrimary, BackColor = BrandTheme.Surface, Margin = Pad(0, 8, 8, 0) }, 0, i * 2);
+            grid.Controls.Add(new Label
+            {
+                Text = label,
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Font = BrandTheme.Typography.Body(bold: true),
+                ForeColor = BrandTheme.TextPrimary,
+                BackColor = BrandTheme.Surface,
+                Margin = Pad(0, 0, 8, 0)
+            }, 0, i * 2);
             grid.Controls.Add(combo, 1, i * 2);
             grid.Controls.Add(new Panel { Height = 1, BackColor = BrandTheme.Surface }, 0, i * 2 + 1);
             grid.Controls.Add(note, 1, i * 2 + 1);
@@ -125,8 +153,8 @@ public sealed class ConnectionPage : UserControl
         var applyBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, BackColor = BrandTheme.Surface, Padding = Pad(0, 8, 0, 0) };
         applyBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         applyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _apply.Margin = Pad(0, 0, 12, 0);
-        _status.Font = BrandTheme.UiFont(8.5f);
+        _apply.Margin = Pad(0, 0, 14, 0);
+        _status.Font = BrandTheme.Typography.Caption();
         _status.TextAlign = ContentAlignment.MiddleLeft;
         applyBar.Controls.Add(_apply, 0, 0);
         applyBar.Controls.Add(_status, 1, 0);
@@ -139,7 +167,7 @@ public sealed class ConnectionPage : UserControl
             Dock = DockStyle.Fill,
             ForeColor = BrandTheme.TextMuted,
             BackColor = BrandTheme.Surface,
-            Font = BrandTheme.UiFont(8f),
+            Font = BrandTheme.Typography.Caption(),
             Padding = Pad(0, 6, 0, 0)
         }, 0, 5);
 
@@ -177,11 +205,11 @@ public sealed class ConnectionPage : UserControl
 
         var info = new Panel { Dock = DockStyle.Fill, BackColor = BrandTheme.SurfaceAlt };
         _cliPill.Location = BrandTheme.Pt(_s, 0, 0);
-        _cliPill.Size = Sz(150, 24);
-        _cliPill.Font = BrandTheme.UiFont(8f, FontStyle.Bold);
-        _cliAccount.Location = BrandTheme.Pt(_s, 0, 28);
-        _cliAccount.Size = Sz(380, 20);
-        _cliAccount.Font = BrandTheme.UiFont(8.5f);
+        _cliPill.Size = Sz(164, 26);
+        _cliPill.Font = BrandTheme.Typography.Caption(bold: true);
+        _cliAccount.Location = BrandTheme.Pt(_s, 0, 30);
+        _cliAccount.Size = Sz(380, 22);
+        _cliAccount.Font = BrandTheme.Typography.Caption();
         _cliAccount.Text = "正在检查本机 Azure CLI 登录状态…";
         info.Controls.AddRange([_cliPill, _cliAccount]);
 
@@ -193,7 +221,8 @@ public sealed class ConnectionPage : UserControl
         subRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         subRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         subRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        subRow.Controls.Add(new Label { Text = "订阅", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.SurfaceAlt, Margin = Pad(0, 0, 10, 0) }, 0, 0);
+        subRow.Controls.Add(new Label { Text = "订阅", AutoSize = true, Anchor = AnchorStyles.Left, Font = BrandTheme.Typography.Control(bold: true), ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.SurfaceAlt, Margin = Pad(0, 0, 10, 0) }, 0, 0);
+        _subscription.Font = BrandTheme.Typography.Body();
         _subscription.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _subscription.Margin = Pad(0, 0, 10, 0);
         _discoverAzure.Anchor = AnchorStyles.Right;

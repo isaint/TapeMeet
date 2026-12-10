@@ -31,14 +31,14 @@ public sealed class SettingsForm : Form
         AutoScaleMode = AutoScaleMode.None;
         _s = BrandTheme.ScaleFactor(this);
 
-        Font = BrandTheme.UiFont(9.5f);
+        Font = BrandTheme.Typography.Body();
         Text = $"{Brand.ProductName} 设置";
-        ClientSize = Sz(920, 640);
-        MinimumSize = Sz(780, 540);
+        ClientSize = Sz(1020, 720);
+        MinimumSize = Sz(880, 620);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = BrandTheme.Canvas;
         Icon = BrandLogo.CreateIcon(64);
-        _pageHost.Padding = Pad(22, 20, 22, 14);
+        _pageHost.Padding = Pad(26, 22, 26, 16);
         HandleCreated += (_, _) => BrandTheme.ApplyWindowChrome(this, BrandTheme.Canvas);
 
         Build(initial);
@@ -54,10 +54,10 @@ public sealed class SettingsForm : Form
             BackColor = BrandTheme.Canvas,
             Margin = Padding.Empty
         };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(196)));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(214)));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(60)));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(64)));
 
         var rail = new Panel { Dock = DockStyle.Fill, BackColor = BrandTheme.Sidebar, Padding = Pad(12, 16, 12, 12) };
         rail.Paint += (_, e) =>
@@ -84,9 +84,9 @@ public sealed class SettingsForm : Form
         _nav.BorderStyle = BorderStyle.None;
         _nav.BackColor = BrandTheme.Sidebar;
         _nav.ForeColor = BrandTheme.TextPrimary;
-        _nav.Font = BrandTheme.UiFont(9.5f);
+        _nav.Font = BrandTheme.Typography.Control();
         _nav.DrawMode = DrawMode.OwnerDrawFixed;
-        _nav.ItemHeight = Px(38);
+        _nav.ItemHeight = Px(42);
         _nav.DrawItem += OnDrawNavItem;
 
         foreach (var (_, label, factory) in items)
@@ -126,14 +126,14 @@ public sealed class SettingsForm : Form
         var footerNote = new Label
         {
             Text = "「连接」与「服务详情」页内的操作即时生效；其余偏好点击右侧保存。",
-            Font = BrandTheme.UiFont(8.5f),
+            Font = BrandTheme.Typography.Caption(),
             ForeColor = BrandTheme.TextMuted,
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             BackColor = BrandTheme.Surface
         };
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, Width = Px(210), FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = BrandTheme.Surface };
-        var save = new PillButton { Text = "保存并关闭", Variant = PillButtonVariant.Primary, Size = Sz(112, 36), Font = BrandTheme.UiFont(9.5f, FontStyle.Bold), Margin = Pad(8, 0, 0, 0) };
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, Width = Px(220), FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = BrandTheme.Surface };
+        var save = new PillButton { Text = "保存并关闭", Variant = PillButtonVariant.Primary, Size = Sz(118, 38), Font = BrandTheme.Typography.Control(bold: true), Margin = Pad(8, 0, 0, 0) };
         save.Click += (_, _) =>
         {
             try
@@ -144,7 +144,7 @@ public sealed class SettingsForm : Form
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "保存失败", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
-        var cancel = new PillButton { Text = "关闭", Variant = PillButtonVariant.Secondary, Size = Sz(76, 36), Font = BrandTheme.UiFont(9.5f) };
+        var cancel = new PillButton { Text = "关闭", Variant = PillButtonVariant.Secondary, Size = Sz(80, 38), Font = BrandTheme.Typography.Control() };
         cancel.Click += (_, _) => Close();
         buttons.Controls.AddRange([save, cancel]);
         bottomBar.Controls.Add(footerNote);
@@ -185,7 +185,7 @@ public sealed class SettingsForm : Form
 
         var text = _nav.Items[e.Index]?.ToString() ?? "";
         var textRect = new Rectangle(e.Bounds.X + Px(16), e.Bounds.Y, e.Bounds.Width - Px(20), e.Bounds.Height);
-        using var f = BrandTheme.UiFont(9.5f, selected ? FontStyle.Bold : FontStyle.Regular);
+        using var f = BrandTheme.Typography.Control(bold: selected);
         TextRenderer.DrawText(g, text, f, textRect, selected ? BrandTheme.BrandBlue : BrandTheme.TextPrimary,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
@@ -193,11 +193,11 @@ public sealed class SettingsForm : Form
     private Panel PageShell(string title, string subtitle, out RoundedCardPanel card)
     {
         var page = new Panel { BackColor = BrandTheme.Canvas, AutoScroll = true };
-        var header = new Panel { Dock = DockStyle.Top, Height = Px(58), BackColor = BrandTheme.Canvas };
+        var header = new Panel { Dock = DockStyle.Top, Height = Px(68), BackColor = BrandTheme.Canvas };
         header.Controls.Add(new Label
         {
             Text = title,
-            Font = BrandTheme.UiFont(13.5f, FontStyle.Bold),
+            Font = BrandTheme.Typography.PageTitle(),
             ForeColor = BrandTheme.TextPrimary,
             AutoSize = true,
             Location = Pt(0, 0),
@@ -206,17 +206,17 @@ public sealed class SettingsForm : Form
         header.Controls.Add(new Label
         {
             Text = subtitle,
-            Font = BrandTheme.UiFont(8.5f),
+            Font = BrandTheme.Typography.Caption(),
             ForeColor = BrandTheme.TextSecondary,
             AutoSize = true,
-            Location = Pt(0, 30),
+            Location = Pt(0, 38),
             BackColor = BrandTheme.Canvas
         });
 
         card = new RoundedCardPanel
         {
             Dock = DockStyle.Fill,
-            Padding = Pad(22, 20, 22, 20)
+            Padding = Pad(24, 22, 24, 22)
         };
         page.Controls.Add(card);
         page.Controls.Add(header);
@@ -252,30 +252,30 @@ public sealed class SettingsForm : Form
     private Panel LiveBoardPage()
     {
         var page = PageShell("会中画板与看屏幕", "默认关闭；开启后在会议进行中定时更新画板。", out var card);
-        var live = new CheckBox { Text = "开启会中画板（录音时定时增量更新会议画板）", AutoSize = true, Location = Pt(22, 20), Checked = _settings.LiveBoardEnabled, BackColor = BrandTheme.Surface };
+        var live = new ModernToggle { Text = "开启会中画板（录音时定时增量更新会议画板）", Location = Pt(24, 20), Size = Sz(560, 30), Font = BrandTheme.Typography.Body(bold: true), Checked = _settings.LiveBoardEnabled };
         var liveNote = new Label
         {
-            Location = Pt(42, 50), Size = Sz(580, 38), ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface, Font = BrandTheme.UiFont(8.5f),
-            Text = "每隔 N 分钟把最近录音发往转写网关并增量更新画板（额外约 1 倍转写费用，每小时约 15 次文字模型调用）。"
+            Location = Pt(76, 54), Size = Sz(580, 40), ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface, Font = BrandTheme.Typography.Caption(),
+            Text = "每隔 N 分钟把最近录音发往转写服务并增量更新画板（额外约 1 倍转写费用，每小时约 15 次文字模型调用）。"
         };
-        var intervalLbl = new Label { Text = "更新间隔（分钟）", Location = Pt(42, 96), AutoSize = true, BackColor = BrandTheme.Surface };
+        var intervalLbl = new Label { Text = "更新间隔（分钟）", Location = Pt(76, 102), AutoSize = true, Font = BrandTheme.Typography.Control(), BackColor = BrandTheme.Surface };
         var interval = new NumericUpDown
         {
-            Location = Pt(180, 93), Width = Px(88), Minimum = 1, Maximum = 30, DecimalPlaces = 0,
+            Location = Pt(218, 99), Width = Px(92), Minimum = 1, Maximum = 30, DecimalPlaces = 0,
             Value = (decimal)Math.Clamp(Math.Round(_settings.LiveBoardIntervalMinutes), 1, 30)
         };
         interval.ValueChanged += (_, _) => _settings.LiveBoardIntervalMinutes = (double)interval.Value;
 
-        var screen = new CheckBox { Text = "开启看屏幕（仅截取会议窗口，内存处理不落盘）", AutoSize = true, Location = Pt(22, 142), Checked = _settings.ScreenWatchEnabled, BackColor = BrandTheme.Surface };
+        var screen = new ModernToggle { Text = "开启看屏幕（仅截取会议窗口，内存处理不落盘）", Location = Pt(24, 152), Size = Sz(560, 30), Font = BrandTheme.Typography.Body(bold: true), Checked = _settings.ScreenWatchEnabled };
         var screenNote = new Label
         {
-            Location = Pt(42, 172), Size = Sz(580, 38), ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface, Font = BrandTheme.UiFont(8.5f),
-            Text = "定时截取会议窗口发给视觉模型，画面不变时自动跳过（需 ai_draft 所选模型支持识图）。"
+            Location = Pt(76, 186), Size = Sz(580, 40), ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface, Font = BrandTheme.Typography.Caption(),
+            Text = "定时截取会议窗口发给视觉模型，画面不变时自动跳过（需 AI 文本所选模型支持识图）。"
         };
-        var screenIntervalLbl = new Label { Text = "截屏间隔（秒）", Location = Pt(42, 218), AutoSize = true, BackColor = BrandTheme.Surface };
+        var screenIntervalLbl = new Label { Text = "截屏间隔（秒）", Location = Pt(76, 234), AutoSize = true, Font = BrandTheme.Typography.Control(), BackColor = BrandTheme.Surface };
         var screenInterval = new NumericUpDown
         {
-            Location = Pt(180, 215), Width = Px(88), Minimum = 15, Maximum = 600, Increment = 15,
+            Location = Pt(218, 231), Width = Px(92), Minimum = 15, Maximum = 600, Increment = 15,
             Value = Math.Clamp(_settings.ScreenWatchIntervalSeconds, 15, 600)
         };
         screenInterval.ValueChanged += (_, _) => _settings.ScreenWatchIntervalSeconds = (int)screenInterval.Value;
@@ -292,7 +292,7 @@ public sealed class SettingsForm : Form
 
         var foot = new Label
         {
-            Location = Pt(22, 266), Size = Sz(600, 36), ForeColor = BrandTheme.TextMuted, BackColor = BrandTheme.Surface, Font = BrandTheme.UiFont(8.5f),
+            Location = Pt(24, 286), Size = Sz(620, 36), ForeColor = BrandTheme.TextMuted, BackColor = BrandTheme.Surface, Font = BrandTheme.Typography.Caption(),
             Text = "保存后转写引擎会按新设置自动重启；开关在下一次录音开始时生效。"
         };
         card.Controls.AddRange([live, liveNote, intervalLbl, interval, screen, screenNote, screenIntervalLbl, screenInterval, foot]);
@@ -302,7 +302,7 @@ public sealed class SettingsForm : Form
     private Panel AppsPage()
     {
         var page = PageShell("监控会议软件", "勾选需要自动检测并开始录音的会议应用。", out var card);
-        var list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, BorderStyle = BorderStyle.None, BackColor = BrandTheme.Surface };
+        var list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, BorderStyle = BorderStyle.None, BackColor = BrandTheme.Surface, Font = BrandTheme.Typography.Body() };
         var watched = _settings.WatchedApps.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var pattern in MeetingPatterns.All) list.Items.Add(pattern.AppName + (pattern.OptIn ? " (可选)" : ""), watched.Contains(pattern.AppName));
         list.ItemCheck += (_, _) => BeginInvoke(() => _settings.WatchedApps = [.. list.CheckedItems.Cast<string>().Select(s => s.Replace(" (可选)", "", StringComparison.Ordinal))]);
@@ -313,21 +313,21 @@ public sealed class SettingsForm : Form
     private Panel AudioPage()
     {
         var page = PageShell("音频设备", "选择录制的系统扬声器与麦克风设备。", out var card);
-        var render = new ComboBox { Location = Pt(22, 46), Width = Px(580), DropDownStyle = ComboBoxStyle.DropDownList };
-        var capture = new ComboBox { Location = Pt(22, 118), Width = Px(580), DropDownStyle = ComboBoxStyle.DropDownList };
+        var render = new ModernComboBox { Location = Pt(24, 52), Width = Px(580), Font = BrandTheme.Typography.Body() };
+        var capture = new ModernComboBox { Location = Pt(24, 134), Width = Px(580), Font = BrandTheme.Typography.Body() };
         try
         {
             var e = new AudioDeviceEnumerator();
             FillDevices(render, e.ListRenderEndpoints(), _settings.PreferredRenderDeviceId);
             FillDevices(capture, e.ListCaptureEndpoints(), _settings.PreferredCaptureDeviceId);
         }
-        catch (Exception ex) { card.Controls.Add(new Label { Text = "音频设备枚举失败：" + ex.Message, Location = Pt(22, 174), AutoSize = true, BackColor = BrandTheme.Surface }); }
+        catch (Exception ex) { card.Controls.Add(new Label { Text = "音频设备枚举失败：" + ex.Message, Location = Pt(24, 194), AutoSize = true, BackColor = BrandTheme.Surface }); }
         render.SelectedIndexChanged += (_, _) => _settings.PreferredRenderDeviceId = (render.SelectedItem as DeviceItem)?.Id;
         capture.SelectedIndexChanged += (_, _) => _settings.PreferredCaptureDeviceId = (capture.SelectedItem as DeviceItem)?.Id;
         card.Controls.AddRange([
-            new Label { Text = "系统声音输出设备（录制对方声音）", Location = Pt(22, 20), AutoSize = true, BackColor = BrandTheme.Surface }, render,
-            new Label { Text = "麦克风输入设备（录制自己声音）", Location = Pt(22, 92), AutoSize = true, BackColor = BrandTheme.Surface }, capture,
-            new Label { Text = "FFmpeg 已内置随安装包分发，无需单独安装。", Location = Pt(22, 168), AutoSize = true, ForeColor = BrandTheme.TextMuted, Font = BrandTheme.UiFont(8.5f), BackColor = BrandTheme.Surface }
+            new Label { Text = "系统声音输出设备（录制对方声音）", Location = Pt(24, 22), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, render,
+            new Label { Text = "麦克风输入设备（录制自己声音）", Location = Pt(24, 104), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, capture,
+            new Label { Text = "FFmpeg（LGPL）已内置随安装包分发，无需单独安装。", Location = Pt(24, 192), AutoSize = true, ForeColor = BrandTheme.TextMuted, Font = BrandTheme.Typography.Caption(), BackColor = BrandTheme.Surface }
         ]);
         return page;
     }
@@ -335,23 +335,23 @@ public sealed class SettingsForm : Form
     private Panel StoragePage()
     {
         var page = PageShell("文件存储", "设置会议录音与本地总结 / 画板的保存目录。", out var card);
-        var dir = new TextBox { Location = Pt(22, 46), Width = Px(500), Text = _settings.RecordingsDirectory };
+        var dir = new ModernTextBox { Location = Pt(24, 52), Size = Sz(504, 34), Text = _settings.RecordingsDirectory, Font = BrandTheme.Typography.Body() };
         dir.TextChanged += (_, _) => _settings.RecordingsDirectory = dir.Text;
-        var browse = new PillButton { Text = "浏览…", Variant = PillButtonVariant.Secondary, Location = Pt(532, 44), Size = Sz(80, 30), Font = BrandTheme.UiFont(8.5f) };
+        var browse = new PillButton { Text = "浏览…", Variant = PillButtonVariant.Secondary, Location = Pt(538, 52), Size = Sz(84, 34), Font = BrandTheme.Typography.Control() };
         browse.Click += (_, _) => { using var d = new FolderBrowserDialog(); if (d.ShowDialog() == DialogResult.OK) dir.Text = d.SelectedPath; };
 
-        var vault = new TextBox { Location = Pt(22, 118), Width = Px(500), Text = _settings.VaultRoot };
+        var vault = new ModernTextBox { Location = Pt(24, 134), Size = Sz(504, 34), Text = _settings.VaultRoot, Font = BrandTheme.Typography.Body() };
         vault.TextChanged += (_, _) => _settings.VaultRoot = vault.Text;
-        var browseVault = new PillButton { Text = "浏览…", Variant = PillButtonVariant.Secondary, Location = Pt(532, 116), Size = Sz(80, 30), Font = BrandTheme.UiFont(8.5f) };
+        var browseVault = new PillButton { Text = "浏览…", Variant = PillButtonVariant.Secondary, Location = Pt(538, 134), Size = Sz(84, 34), Font = BrandTheme.Typography.Control() };
         browseVault.Click += (_, _) => { using var dialog = new FolderBrowserDialog(); if (dialog.ShowDialog() == DialogResult.OK) vault.Text = dialog.SelectedPath; };
 
-        var min = new NumericUpDown { Location = Pt(22, 190), Width = Px(114), Minimum = 0, Maximum = 3600, DecimalPlaces = 1, Value = (decimal)_settings.MinimumRecordingSeconds };
+        var min = new NumericUpDown { Location = Pt(24, 218), Width = Px(118), Minimum = 0, Maximum = 3600, DecimalPlaces = 1, Value = (decimal)_settings.MinimumRecordingSeconds };
         min.ValueChanged += (_, _) => _settings.MinimumRecordingSeconds = (double)min.Value;
 
         card.Controls.AddRange([
-            new Label { Text = "录音保存目录", Location = Pt(22, 20), AutoSize = true, BackColor = BrandTheme.Surface }, dir, browse,
-            new Label { Text = "总结与画板输出目录（留空则默认 文档\\TapeMeet）", Location = Pt(22, 92), AutoSize = true, BackColor = BrandTheme.Surface }, vault, browseVault,
-            new Label { Text = "最短有效录音时长（秒，低于此值自动丢弃）", Location = Pt(22, 164), AutoSize = true, BackColor = BrandTheme.Surface }, min
+            new Label { Text = "录音保存目录", Location = Pt(24, 22), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, dir, browse,
+            new Label { Text = "总结与画板输出目录（留空则默认 文档\\TapeMeet）", Location = Pt(24, 104), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, vault, browseVault,
+            new Label { Text = "最短有效录音时长（秒，低于此值自动丢弃）", Location = Pt(24, 188), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, min
         ]);
         return page;
     }
@@ -359,14 +359,14 @@ public sealed class SettingsForm : Form
     private Panel EnginePage()
     {
         var page = PageShell("转写引擎", "本地内嵌 Python 转写队列运行状态。", out var card);
-        var endpoint = new Label { Location = Pt(22, 22), AutoSize = true, BackColor = BrandTheme.Surface, Text = $"本地控制接口：http://127.0.0.1:{_settings.QueueControlPort}" };
-        var token = new Label { Location = Pt(22, 54), AutoSize = true, BackColor = BrandTheme.Surface, Text = File.Exists(_paths.QueueTokenPath) ? "访问令牌：已生成" : "访问令牌：首次启动时生成" };
-        var state = new Label { Location = Pt(22, 86), AutoSize = true, BackColor = BrandTheme.Surface, Text = "引擎状态：" + _queue.Current.State };
+        var endpoint = new Label { Location = Pt(24, 24), AutoSize = true, Font = BrandTheme.Typography.Body(), BackColor = BrandTheme.Surface, Text = $"本地控制接口：http://127.0.0.1:{_settings.QueueControlPort}" };
+        var token = new Label { Location = Pt(24, 58), AutoSize = true, Font = BrandTheme.Typography.Body(), BackColor = BrandTheme.Surface, Text = File.Exists(_paths.QueueTokenPath) ? "访问令牌：已生成" : "访问令牌：首次启动时生成" };
+        var state = new Label { Location = Pt(24, 92), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), ForeColor = BrandTheme.BrandBlue, BackColor = BrandTheme.Surface, Text = "引擎状态：" + _queue.Current.State };
         _queue.StatusChanged += (_, s) =>
         {
             if (!IsDisposed && IsHandleCreated) BeginInvoke(() => state.Text = "引擎状态：" + s.State + (string.IsNullOrWhiteSpace(s.Message) ? "" : " — " + s.Message));
         };
-        var open = new PillButton { Text = "打开 Web 管理面板", Variant = PillButtonVariant.Primary, Location = Pt(22, 128), Size = Sz(172, 36), Font = BrandTheme.UiFont(9f, FontStyle.Bold) };
+        var open = new PillButton { Text = "打开 Web 管理面板", Variant = PillButtonVariant.Primary, Location = Pt(24, 140), Size = Sz(184, 38), Font = BrandTheme.Typography.Control(bold: true) };
         open.Click += (_, _) => _queue.OpenControlPanel();
         card.Controls.AddRange([endpoint, token, state, open]);
         return page;
@@ -374,24 +374,24 @@ public sealed class SettingsForm : Form
 
     private Panel CaptionsPage()
     {
-        var page = PageShell("实时字幕（直连 Azure Speech 时可用）", "通用网关模式暂不支持实时字幕令牌接口，默认关闭。", out var card);
-        var enabled = new CheckBox { Text = "录音时显示悬浮实时字幕", Location = Pt(22, 20), AutoSize = true, Checked = _settings.LiveCaptions, BackColor = BrandTheme.Surface };
+        var page = PageShell("实时字幕（Azure Speech 直连）", "使用 Azure CLI 连接 Speech 资源即可开启实时双语字幕；网关模式暂不支持。", out var card);
+        var enabled = new ModernToggle { Text = "录音时显示悬浮实时字幕", Location = Pt(24, 22), Size = Sz(440, 30), Font = BrandTheme.Typography.Body(bold: true), Checked = _settings.LiveCaptions };
         enabled.CheckedChanged += (_, _) => _settings.LiveCaptions = enabled.Checked;
-        var mic = new CheckBox { Text = "识别麦克风", Location = Pt(22, 60), AutoSize = true, Checked = _settings.CaptionMicrophoneChannel, BackColor = BrandTheme.Surface };
+        var mic = new ModernToggle { Text = "识别麦克风", Location = Pt(24, 68), Size = Sz(180, 28), Font = BrandTheme.Typography.Control(), Checked = _settings.CaptionMicrophoneChannel };
         mic.CheckedChanged += (_, _) => _settings.CaptionMicrophoneChannel = mic.Checked;
-        var app = new CheckBox { Text = "识别系统会议声音", Location = Pt(210, 60), AutoSize = true, Checked = _settings.CaptionMeetingAudioChannel, BackColor = BrandTheme.Surface };
+        var app = new ModernToggle { Text = "识别系统会议声音", Location = Pt(224, 68), Size = Sz(220, 28), Font = BrandTheme.Typography.Control(), Checked = _settings.CaptionMeetingAudioChannel };
         app.CheckedChanged += (_, _) => _settings.CaptionMeetingAudioChannel = app.Checked;
-        var locale = new TextBox { Location = Pt(22, 126), Width = Px(210), Text = _settings.CaptionLocale ?? "" };
+        var locale = new ModernTextBox { Location = Pt(24, 142), Size = Sz(220, 34), Text = _settings.CaptionLocale ?? "", PlaceholderText = "如 zh-CN（留空跟随引擎）", Font = BrandTheme.Typography.Body() };
         locale.TextChanged += (_, _) => _settings.CaptionLocale = string.IsNullOrWhiteSpace(locale.Text) ? null : locale.Text.Trim();
-        var lines = new NumericUpDown { Location = Pt(254, 126), Width = Px(84), Minimum = 1, Maximum = 8, Value = _settings.CaptionHistoryLines };
+        var lines = new NumericUpDown { Location = Pt(268, 144), Width = Px(90), Minimum = 1, Maximum = 8, Value = _settings.CaptionHistoryLines };
         lines.ValueChanged += (_, _) => _settings.CaptionHistoryLines = (int)lines.Value;
-        var opacity = new NumericUpDown { Location = Pt(362, 126), Width = Px(84), Minimum = 30, Maximum = 100, Increment = 5, Value = _settings.CaptionOpacityPercent };
+        var opacity = new NumericUpDown { Location = Pt(382, 144), Width = Px(90), Minimum = 30, Maximum = 100, Increment = 5, Value = _settings.CaptionOpacityPercent };
         opacity.ValueChanged += (_, _) => _settings.CaptionOpacityPercent = (int)opacity.Value;
         card.Controls.AddRange([
             enabled, mic, app,
-            new Label { Text = "语言（留空跟随引擎配置）", Location = Pt(22, 100), AutoSize = true, BackColor = BrandTheme.Surface }, locale,
-            new Label { Text = "保留行数", Location = Pt(254, 100), AutoSize = true, BackColor = BrandTheme.Surface }, lines,
-            new Label { Text = "透明度 %", Location = Pt(362, 100), AutoSize = true, BackColor = BrandTheme.Surface }, opacity
+            new Label { Text = "识别语言", Location = Pt(24, 114), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, locale,
+            new Label { Text = "保留行数", Location = Pt(268, 114), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, lines,
+            new Label { Text = "透明度 %", Location = Pt(382, 114), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, opacity
         ]);
         return page;
     }
@@ -399,11 +399,11 @@ public sealed class SettingsForm : Form
     private Panel AdvancedPage()
     {
         var page = PageShell("高级与诊断", "查看本地运行日志或执行异常录音恢复。", out var card);
-        var verbose = new CheckBox { Text = "启用详细诊断日志", Location = Pt(22, 20), AutoSize = true, Checked = _settings.VerboseDiagnostics, BackColor = BrandTheme.Surface };
+        var verbose = new ModernToggle { Text = "启用详细诊断日志", Location = Pt(24, 22), Size = Sz(360, 30), Font = BrandTheme.Typography.Body(bold: true), Checked = _settings.VerboseDiagnostics };
         verbose.CheckedChanged += (_, _) => _settings.VerboseDiagnostics = verbose.Checked;
-        var logs = new PillButton { Text = "打开日志文件夹", Variant = PillButtonVariant.Secondary, Location = Pt(22, 68), Size = Sz(164, 36), Font = BrandTheme.UiFont(9f) };
+        var logs = new PillButton { Text = "打开日志文件夹", Variant = PillButtonVariant.Secondary, Location = Pt(24, 74), Size = Sz(172, 38), Font = BrandTheme.Typography.Control() };
         logs.Click += (_, _) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_paths.LogsDirectory) { UseShellExecute = true });
-        var recover = new PillButton { Text = "立即执行崩溃恢复", Variant = PillButtonVariant.Secondary, Location = Pt(198, 68), Size = Sz(172, 36), Font = BrandTheme.UiFont(9f) };
+        var recover = new PillButton { Text = "立即执行崩溃恢复", Variant = PillButtonVariant.Secondary, Location = Pt(210, 74), Size = Sz(180, 38), Font = BrandTheme.Typography.Control() };
         recover.Click += async (_, _) =>
         {
             try
@@ -419,9 +419,9 @@ public sealed class SettingsForm : Form
 
     private void AddCheck(FlowLayoutPanel parent, string text, bool value, Action<bool> set)
     {
-        var check = new CheckBox { Text = text, AutoSize = true, Margin = Pad(0, 0, 0, 16), Checked = value, BackColor = BrandTheme.Surface };
-        check.CheckedChanged += (_, _) => set(check.Checked);
-        parent.Controls.Add(check);
+        var toggle = new ModernToggle { Text = text, Size = Sz(540, 34), Margin = Pad(0, 0, 0, 14), Font = BrandTheme.Typography.Body(), Checked = value };
+        toggle.CheckedChanged += (_, _) => set(toggle.Checked);
+        parent.Controls.Add(toggle);
     }
 
     private static void FillDevices(ComboBox box, IReadOnlyList<AudioDeviceInfo> devices, string? selected)

@@ -124,14 +124,14 @@ public sealed class MainWindowForm : Form
         AutoScaleMode = AutoScaleMode.None;
         _s = BrandTheme.ScaleFactor(this);
 
-        Font = BrandTheme.UiFont(9.5f);
+        Font = BrandTheme.Typography.Body();
         Text = $"{Brand.ProductName} · {Brand.Tagline}";
-        ClientSize = Sz(920, 620);
-        MinimumSize = Sz(800, 540);
+        ClientSize = Sz(980, 680);
+        MinimumSize = Sz(840, 580);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = BrandTheme.Canvas;
         Icon = BrandLogo.CreateIcon(64);
-        _brandBitmap = BrandLogo.Render(Px(44));
+        _brandBitmap = BrandLogo.Render(Px(46));
 
         var root = new TableLayoutPanel
         {
@@ -142,7 +142,7 @@ public sealed class MainWindowForm : Form
             Padding = Padding.Empty,
             BackColor = BrandTheme.Canvas
         };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(212)));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(224)));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -178,51 +178,51 @@ public sealed class MainWindowForm : Form
         };
 
         // Top brand lockup
-        var brandPanel = new Panel { Dock = DockStyle.Top, Height = Px(62), BackColor = BrandTheme.Sidebar };
+        var brandPanel = new Panel { Dock = DockStyle.Top, Height = Px(68), BackColor = BrandTheme.Sidebar };
         var logoBox = new PictureBox
         {
             Image = _brandBitmap,
             SizeMode = PictureBoxSizeMode.Zoom,
             Location = Pt(4, 6),
-            Size = Sz(42, 42),
+            Size = Sz(44, 44),
             BackColor = BrandTheme.Sidebar
         };
         var brandName = new Label
         {
             Text = Brand.ProductName,
-            Font = BrandTheme.UiFont(13f, FontStyle.Bold),
+            Font = BrandTheme.Typography.HeroTitle(),
             ForeColor = BrandTheme.TextPrimary,
-            Location = Pt(54, 4),
+            Location = Pt(56, 3),
             AutoSize = true,
             BackColor = BrandTheme.Sidebar
         };
         var brandSub = new Label
         {
             Text = "会议助手 · v1.4",
-            Font = BrandTheme.UiFont(8f),
+            Font = BrandTheme.Typography.Caption(),
             ForeColor = BrandTheme.TextMuted,
-            Location = Pt(55, 31),
+            Location = Pt(57, 33),
             AutoSize = true,
             BackColor = BrandTheme.Sidebar
         };
         brandPanel.Controls.AddRange([logoBox, brandName, brandSub]);
 
         // Main navigation list
-        var navStack = new Panel { Dock = DockStyle.Top, Height = Px(280), BackColor = BrandTheme.Sidebar };
+        var navStack = new Panel { Dock = DockStyle.Top, Height = Px(300), BackColor = BrandTheme.Sidebar };
         ConfigureNavButton(_navOverview, 10, () => SwitchPage(overview: true));
-        ConfigureNavButton(_navMeetings, 54, () => { SwitchPage(overview: false); RefreshRecentMeetings(force: true); });
-        var divider = new Panel { Location = Pt(6, 104), Size = Sz(172, 1), BackColor = BrandTheme.Border };
-        ConfigureNavButton(_navAi, 116, () => _openSettings(SettingsSection.Connection));
-        ConfigureNavButton(_navSettings, 160, () => _openSettings(SettingsSection.General));
-        ConfigureNavButton(_navWeb, 204, () => _queue.OpenControlPanel());
+        ConfigureNavButton(_navMeetings, 58, () => { SwitchPage(overview: false); RefreshRecentMeetings(force: true); });
+        var divider = new Panel { Location = Pt(6, 112), Size = Sz(184, 1), BackColor = BrandTheme.Border };
+        ConfigureNavButton(_navAi, 124, () => _openSettings(SettingsSection.Connection));
+        ConfigureNavButton(_navSettings, 172, () => _openSettings(SettingsSection.General));
+        ConfigureNavButton(_navWeb, 220, () => _queue.OpenControlPanel());
         navStack.Controls.AddRange([_navOverview, _navMeetings, divider, _navAi, _navSettings, _navWeb]);
 
         // Bottom footer
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = Px(66), BackColor = BrandTheme.Sidebar };
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = Px(74), BackColor = BrandTheme.Sidebar };
         var hotkeyHint = new Label
         {
             Text = "快捷键  Ctrl+Alt+R",
-            Font = BrandTheme.UiFont(8f),
+            Font = BrandTheme.Typography.Caption(),
             ForeColor = BrandTheme.TextMuted,
             Location = Pt(6, 6),
             AutoSize = true,
@@ -232,9 +232,9 @@ public sealed class MainWindowForm : Form
         {
             Text = $"完全退出 {Brand.ProductName}",
             Variant = PillButtonVariant.Ghost,
-            Font = BrandTheme.UiFont(8.5f),
-            Location = Pt(0, 32),
-            Size = Sz(182, 30)
+            Font = BrandTheme.Typography.Control(),
+            Location = Pt(0, 34),
+            Size = Sz(194, 34)
         };
         quitBtn.Click += (_, _) => _quit();
         footer.Controls.AddRange([hotkeyHint, quitBtn]);
@@ -248,8 +248,8 @@ public sealed class MainWindowForm : Form
     private void ConfigureNavButton(NavItemButton btn, int topLogical, Action onClick)
     {
         btn.Location = Pt(0, topLogical);
-        btn.Size = Sz(182, 38);
-        btn.Font = BrandTheme.UiFont(9.5f);
+        btn.Size = Sz(194, 42);
+        btn.Font = BrandTheme.Typography.Control();
         btn.Click += (_, _) => onClick();
     }
 
@@ -279,9 +279,9 @@ public sealed class MainWindowForm : Form
         var headerRow = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = Px(42),
+            Height = Px(48),
             ColumnCount = 2,
-            Margin = Pad(0, 0, 0, 14),
+            Margin = Pad(0, 0, 0, 16),
             BackColor = BrandTheme.Canvas
         };
         headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -289,14 +289,14 @@ public sealed class MainWindowForm : Form
         var pageTitle = new Label
         {
             Text = "工作台",
-            Font = BrandTheme.UiFont(15f, FontStyle.Bold),
+            Font = BrandTheme.Typography.PageTitle(),
             ForeColor = BrandTheme.TextPrimary,
             AutoSize = true,
             Anchor = AnchorStyles.Left | AnchorStyles.Top,
             BackColor = BrandTheme.Canvas
         };
-        _enginePill.Size = Sz(150, 30);
-        _enginePill.Font = BrandTheme.UiFont(8.5f, FontStyle.Bold);
+        _enginePill.Size = Sz(164, 32);
+        _enginePill.Font = BrandTheme.Typography.Caption(bold: true);
         _enginePill.Anchor = AnchorStyles.Right;
         headerRow.Controls.Add(pageTitle, 0, 0);
         headerRow.Controls.Add(_enginePill, 1, 0);
@@ -304,9 +304,9 @@ public sealed class MainWindowForm : Form
 
         // 2. Setup guidance banner (auto-hidden once gateway is configured)
         _setupBanner.Dock = DockStyle.Top;
-        _setupBanner.Height = Px(74);
-        _setupBanner.Margin = Pad(0, 0, 0, 14);
-        _setupBanner.Padding = Pad(18, 12, 18, 12);
+        _setupBanner.Height = Px(82);
+        _setupBanner.Margin = Pad(0, 0, 0, 16);
+        _setupBanner.Padding = Pad(20, 14, 20, 14);
         var setupGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -317,14 +317,14 @@ public sealed class MainWindowForm : Form
         setupGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var setupTextStack = new Panel { Dock = DockStyle.Fill, BackColor = BrandTheme.BrandBlueSoft };
         _setupTitle.Text = "连接 Azure 或 API 网关，即可自动转写与生成一图流";
-        _setupTitle.Font = BrandTheme.UiFont(9.5f, FontStyle.Bold);
+        _setupTitle.Font = BrandTheme.Typography.Body(bold: true);
         _setupTitle.Location = Pt(0, 2);
         _setupSub.Text = "推荐 Azure CLI 一键登录（免 Key，自动发现资源与模型）；也可填写网关地址与 Key";
-        _setupSub.Font = BrandTheme.UiFont(8.5f);
-        _setupSub.Location = Pt(0, 26);
+        _setupSub.Font = BrandTheme.Typography.Caption();
+        _setupSub.Location = Pt(0, 28);
         setupTextStack.Controls.AddRange([_setupTitle, _setupSub]);
-        _setupBtn.Size = Sz(104, 34);
-        _setupBtn.Font = BrandTheme.UiFont(9f, FontStyle.Bold);
+        _setupBtn.Size = Sz(110, 36);
+        _setupBtn.Font = BrandTheme.Typography.Control(bold: true);
         _setupBtn.Anchor = AnchorStyles.Right;
         _setupBtn.Click += (_, _) => _openSettings(SettingsSection.Connection);
         setupGrid.Controls.Add(setupTextStack, 0, 0);
@@ -334,9 +334,9 @@ public sealed class MainWindowForm : Form
 
         // 3. Hero Recording Card (TapeMeet deep-violet cassette signature banner)
         _heroCard.Dock = DockStyle.Top;
-        _heroCard.Height = Px(164);
-        _heroCard.Margin = Pad(0, 0, 0, 16);
-        _heroCard.Padding = Pad(24, 20, 24, 18);
+        _heroCard.Height = Px(184);
+        _heroCard.Margin = Pad(0, 0, 0, 18);
+        _heroCard.Padding = Pad(24, 22, 24, 20);
 
         var heroLayout = new TableLayoutPanel
         {
@@ -345,8 +345,8 @@ public sealed class MainWindowForm : Form
             RowCount = 2,
             BackColor = Color.Transparent
         };
-        heroLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
-        heroLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+        heroLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
+        heroLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
 
         var heroStatusPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
         _heroAccentDot.Size = Sz(12, 12);
@@ -360,12 +360,12 @@ public sealed class MainWindowForm : Form
             var inset = Math.Max(2, Px(2));
             e.Graphics.FillEllipse(b, inset, inset, _heroAccentDot.Width - 1 - inset * 2, _heroAccentDot.Height - 1 - inset * 2);
         };
-        _heroStateTitle.Font = BrandTheme.UiFont(13f, FontStyle.Bold);
+        _heroStateTitle.Font = BrandTheme.Typography.HeroTitle();
         _heroStateTitle.Location = Pt(22, 0);
-        _heroStateSub.Font = BrandTheme.UiFont(8.5f);
-        _heroStateSub.Location = Pt(22, 33);
-        _modelSummaryChip.Font = BrandTheme.UiFont(8f, FontStyle.Bold);
-        _modelSummaryChip.Location = Pt(22, 55);
+        _heroStateSub.Font = BrandTheme.Typography.Caption();
+        _heroStateSub.Location = Pt(22, 34);
+        _modelSummaryChip.Font = BrandTheme.Typography.Caption(bold: true);
+        _modelSummaryChip.Location = Pt(22, 58);
         _modelSummaryChip.Text = "Azure CLI 免 Key · MAI-Transcribe-2.5";
         heroStatusPanel.Controls.AddRange([_heroAccentDot, _heroStateTitle, _heroStateSub, _modelSummaryChip]);
 
@@ -375,18 +375,18 @@ public sealed class MainWindowForm : Form
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             BackColor = Color.Transparent,
-            Padding = Pad(0, 8, 0, 0)
+            Padding = Pad(0, 10, 0, 0)
         };
-        _recordBtn.Size = Sz(148, 38);
+        _recordBtn.Size = Sz(150, 40);
         _recordBtn.CornerRadius = 10;
-        _recordBtn.Font = BrandTheme.UiFont(9.5f, FontStyle.Bold);
+        _recordBtn.Font = BrandTheme.Typography.Control(bold: true);
         _recordBtn.Margin = Pad(0, 0, 12, 0);
         _recordBtn.Click += async (_, _) => await _toggleRecording();
 
-        _latestBoardBtn.Size = Sz(142, 38);
+        _latestBoardBtn.Size = Sz(148, 40);
         _latestBoardBtn.CornerRadius = 10;
         _latestBoardBtn.Variant = PillButtonVariant.HeroGlass;
-        _latestBoardBtn.Font = BrandTheme.UiFont(9.5f);
+        _latestBoardBtn.Font = BrandTheme.Typography.Control();
         _latestBoardBtn.Margin = Pad(0, 0, 12, 0);
         _latestBoardBtn.Click += (_, _) => _openBoard(null);
 
@@ -395,8 +395,8 @@ public sealed class MainWindowForm : Form
             Text = "会中画板与看屏幕…",
             Variant = PillButtonVariant.HeroGlass,
             CornerRadius = 10,
-            Size = Sz(164, 38),
-            Font = BrandTheme.UiFont(9.5f)
+            Size = Sz(172, 40),
+            Font = BrandTheme.Typography.Control()
         };
         openSettingsQuick.Click += (_, _) => _openSettings(SettingsSection.LiveBoard);
 
@@ -410,10 +410,10 @@ public sealed class MainWindowForm : Form
         var actionsGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = Px(84),
+            Height = Px(90),
             ColumnCount = 3,
             RowCount = 1,
-            Margin = Pad(0, 0, 0, 18),
+            Margin = Pad(0, 0, 0, 20),
             BackColor = BrandTheme.Canvas
         };
         actionsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
@@ -430,9 +430,9 @@ public sealed class MainWindowForm : Form
         var recentHeader = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = Px(30),
+            Height = Px(34),
             ColumnCount = 2,
-            Margin = Pad(0, 2, 0, 8),
+            Margin = Pad(0, 2, 0, 10),
             BackColor = BrandTheme.Canvas
         };
         recentHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -440,7 +440,7 @@ public sealed class MainWindowForm : Form
         var recentTitle = new Label
         {
             Text = "最近会议",
-            Font = BrandTheme.UiFont(10.5f, FontStyle.Bold),
+            Font = BrandTheme.Typography.SectionTitle(),
             ForeColor = BrandTheme.TextPrimary,
             AutoSize = true,
             BackColor = BrandTheme.Canvas
@@ -449,7 +449,7 @@ public sealed class MainWindowForm : Form
         {
             Text = "查看全部 →",
             AutoSize = true,
-            Font = BrandTheme.UiFont(9f),
+            Font = BrandTheme.Typography.Control(),
             LinkColor = BrandTheme.BrandBlue,
             LinkBehavior = LinkBehavior.HoverUnderline,
             BackColor = BrandTheme.Canvas
@@ -465,11 +465,11 @@ public sealed class MainWindowForm : Form
         var pathCard = new RoundedCardPanel
         {
             Dock = DockStyle.Top,
-            Height = Px(42),
-            Margin = Pad(0, 10, 0, 0),
-            Padding = Pad(16, 10, 16, 10)
+            Height = Px(46),
+            Margin = Pad(0, 12, 0, 0),
+            Padding = Pad(18, 10, 18, 10)
         };
-        _outputDirLabel.Font = BrandTheme.UiFont(8.5f);
+        _outputDirLabel.Font = BrandTheme.Typography.Caption();
         _outputDirLabel.Dock = DockStyle.Fill;
         _outputDirLabel.TextAlign = ContentAlignment.MiddleLeft;
         pathCard.Controls.Add(_outputDirLabel);
@@ -489,7 +489,7 @@ public sealed class MainWindowForm : Form
             Variant = PillButtonVariant.Secondary,
             CornerRadius = 12,
             Dock = DockStyle.Fill,
-            Font = BrandTheme.UiFont(9.5f, FontStyle.Bold),
+            Font = BrandTheme.Typography.Body(bold: true),
             Margin = margin
         };
         tile.Click += (_, _) => onClick();
@@ -518,18 +518,18 @@ public sealed class MainWindowForm : Form
         var title = new Label
         {
             Text = "最近会议",
-            Font = BrandTheme.UiFont(15f, FontStyle.Bold),
+            Font = BrandTheme.Typography.PageTitle(),
             ForeColor = BrandTheme.TextPrimary,
             AutoSize = true,
             BackColor = BrandTheme.Canvas
         };
-        _meetingsCountLabel.Font = BrandTheme.UiFont(9f);
-        _meetingsCountLabel.Margin = Pad(12, 8, 0, 0);
+        _meetingsCountLabel.Font = BrandTheme.Typography.Control();
+        _meetingsCountLabel.Margin = Pad(12, 10, 0, 0);
 
         var actions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = BrandTheme.Canvas };
-        var refreshBtn = new PillButton { Text = "刷新", Variant = PillButtonVariant.Secondary, Size = Sz(76, 34), Font = BrandTheme.UiFont(9f), Margin = Pad(0, 0, 8, 0) };
+        var refreshBtn = new PillButton { Text = "刷新", Variant = PillButtonVariant.Secondary, Size = Sz(80, 36), Font = BrandTheme.Typography.Control(), Margin = Pad(0, 0, 8, 0) };
         refreshBtn.Click += (_, _) => RefreshRecentMeetings(force: true);
-        var folderBtn = new PillButton { Text = "打开目录", Variant = PillButtonVariant.Secondary, Size = Sz(94, 34), Font = BrandTheme.UiFont(9f) };
+        var folderBtn = new PillButton { Text = "打开目录", Variant = PillButtonVariant.Secondary, Size = Sz(98, 36), Font = BrandTheme.Typography.Control() };
         folderBtn.Click += (_, _) => _openOutputs();
         actions.Controls.AddRange([refreshBtn, folderBtn]);
 
@@ -644,14 +644,14 @@ public sealed class MainWindowForm : Form
             {
                 var empty = new RoundedCardPanel
                 {
-                    Height = Px(emptyCompact ? 76 : 120),
+                    Height = Px(emptyCompact ? 80 : 124),
                     Margin = Pad(0, 0, 0, 8),
-                    Padding = Pad(18, 16, 18, 16)
+                    Padding = Pad(20, 16, 20, 16)
                 };
                 var msg = new Label
                 {
                     Text = "还没有会议记录 — 加入 Teams / Zoom / 飞书 / 腾讯会议自动开始，或点击「开始录音」手动录制。",
-                    Font = BrandTheme.UiFont(9f),
+                    Font = BrandTheme.Typography.Control(),
                     ForeColor = BrandTheme.TextMuted,
                     Dock = DockStyle.Fill,
                     TextAlign = ContentAlignment.MiddleLeft,
@@ -677,9 +677,9 @@ public sealed class MainWindowForm : Form
     {
         var card = new RoundedCardPanel
         {
-            Height = Px(74),
-            Margin = Pad(0, 0, 0, 8),
-            Padding = Pad(18, 12, 16, 12)
+            Height = Px(80),
+            Margin = Pad(0, 0, 0, 10),
+            Padding = Pad(20, 14, 18, 14)
         };
         var row = new TableLayoutPanel
         {
@@ -695,7 +695,7 @@ public sealed class MainWindowForm : Form
         var titleLbl = new Label
         {
             Text = entry.Title + (entry.Live ? "  ● 会中" : ""),
-            Font = BrandTheme.UiFont(9.5f, FontStyle.Bold),
+            Font = BrandTheme.Typography.Body(bold: true),
             ForeColor = BrandTheme.TextPrimary,
             AutoSize = true,
             Location = Pt(0, 2),
@@ -709,10 +709,10 @@ public sealed class MainWindowForm : Form
         var metaLbl = new Label
         {
             Text = string.Join(" · ", tags),
-            Font = BrandTheme.UiFont(8.5f),
+            Font = BrandTheme.Typography.Caption(),
             ForeColor = BrandTheme.TextMuted,
             AutoSize = true,
-            Location = Pt(0, 28),
+            Location = Pt(0, 30),
             BackColor = BrandTheme.Surface
         };
         info.Controls.AddRange([titleLbl, metaLbl]);
@@ -732,8 +732,8 @@ public sealed class MainWindowForm : Form
             {
                 Text = "打开画板",
                 Variant = PillButtonVariant.Primary,
-                Size = Sz(88, 32),
-                Font = BrandTheme.UiFont(8.5f, FontStyle.Bold),
+                Size = Sz(94, 34),
+                Font = BrandTheme.Typography.Control(bold: true),
                 Margin = Pad(0, 0, 8, 0)
             };
             var path = entry.CompanionPath;
@@ -746,8 +746,8 @@ public sealed class MainWindowForm : Form
             {
                 Text = "打开纪要",
                 Variant = PillButtonVariant.Secondary,
-                Size = Sz(84, 32),
-                Font = BrandTheme.UiFont(8.5f)
+                Size = Sz(90, 34),
+                Font = BrandTheme.Typography.Control()
             };
             var path = entry.SummaryPath;
             mdBtn.Click += (_, _) =>
