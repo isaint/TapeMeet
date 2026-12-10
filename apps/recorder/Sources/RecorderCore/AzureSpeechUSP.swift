@@ -66,7 +66,7 @@ public enum AzureSpeechUSP {
 
     /// The `speech.config` frame that must precede any audio.
     static func speechConfigFrame(requestID: String) -> Data {
-        let body = #"{"context":{"system":{"name":"AIME"}}}"#
+        let body = #"{"context":{"system":{"name":"AIMeet"}}}"#
         return textFrame(
             headers: [("Path", "speech.config"), ("X-RequestId", requestID),
                       ("Content-Type", "application/json")],

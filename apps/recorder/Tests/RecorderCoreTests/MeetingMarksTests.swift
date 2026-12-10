@@ -40,7 +40,7 @@ final class MeetingMarksTests: XCTestCase {
         log.setMarks([MeetingMark(kind: .todo, at: 23, context: "报价下周三前发", afterCaption: 20),
                       MeetingMark(kind: .key, at: 99, context: nil)])
         let md = log.markdown(title: "Demo", app: "Teams", started: Date(timeIntervalSince1970: 0), stem: "s")
-        XCTAssertTrue(md.contains("source: AIME\n"))
+        XCTAssertTrue(md.contains("source: AIMeet\n"))
         XCTAssertTrue(md.contains("marks: 2"))
         let todo = md.range(of: "[!note] ☐ 待办")!.lowerBound
         XCTAssertGreaterThan(todo, md.range(of: "报价下周三前发")!.lowerBound)

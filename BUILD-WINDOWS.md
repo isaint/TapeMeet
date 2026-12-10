@@ -1,4 +1,4 @@
-# 在 Windows 上编译 AIMeet（公开版）
+# 在 Windows 上编译 TapeMeet（公开版）
 
 ## 1. 准备环境（Windows 10/11 x64）
 
@@ -22,8 +22,9 @@ powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps
 输出按用途分类（版本号来自根目录 `VERSION`）：
 
 ```
-apps\windows\dist\AIMeet-<版本>  Windows-x64-Installer\AIMeet-Setup-<版本>-x64.exe     标准安装版（推荐）
-  Windows-x64-Portable\AIMeet-<版本>-x64-Portable.zip    免安装便携版
+apps\windows\dist\TapeMeet-<版本>\
+  Windows-x64-Installer\TapeMeet-Setup-<版本>-x64.exe     标准安装版（推荐）
+  Windows-x64-Portable\TapeMeet-<版本>-x64-Portable.zip    免安装便携版
   SHA256SUMS.txt
   README.txt                                             选哪个包的说明
 ```
@@ -46,7 +47,7 @@ cd packages\transcription-runtime; python -m unittest discover -s tests
 
 ## 3. 装好后第一次配置：连接 Azure 或网关
 
-安装完成后会自动打开 **AIMeet 主窗口**（关闭主窗口会收进右下角系统托盘，单击托盘图标或再次运行即可唤出）。
+安装完成后会自动打开 **TapeMeet 主窗口**（关闭主窗口会收进右下角系统托盘，单击托盘图标或再次运行即可唤出）。
 
 点左侧 **连接 Azure / 网关**（或顶部引导条的 **立即配置**），和 Mac 版「设置 → 连接」是同一套逻辑：
 
@@ -77,7 +78,7 @@ cd packages\transcription-runtime; python -m unittest discover -s tests
 ## 4. 会议文件存在哪
 
 - 录音：`%LOCALAPPDATA%\AIMeetings\recordings`
-- 转写稿 / 总结（markdown）：`文档\AIMeet`（`%USERPROFILE%\Documents\AIMeet`；从旧版升级、已有 `文档\AIME` 时继续用它），可以在设置里改。用不用 Obsidian 都行，就是普通 md 文件夹。
+- 转写稿 / 总结（markdown）：`文档\TapeMeet`（`%USERPROFILE%\Documents\TapeMeet`；从旧版升级、已有 `文档\AIMeet` 或 `文档\AIME` 时继续用它），可以在设置里改。用不用 Obsidian 都行，就是普通 md 文件夹。
 
 ## 5. 和 Mac 公开版的差别
 
@@ -88,7 +89,7 @@ Windows 版是另一套代码（`apps/windows`），目前**有**：
 - 会后转写，带说话人分离（Speaker 1/2…）
 - 可选 AI 总结
 - 本地 markdown
-- 本地会议总结 `<录音名>_summary.md`（输出文件夹，默认 `文档\AIMeet`）：一图流 → 谁说了多少 → AI 总结 / 待办 / 章节 → 全文；说话人记作「说话人1/2…」，能从麦克风那一路分辨出来的记作「我」
+- 本地会议总结 `<录音名>_summary.md`（输出文件夹，默认 `文档\TapeMeet`）：一图流 → 谁说了多少 → AI 总结 / 待办 / 章节 → 全文；说话人记作「说话人1/2…」，能从麦克风那一路分辨出来的记作「我」
 - 会后 AI 画板：开了 AI 总结（`ai_draft`）就会在会后生成 `<录音名>_companion.json` 和一图流 `<录音名>_overview.png`（嵌进 summary.md）；托盘「打开最近会议画板」可以看 画板 / 时间线 / 脑图 三种视图，并导出 PNG
 - 会中 AI 画板（设置里打开，默认关）：每隔几分钟把最近的录音发到转写网关，增量更新画板。额外费用约等于再转写一遍（每小时约 15 次文字模型调用）
 - 看屏幕（设置里打开，默认关，要先开会中画板）：定时截取会议窗口，只在内存里，不存盘，发给视觉模型，结果记进画板。需要 `ai_draft` 的模型能看图
@@ -101,4 +102,4 @@ Windows 版是另一套代码（`apps/windows`），目前**有**：
 
 实时字幕（`realtime_captions`）在 Windows 上走 Azure Speech 的令牌接口：用「连接」里的 Azure CLI 方式选一个 Speech 资源即可（自动写入区域）；只用网关 Key 时连不上，模板里默认关闭。
 
-内部标识（数据目录 `%LOCALAPPDATA%\AIMeetings`、凭据管理器里的 `aimeetings-*`、开机自启项名）保留旧名，保证从 AIMeetings 升级到 AIMeet 时设置、录音和 Key 不丢。
+内部标识（数据目录 `%LOCALAPPDATA%\AIMeetings`、凭据管理器里的 `aimeetings-*`、开机自启项名）保留旧名，保证从 AIMeet / AIMeetings 升级到 TapeMeet 时设置、录音和 Key 不丢。

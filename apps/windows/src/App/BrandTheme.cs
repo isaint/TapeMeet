@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 namespace AIMeetings.App;
 
 /// <summary>
-/// AIMeet brand mark and Fluent UI design tokens, DPI helpers, and modern rounded controls.
+/// TapeMeet brand mark and Fluent UI design tokens, DPI helpers, and modern rounded controls.
 /// Every pixel coordinate passed into <see cref="UiScale"/> is expressed in 96-DPI logical units
 /// and scaled cleanly for 100%/125%/150%/200% displays.
 /// </summary>
@@ -108,15 +108,19 @@ public static class BrandTheme
 /// keep their original AIMeetings names so upgrades keep settings, recordings and keys.</summary>
 public static class Brand
 {
-    public const string ProductName = "AIMeet";
+    public const string ProductName = "TapeMeet";
     public const string Tagline = "智能会议助手";
 
-    /// <summary>Documents\AIMeet for new installs; an existing Documents\AIME (pre-rename) keeps being used.</summary>
+    /// <summary>Documents\TapeMeet for new installs; existing Documents\AIMeet or Documents\AIME (pre-rename) keep being used.</summary>
     public static string DefaultOutputFolder()
     {
         var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-        var legacy = Path.Combine(documents, "AIME");
-        return Directory.Exists(legacy) ? legacy : Path.Combine(documents, ProductName);
+        foreach (var legacyName in new[] { "AIMeet", "AIME" })
+        {
+            var legacy = Path.Combine(documents, legacyName);
+            if (Directory.Exists(legacy)) return legacy;
+        }
+        return Path.Combine(documents, ProductName);
     }
 }
 
@@ -124,19 +128,24 @@ public static partial class BrandLogo
 {
     public enum BadgeState { Normal, Recording, Warning }
 
-    // Brand colours shared with the macOS AppIcon (apps/recorder): sky-blue → violet squircle,
-    // white transcript page with an indigo / violet waveform and summary lines.
-    internal static readonly Color GradientStart = Color.FromArgb(0x5B, 0x8D, 0xEF);
-    internal static readonly Color GradientEnd = Color.FromArgb(0x8B, 0x5C, 0xF6);
-    private static readonly Color Indigo = Color.FromArgb(0x4F, 0x46, 0xE5);
-    private static readonly Color IndigoLight = Color.FromArgb(0x63, 0x66, 0xF1);
-    private static readonly Color Violet = Color.FromArgb(0x7C, 0x3A, 0xED);
+    // TapeMeet brand palette: deep royal-to-midnight violet squircle, white cassette speech
+    // bubble, dark tape bay with warm-ivory spoked reels, and a colour-coded speaker timeline.
+    internal static readonly Color GradientStart = Color.FromArgb(0x55, 0x33, 0x99);
+    internal static readonly Color GradientEnd = Color.FromArgb(0x1E, 0x11, 0x45);
+    private static readonly Color TapeBay = Color.FromArgb(0x21, 0x12, 0x4A);
+    private static readonly Color ReelIvory = Color.FromArgb(0xF6, 0xF4, 0xE6);
+    private static readonly Color TimelineTrack = Color.FromArgb(0xE1, 0xDD, 0xF3);
+    private static readonly Color SegmentTeal = Color.FromArgb(0x2D, 0xD4, 0xBF);
+    private static readonly Color SegmentLavender = Color.FromArgb(0xC9, 0xC1, 0xE4);
+    private static readonly Color SegmentBlue = Color.FromArgb(0x6E, 0xAC, 0xFC);
+    private static readonly Color PlayheadAmber = Color.FromArgb(0xF5, 0x9E, 0x0B);
 
     /// <summary>
-    /// Renders the AIMeet logo at arbitrary pixel resolution, matching the macOS AppIcon:
-    /// diagonal sky-blue → violet squircle, a white page with a folded corner, a waveform
-    /// (the recording) above a divider and summary lines below (the AI notes).
-    /// Below 40 px a compact page with 4 heavier bars and 2 lines keeps it legible in the tray.
+    /// Renders the TapeMeet logo at arbitrary pixel resolution:
+    /// deep violet squircle, white speech-bubble cassette body with a lower-left tail, dark
+    /// capsule reel window with two spoked ivory reels, and a segmented speaker timeline with
+    /// an amber playhead. Below 40 px switches to the simplified small glyph (clean ring reels
+    /// without spokes, single track bar) so 16–32 px tray icons stay crisp.
     /// Recording / Warning tint the squircle red / amber so tray state reads at a glance.
     /// </summary>
     public static Bitmap Render(int size, BadgeState state = BadgeState.Normal)
@@ -148,14 +157,14 @@ public static partial class BrandLogo
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.Clear(Color.Transparent);
 
-        var pad = size >= 40 ? size * 0.03f : 0f;
+        var pad = size >= 40 ? size * 0.02f : 0f;
         var rect = new RectangleF(pad, pad, size - pad * 2, size - pad * 2);
         var radius = rect.Width * 0.225f;
 
         var (cStart, cEnd) = state switch
         {
-            BadgeState.Recording => (Color.FromArgb(0xF8, 0x71, 0x71), Color.FromArgb(0xDC, 0x26, 0x26)),
-            BadgeState.Warning => (Color.FromArgb(0xFB, 0xBF, 0x24), Color.FromArgb(0xEA, 0x58, 0x0C)),
+            BadgeState.Recording => (Color.FromArgb(0xEF, 0x44, 0x44), Color.FromArgb(0x99, 0x1B, 0x1B)),
+            BadgeState.Warning => (Color.FromArgb(0xF5, 0x9E, 0x0B), Color.FromArgb(0xB4, 0x53, 0x09)),
             _ => (GradientStart, GradientEnd)
         };
 
@@ -165,99 +174,135 @@ public static partial class BrandLogo
             g.FillPath(bg, path);
         }
 
-        // Geometry is in 1024-unit design space (same as the macOS AppIcon), mapped into rect.
+        // Geometry is in 1024-unit design space mapped into rect.
         var u = rect.Width / 1024f;
         PointF P(float x, float y) => new(rect.X + x * u, rect.Y + y * u);
         RectangleF R(float x, float y, float w, float h) => new(rect.X + x * u, rect.Y + y * u, w * u, h * u);
 
         var compact = size < 40;
-        // Page: compact pages are larger so the tray glyph stays readable at 16–32 px.
-        var (px, py, pw, ph, fold) = compact ? (232f, 150f, 560f, 724f, 150f) : (310f, 160f, 404f, 724f, 104f);
-        var corner = compact ? 40f : 24f;
 
-        // Soft drop shadow under the page
-        if (!compact)
+        // 1. Speech-bubble cassette shell (white → cool-lavender tint) + lower-left tail
+        using (var bubble = BubblePath(R(112, 165, 800, 545), 118 * u, P(255, 705), P(208, 862), P(416, 705)))
+        using (var bubbleBrush = new LinearGradientBrush(R(112, 165, 800, 700), Color.White, Color.FromArgb(0xF1, 0xEE, 0xFA), 90f))
         {
-            using var shadowPath = PagePath(R(px, py + 14, pw, ph), fold * u, corner * u);
-            using var shadow = new SolidBrush(Color.FromArgb(46, 30, 27, 75));
-            g.FillPath(shadow, shadowPath);
+            g.FillPath(bubbleBrush, bubble);
         }
 
-        using (var page = PagePath(R(px, py, pw, ph), fold * u, corner * u))
-        using (var pageBrush = new LinearGradientBrush(R(px, py, pw, ph), Color.White, Color.FromArgb(0xF3, 0xF2, 0xF8), 90f))
+        // 2. Dark tape bay pill
+        var bayRect = R(200, 244, 624, 210);
+        var bayColor = state switch
         {
-            g.FillPath(pageBrush, page);
-        }
-        // Folded corner
-        using (var foldBrush = new SolidBrush(Color.FromArgb(0xD6, 0xD6, 0xE0)))
+            BadgeState.Recording => Color.FromArgb(0x5B, 0x14, 0x18),
+            BadgeState.Warning => Color.FromArgb(0x5C, 0x2A, 0x08),
+            _ => TapeBay
+        };
+        using (var bayPath = BrandTheme.RoundedRect(bayRect, bayRect.Height / 2f))
+        using (var bayBrush = new SolidBrush(bayColor))
         {
-            var fx = px + pw - fold;
-            g.FillPolygon(foldBrush, [P(fx, py), P(px + pw, py + fold), P(fx + fold * 0.18f, py + fold), P(fx, py + fold * 0.82f)]);
+            g.FillPath(bayBrush, bayPath);
         }
 
+        // 3. Two cassette reels (spoked at >= 40 px; crisp rings when compact)
+        float[] reelXs = [350f, 674f];
+        const float reelY = 349f;
+        var outerR = (compact ? 74f : 72f) * u;
+        var innerR = (compact ? 36f : 39f) * u;
+        using var ivoryBrush = new SolidBrush(ReelIvory);
+        using var hubBrush = new SolidBrush(bayColor);
+        using var spokePen = new Pen(ReelIvory, Math.Max(1.2f, 11f * u)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        foreach (var cx in reelXs)
+        {
+            var c = P(cx, reelY);
+            g.FillEllipse(ivoryBrush, c.X - outerR, c.Y - outerR, outerR * 2, outerR * 2);
+            g.FillEllipse(hubBrush, c.X - innerR, c.Y - innerR, innerR * 2, innerR * 2);
+            if (!compact)
+            {
+                // 6 evenly spaced teeth pointing inward from the ivory ring into the dark hub
+                for (var k = 0; k < 6; k++)
+                {
+                    var angle = (k * 60.0 - 90.0) * Math.PI / 180.0;
+                    var cos = (float)Math.Cos(angle);
+                    var sin = (float)Math.Sin(angle);
+                    var r0 = innerR * 0.56f;
+                    var r1 = innerR * 1.05f;
+                    g.DrawLine(spokePen, c.X + cos * r0, c.Y + sin * r0, c.X + cos * r1, c.Y + sin * r1);
+                }
+            }
+        }
+
+        // 4. Bottom speaker timeline track + colour segments + amber playhead
         if (compact)
         {
-            // 4 heavy bars + 2 lines
-            (float x, float top, float bottom, Color c)[] bars =
-            [
-                (300, 330, 470, Indigo), (400, 260, 540, IndigoLight), (500, 300, 500, Violet), (600, 250, 550, Indigo)
-            ];
-            const float bw = 64f;
-            foreach (var b in bars)
+            // Simplified bar so 16–32 px tray icons stay clean
+            var barR = R(226, 540, 572, 108);
+            using (var trackPath = BrandTheme.RoundedRect(barR, 34 * u))
+            using (var trackBrush = new SolidBrush(TimelineTrack))
             {
-                using var brush = new SolidBrush(b.c);
-                using var bp = BrandTheme.RoundedRect(R(b.x, b.top, bw, b.bottom - b.top), bw * u / 2f);
-                g.FillPath(brush, bp);
+                g.FillPath(trackBrush, trackPath);
             }
-            (float w, int a)[] lines = [(440, 255), (330, 150)];
-            for (var i = 0; i < lines.Length; i++)
-            {
-                using var brush = new SolidBrush(Color.FromArgb(lines[i].a, IndigoLight));
-                using var lp = BrandTheme.RoundedRect(R(300, 640 + i * 110, lines[i].w, 56), 28 * u);
-                g.FillPath(brush, lp);
-            }
+            using (var tealBrush = new SolidBrush(SegmentTeal))
+            using (var tp = BrandTheme.RoundedRect(R(256, 566, 200, 56), 22 * u))
+                g.FillPath(tealBrush, tp);
+            using (var blueBrush = new SolidBrush(SegmentBlue))
+            using (var bp = BrandTheme.RoundedRect(R(486, 566, 280, 56), 22 * u))
+                g.FillPath(blueBrush, bp);
+            var phX = rect.X + 472 * u;
+            using var phPen = new Pen(PlayheadAmber, Math.Max(1.5f, 34 * u)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(phPen, phX, rect.Y + 536 * u, phX, rect.Y + 650 * u);
         }
         else
         {
-            (float top, float bottom, Color c)[] bars =
+            var trackRect = R(222, 535, 580, 118);
+            using (var trackPath = BrandTheme.RoundedRect(trackRect, 34 * u))
+            using (var trackBrush = new SolidBrush(TimelineTrack))
+            {
+                g.FillPath(trackBrush, trackPath);
+            }
+            (float x, float w, Color c)[] segs =
             [
-                (320, 420, Indigo), (280, 460, IndigoLight), (250, 490, Indigo), (290, 450, Violet),
-                (235, 505, Indigo), (270, 470, IndigoLight), (300, 440, Violet), (260, 480, Indigo)
+                (245, 95, SegmentTeal),
+                (352, 43, SegmentLavender),
+                (406, 110, SegmentBlue),
+                (534, 71, SegmentTeal),
+                (616, 62, SegmentLavender),
+                (690, 86, SegmentBlue),
             ];
-            const float bw = 28f;
-            for (var i = 0; i < bars.Length; i++)
+            foreach (var seg in segs)
             {
-                using var brush = new SolidBrush(bars[i].c);
-                using var bp = BrandTheme.RoundedRect(R(358 + i * 42, bars[i].top, bw, bars[i].bottom - bars[i].top), bw * u / 2f);
-                g.FillPath(brush, bp);
+                using var sb = new SolidBrush(seg.c);
+                using var sp = BrandTheme.RoundedRect(R(seg.x, 575, seg.w, 40), 11 * u);
+                g.FillPath(sb, sp);
             }
-            using (var divider = new Pen(Color.FromArgb(0xC9, 0xC8, 0xD4), Math.Max(1f, 3 * u)))
+            // Amber playhead: circle knob at top + vertical needle slicing the timeline
+            var px = rect.X + 516 * u;
+            var knobR = 16.5f * u;
+            var knobY = rect.Y + 551 * u;
+            using (var phBrush = new SolidBrush(PlayheadAmber))
             {
-                g.DrawLine(divider, P(358, 535), P(680, 535));
+                g.FillEllipse(phBrush, px - knobR, knobY - knobR, knobR * 2, knobR * 2);
             }
-            (float w, int a)[] lines = [(310, 255), (260, 190), (290, 235), (220, 170), (270, 175), (190, 130)];
-            for (var i = 0; i < lines.Length; i++)
+            using (var needle = new Pen(PlayheadAmber, Math.Max(1.5f, 11f * u)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
-                using var brush = new SolidBrush(Color.FromArgb(lines[i].a, IndigoLight));
-                using var lp = BrandTheme.RoundedRect(R(358, 580 + i * 46, lines[i].w, 22), 11 * u);
-                g.FillPath(brush, lp);
+                g.DrawLine(needle, px, rect.Y + 575 * u, px, rect.Y + 635 * u);
             }
         }
 
         return bmp;
     }
 
-    private static GraphicsPath PagePath(RectangleF r, float fold, float corner)
+    private static GraphicsPath BubblePath(RectangleF r, float radius, PointF tailLeft, PointF tailTip, PointF tailRight)
     {
         var path = new GraphicsPath();
-        var d = corner * 2;
+        var d = radius * 2;
         path.StartFigure();
-        path.AddLine(r.Left + corner, r.Top, r.Right - fold, r.Top);
-        path.AddLine(r.Right - fold, r.Top, r.Right, r.Top + fold);
-        path.AddLine(r.Right, r.Top + fold, r.Right, r.Bottom - corner);
-        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
         path.AddArc(r.Left, r.Top, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddLine(r.Right - radius, r.Bottom, tailRight.X, r.Bottom);
+        path.AddLine(tailRight.X, r.Bottom, tailTip.X, tailTip.Y);
+        path.AddLine(tailTip.X, tailTip.Y, tailLeft.X, r.Bottom);
+        path.AddLine(tailLeft.X, r.Bottom, r.Left + radius, r.Bottom);
+        path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
         path.CloseFigure();
         return path;
     }

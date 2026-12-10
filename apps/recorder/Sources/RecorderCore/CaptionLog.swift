@@ -82,7 +82,7 @@ public final class CaptionLog: @unchecked Sendable {
         let day = CaptionLog.fmt("yyyy-MM-dd", started), time = CaptionLog.fmt("HH:mm", started)
         // 2.50：库规范 v8（page-standard material_kind）：字幕页是资料页 kind: material + material_kind: live-captions，挂 02 实时记录主页
         var out = ["---", "type: note", "kind: material", "material_kind: live-captions", "title: \(CaptionLog.q(title))", "date: \(day)",
-                   "start: \(CaptionLog.q(time))", "location: \(CaptionLog.q(app))", "source: AIME",
+                   "start: \(CaptionLog.q(time))", "location: \(CaptionLog.q(app))", "source: AIMeet",
                    "recording: \(CaptionLog.q(stem))", "human_status: machine_draft"]
         if !allMarks.isEmpty { out.append("marks: \(allMarks.count)") }
         if !vs.isEmpty {
@@ -95,7 +95,7 @@ public final class CaptionLog: @unchecked Sendable {
         let share = SpeakerShare.make(ls, me: meName)
         if share.entries.count > 1 { out += share.frontmatter() }
         // generated_by：库里 garden 按它认出这是 Lite 写的机器页（存量 11-19 已由 Cloud PC 补齐），放在 note 后、--- 前
-        out += Personal.isPublic ? ["note: 本机实时字幕（未经校对）；会议总结见 \(stem)_summary.md", "generated_by: AIME", "---", ""]
+        out += Personal.isPublic ? ["note: 本机实时字幕（未经校对）；会议总结见 \(stem)_summary.md", "generated_by: AIMeet", "---", ""]
             : ["note: 本机实时字幕（未经校对）；说话人是会中声纹的建议，待核对；正式转录与纪要由 meeting.aimeetings-import 生成",
                 "generated_by: \(CaptionLog.generatedBy)", "---", ""]
         out += [
@@ -142,7 +142,7 @@ public final class CaptionLog: @unchecked Sendable {
         return nil
     }
 
-    public static let generatedBy = "AIME"
+    public static let generatedBy = "AIMeet"
 
     static func fmt(_ f: String, _ d: Date) -> String {
         let x = DateFormatter(); x.locale = Locale(identifier: "en_US_POSIX"); x.dateFormat = f; return x.string(from: d)

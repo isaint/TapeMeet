@@ -7,11 +7,11 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AssemblyName>AIMeet</AssemblyName>
-    <Product>AIMeet</Product>
-    <AssemblyTitle>AIMeet</AssemblyTitle>
-    <Company>AIMeet</Company>
-    <ApplicationIcon>aime.ico</ApplicationIcon>
+    <AssemblyName>TapeMeet</AssemblyName>
+    <Product>TapeMeet</Product>
+    <AssemblyTitle>TapeMeet</AssemblyTitle>
+    <Company>TapeMeet</Company>
+    <ApplicationIcon>tapemeet.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
   <ItemGroup>

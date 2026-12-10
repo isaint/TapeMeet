@@ -43,7 +43,7 @@ struct OverviewView: View {
             }
             HStack {
                 Spacer()
-                Text("AIME 会中助手 · AI 生成，待核对").font(.system(size: 13, weight: .medium)).foregroundStyle(Self.sub.opacity(0.7))
+                Text("AIMeet 会中助手 · AI 生成，待核对").font(.system(size: 13, weight: .medium)).foregroundStyle(Self.sub.opacity(0.7))
             }
         }
         .padding(36)

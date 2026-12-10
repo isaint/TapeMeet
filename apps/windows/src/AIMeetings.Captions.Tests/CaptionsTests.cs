@@ -40,7 +40,7 @@ public sealed class AzureSpeechUspTests
         Assert.Equal(frame.Length - 2, declared);
     }
 
-    [Fact] public void Speech_config_declares_the_app() => Assert.Contains("AIMeet", Encoding.UTF8.GetString(AzureSpeechUsp.SpeechConfigFrame("r")), StringComparison.Ordinal);
+    [Fact] public void Speech_config_declares_the_app() => Assert.Contains("TapeMeet", Encoding.UTF8.GetString(AzureSpeechUsp.SpeechConfigFrame("r")), StringComparison.Ordinal);
     [Fact] public void Speech_config_carries_request_id() => Assert.Contains("X-RequestId:r", Encoding.UTF8.GetString(AzureSpeechUsp.SpeechConfigFrame("r")), StringComparison.Ordinal);
 
     // The service closes the socket with 1007 when diarization is on and audioSessionId is

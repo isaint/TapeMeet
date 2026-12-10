@@ -9,7 +9,7 @@ namespace AIMeetings.App;
 public enum SettingsSection { General, Connection, Providers, LiveBoard, Apps, Audio, Storage, Engine, Captions, Advanced }
 
 /// <summary>
-/// Modern Windows 11 Fluent-inspired main window for AIMeet:
+/// Modern Windows 11 Fluent-inspired main window for TapeMeet:
 /// left navigation rail with brand mark + right card workspace (Overview & Recent Meetings).
 /// Explicitly scaled from 96-DPI logical coordinates using DeviceDpi so 100%/125%/150%/200%
 /// displays render with zero clipping or crowding.

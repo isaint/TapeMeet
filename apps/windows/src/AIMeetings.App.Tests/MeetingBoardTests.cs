@@ -384,20 +384,16 @@ public sealed class OverviewRenderingTests
     [Theory]
     [InlineData(256)]
     [InlineData(32)]
-    public void Brand_logo_matches_mac_app_icon_layout(int size)
+    public void Brand_logo_renders_tapemeet_cassette_bubble(int size)
     {
         using var bmp = BrandLogo.Render(size);
-        // White transcript page in the middle, gradient squircle at the left edge, transparent corner.
-        int white = 0, total = 0;
-        for (var y = size / 3; y < size * 2 / 3; y++)
-        for (var x = size / 3; x < size * 2 / 3; x++, total++)
-        {
-            var c = bmp.GetPixel(x, y);
-            if (c.R > 225 && c.G > 225 && c.B > 225) white++;
-        }
-        Assert.True(white > total / 5, $"only {white}/{total} page pixels in the centre");
-        var edge = bmp.GetPixel((int)(size * 0.10), size / 2);
-        Assert.True(edge.B > edge.R && edge.B > 200 && edge.A == 255, $"edge pixel {edge}");
+        // Deep violet squircle backdrop at the left margin, dark tape bay in upper centre, white bubble below, transparent corner.
+        var edge = bmp.GetPixel((int)(size * 0.06), size / 2);
+        Assert.True(edge.A == 255 && edge.B > edge.G && edge.B > 50, $"edge pixel {edge}");
+        var bay = bmp.GetPixel(size / 2, (int)(size * 0.34));
+        Assert.True(bay.A == 255 && bay.R < 80 && bay.G < 60 && bay.B < 120, $"bay pixel {bay}");
+        var bubble = bmp.GetPixel(size / 2, (int)(size * 0.49));
+        Assert.True(bubble.R > 220 && bubble.G > 220 && bubble.B > 220, $"bubble pixel {bubble}");
         Assert.True(bmp.GetPixel(0, 0).A < 40);
     }
 }

@@ -350,7 +350,7 @@ public sealed class SettingsForm : Form
 
         card.Controls.AddRange([
             new Label { Text = "录音保存目录", Location = Pt(22, 20), AutoSize = true, BackColor = BrandTheme.Surface }, dir, browse,
-            new Label { Text = "总结与画板输出目录（留空则默认 文档\\AIMeet）", Location = Pt(22, 92), AutoSize = true, BackColor = BrandTheme.Surface }, vault, browseVault,
+            new Label { Text = "总结与画板输出目录（留空则默认 文档\\TapeMeet）", Location = Pt(22, 92), AutoSize = true, BackColor = BrandTheme.Surface }, vault, browseVault,
             new Label { Text = "最短有效录音时长（秒，低于此值自动丢弃）", Location = Pt(22, 164), AutoSize = true, BackColor = BrandTheme.Surface }, min
         ]);
         return page;

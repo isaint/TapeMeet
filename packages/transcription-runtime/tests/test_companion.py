@@ -111,7 +111,7 @@ class RenderTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="aime-cp-"))
         self.addCleanup(shutil.rmtree, self.root, True)
-        self.renderer = self.root / "AIMeet.exe"
+        self.renderer = self.root / "TapeMeet.exe"
         self.renderer.write_bytes(b"synthetic")
 
     def _run(self, payload, code=0):
@@ -144,7 +144,7 @@ class PostMeetingTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="aime-pm-"))
         self.addCleanup(shutil.rmtree, self.root, True)
-        renderer = self.root / "AIMeet.exe"
+        renderer = self.root / "TapeMeet.exe"
         renderer.write_bytes(b"synthetic")
         self.config = {
             "state_dir": str(self.root / "state"),

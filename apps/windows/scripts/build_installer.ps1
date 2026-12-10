@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Build the AIMeet for Windows installer and portable package.
+  Build the TapeMeet for Windows installer and portable package.
 
 .DESCRIPTION
-  Produces dist\AIMeet-<version>\{Windows-x64-Installer,Windows-x64-Portable} from a clean publish of the tray app,
+  Produces dist\TapeMeet-<version>\{Windows-x64-Installer,Windows-x64-Portable} from a clean publish of the tray app,
   the shared transcription runtime, embedded Python, and an LGPL FFmpeg build.
 
   Python and FFmpeg are cached under build\vendor and reused. Pass -RefreshPython or
@@ -59,7 +59,7 @@ $version = (Get-Content -Raw $versionFile).Trim()
 if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
     throw "Root VERSION is not plain semver: $version"
 }
-Step "Building AIMeet $version ($Configuration)"
+Step "Building TapeMeet $version ($Configuration)"
 
 # Fail before the expensive work rather than after it. Tests, a self-contained publish, and
 # the FFmpeg/Python downloads take 10-20 minutes on a cold machine, and discovering a missing
@@ -294,4 +294,4 @@ if ($LASTEXITCODE -ne 0) { throw 'installer compilation failed.' }
 Step 'Sorting the release into installer / portable categories'
 & (Join-Path $PSScriptRoot 'package_release.ps1')
 if (-not $?) { throw 'release packaging failed.' }
-Step ("Done: {0}" -f (Join-Path $dist "AIMeet-$version"))
+Step ("Done: {0}" -f (Join-Path $dist "TapeMeet-$version"))

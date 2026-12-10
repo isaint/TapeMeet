@@ -103,7 +103,7 @@ public static class AzureSpeechUsp
             new("X-RequestId", requestId),
             new("Content-Type", "application/json")
         ],
-        """{"context":{"system":{"name":"AIMeet"}}}""");
+        """{"context":{"system":{"name":"TapeMeet"}}}""");
 
     /// <summary>
     /// The <c>speech.context</c> frame that turns on speaker diarization.

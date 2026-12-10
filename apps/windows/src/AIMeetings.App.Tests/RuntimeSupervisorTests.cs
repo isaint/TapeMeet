@@ -119,7 +119,7 @@ public sealed class RuntimeConfigurationTests
         File.WriteAllText(template, """
         { "provider": "azure_speech", "azure_speech": { "endpoint": "https://your-gateway.example.com", "key_service": "synthetic-service" }, "tools": { "custom": "keep" } }
         """);
-        var executable = Path.Combine(dir.Path, "app", "AIMeet.exe");
+        var executable = Path.Combine(dir.Path, "app", "TapeMeet.exe");
         new RuntimeConfigPreparer(() => Path.Combine(dir.Path, "vault"), () => executable).Prepare(
             Bundle(runtime, template), paths, new RuntimeContext(Path.Combine(dir.Path, "recordings")));
         var root = JsonNode.Parse(File.ReadAllText(paths.QueueConfigPath))!;

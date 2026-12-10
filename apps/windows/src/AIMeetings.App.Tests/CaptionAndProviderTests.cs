@@ -518,10 +518,10 @@ public sealed class QueueProviderApiTests
         Assert.Equal(expected, ConnectionPage.GatewayBase(endpoint));
 
     [Fact]
-    public void Product_is_named_AIMeet()
+    public void Product_is_named_TapeMeet()
     {
-        Assert.Equal("AIMeet", Brand.ProductName);
-        Assert.EndsWith("AIMeet.exe", typeof(Brand).Assembly.Location.Replace(".dll", ".exe"), StringComparison.Ordinal);
+        Assert.Equal("TapeMeet", Brand.ProductName);
+        Assert.EndsWith("TapeMeet.exe", typeof(Brand).Assembly.Location.Replace(".dll", ".exe"), StringComparison.Ordinal);
     }
 
     [Fact]

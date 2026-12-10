@@ -9,7 +9,7 @@ public static class StartupLogin
 
     /// <summary>
     /// Re-point an existing Run entry at this executable. Upgrades rename or move the exe
-    /// (AIMeetings.App.exe to AIMeet.exe); a stale entry would silently stop auto-start.
+    /// (AIMeetings.App.exe / AIMeet.exe to TapeMeet.exe); a stale entry would silently stop auto-start.
     /// </summary>
     public static void Refresh(string executablePath)
     {

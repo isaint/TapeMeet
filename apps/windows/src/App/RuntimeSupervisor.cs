@@ -743,7 +743,7 @@ public sealed class RuntimeSupervisor : IRuntimeSupervisor
             {
                 if (await _control.IsReachableAsync(cancellationToken).ConfigureAwait(false))
                     return SetState(new RuntimeSupervisorState(RuntimeSupervisorStateKind.Running));
-                return SetState(new RuntimeSupervisorState(RuntimeSupervisorStateKind.Failed, Message: "Another AIMeet instance owns the transcription engine, but its API is unreachable."));
+                return SetState(new RuntimeSupervisorState(RuntimeSupervisorStateKind.Failed, Message: "Another TapeMeet instance owns the transcription engine, but its API is unreachable."));
             }
 
             if (await _control.IsReachableAsync(cancellationToken).ConfigureAwait(false))

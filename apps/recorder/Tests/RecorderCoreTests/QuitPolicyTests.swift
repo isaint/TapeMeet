@@ -39,19 +39,23 @@ final class QuitPolicyTests: XCTestCase {
 
 /// 2.9.2：开发版和正式版分开。
 final class BuildFlavorTests: XCTestCase {
-    func testOnlyTheReleaseIDIsRelease() {
-        XCTAssertEqual(BuildFlavor.from(bundleID: "com.meetingtranscriber.app"), .release)
-        for id in ["com.meetingtranscriber.app.dev", "aime.quitguard.test", nil, ""] {
+    func testBundleIDFlavorMapping() {
+        XCTAssertEqual(BuildFlavor.from(bundleID: "com.aimeet.app"), .public)
+        XCTAssertEqual(BuildFlavor.from(bundleID: "com.aimeet.app.release"), .release)
+        for id in ["com.aimeet.app.dev", "aimeet.quitguard.test", nil, ""] {
             XCTAssertEqual(BuildFlavor.from(bundleID: id), .dev, String(describing: id))
         }
     }
 
     func testDevDefaultsAreSafe() {
-        let d = BuildFlavor.dev, r = BuildFlavor.release
-        XCTAssertTrue(d.defaultRecordingsDir.path.hasSuffix("Documents/AIMeetings/recordings-dev"))
-        XCTAssertTrue(r.defaultRecordingsDir.path.hasSuffix("Documents/AIMeetings/recordings"))
-        XCTAssertFalse(d.autoRecordDefault); XCTAssertTrue(r.autoRecordDefault)
-        XCTAssertFalse(d.mayRegisterLoginItem); XCTAssertTrue(r.mayRegisterLoginItem)
+        let d = BuildFlavor.dev, p = BuildFlavor.public, r = BuildFlavor.release
+        XCTAssertTrue(d.defaultRecordingsDir.path.hasSuffix("Documents/AIMeet-dev"))
+        XCTAssertTrue(p.defaultRecordingsDir.path.hasSuffix("Documents/AIMeet"))
+        XCTAssertTrue(r.defaultRecordingsDir.path.hasSuffix("Documents/AIMeet"))
+        XCTAssertEqual(p.displayName, "AIMeet")
+        XCTAssertEqual(d.displayName, "AIMeet Dev")
+        XCTAssertFalse(d.autoRecordDefault); XCTAssertTrue(p.autoRecordDefault); XCTAssertTrue(r.autoRecordDefault)
+        XCTAssertFalse(d.mayRegisterLoginItem); XCTAssertTrue(p.mayRegisterLoginItem); XCTAssertTrue(r.mayRegisterLoginItem)
     }
 
     func testTestRunnerIsNotRelease() {

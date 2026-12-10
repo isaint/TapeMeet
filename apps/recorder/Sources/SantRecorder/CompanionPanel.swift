@@ -451,8 +451,20 @@ private struct TranscriptView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         if m.live.isEmpty && m.partial.isEmpty {
-                            Text(m.active ? "等有人说话…" : "录音开始后，这里实时出字幕（字幕窗关着也有）。")
-                                .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+                            VStack(spacing: 8) {
+                                Image(systemName: m.active ? "waveform.circle" : "mic.circle")
+                                    .font(.system(size: 32, weight: .light))
+                                    .foregroundStyle(.tertiary)
+                                Text(m.active ? "正在等待语音输入…" : "尚未开始录音")
+                                    .font(.callout.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Text(m.active ? "检测到对话后，字幕与说话人标签会实时显示在这里。" : "按 ⌃⌥R 开始录音，或从菜单栏打开「实时字幕」。")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
                         }
                         // 2.30：屏幕上翻到的页按时间插在字幕里（这页讲了什么 + 会上围绕它说了什么）
                         ForEach(m.timeline) { item in
@@ -1908,7 +1920,7 @@ final class CompanionPanel: NSObject, NSWindowDelegate {
         let w = overviewWindow ?? {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1140, height: 820),
                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: true)
-            w.title = "会议一图流"
+            w.title = BuildFlavor.current.displayName + " · 会议一图流"
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: OverviewWindowView(m: model))
             w.setFrameAutosaveName("CompanionOverview")
@@ -1924,7 +1936,7 @@ final class CompanionPanel: NSObject, NSWindowDelegate {
         let w = mapWindow ?? {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: true)
-            w.title = "会议脑图"
+            w.title = BuildFlavor.current.displayName + " · 会议画板"
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: BigMapView(m: model))
             w.setFrameAutosaveName("CompanionBigMap")
@@ -2071,7 +2083,7 @@ final class CompanionPanel: NSObject, NSWindowDelegate {
         let p = AssistantPanel(contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
                                styleMask: [.titled, .closable, .resizable, .miniaturizable, .nonactivatingPanel],
                                backing: .buffered, defer: true)
-        p.title = "会中助手"
+        p.title = BuildFlavor.current.displayName + " · 会中助手"
         p.isFloatingPanel = false
         p.level = .normal
         p.hidesOnDeactivate = false
@@ -2144,7 +2156,7 @@ final class GlobalHotKey {
             guard st == noErr else { return nil }
         }
         id = GlobalHotKey.nextID; GlobalHotKey.nextID += 1
-        let hid = EventHotKeyID(signature: OSType(0x5341_4E54), id: id)     // 'SANT'
+        let hid = EventHotKeyID(signature: OSType(0x4149_4D54), id: id)     // 'AIMT'
         guard RegisterEventHotKey(keyCode, modifiers, hid, GetApplicationEventTarget(), 0, &ref) == noErr else { return nil }
         GlobalHotKey.actions[id] = action
     }

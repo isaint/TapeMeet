@@ -1,16 +1,16 @@
-; AIMeet for Windows - installer (formerly AIMeetings; same AppId so upgrades are in place)
+; TapeMeet for Windows - installer (formerly AIMeet / AIMeetings; same AppId so upgrades are in place)
 ;
 ; Per-user install by design: everything the product touches (recordings, config,
 ; the app-managed transcription engine) is per-user, and requiring elevation for a tool that
 ; needs none would be the wrong trade. It also means the installer works on managed
 ; devices where the user is not a local administrator.
 
-#define AppName "AIMeet"
+#define AppName "TapeMeet"
 #ifndef AppVersion
   #error AppVersion must be supplied from the repository VERSION file
 #endif
-#define AppPublisher "AIMeet"
-#define AppExeName "AIMeet.exe"
+#define AppPublisher "TapeMeet"
+#define AppExeName "TapeMeet.exe"
 
 [Setup]
 AppId={{8F3C1D64-2B7A-4E19-9C55-A1D6E0B37F42}
@@ -24,7 +24,7 @@ DisableProgramGroupPage=yes
   #define OutputDir "..\dist"
 #endif
 OutputDir={#OutputDir}
-OutputBaseFilename=AIMeet-Setup-{#AppVersion}-x64
+OutputBaseFilename=TapeMeet-Setup-{#AppVersion}-x64
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
@@ -37,10 +37,10 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-SetupIconFile=..\src\App\aime.ico
+SetupIconFile=..\src\App\tapemeet.ico
 UninstallDisplayIcon={app}\app\{#AppExeName}
 CloseApplications=force
-CloseApplicationsFilter={#AppExeName},AIMeetings.App.exe,python.exe
+CloseApplicationsFilter={#AppExeName},AIMeet.exe,AIMeetings.App.exe,python.exe
 RestartApplications=no
 SetupLogging=yes
 
@@ -52,11 +52,15 @@ Name: "startupicon"; Description: "Start {#AppName} automatically when I sign in
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts"; Flags: unchecked
 
 [InstallDelete]
-; Pre-rename (AIMeetings) payload and shortcuts; settings, recordings and keys are untouched.
+; Pre-rename (AIMeet / AIMeetings) payload and shortcuts; settings, recordings and keys are untouched.
 Type: files; Name: "{app}\app\AIMeetings.App.*"
+Type: files; Name: "{app}\app\AIMeet.*"
 Type: filesandordirs; Name: "{autoprograms}\AIMeetings"
+Type: filesandordirs; Name: "{autoprograms}\AIMeet"
 Type: files; Name: "{autodesktop}\AIMeetings.lnk"
+Type: files; Name: "{autodesktop}\AIMeet.lnk"
 Type: files; Name: "{userstartup}\AIMeetings.lnk"
+Type: files; Name: "{userstartup}\AIMeet.lnk"
 
 [Files]
 Source: "..\build\app\*";    DestDir: "{app}\app";    Flags: ignoreversion recursesubdirs createallsubdirs

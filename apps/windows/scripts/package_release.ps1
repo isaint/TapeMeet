@@ -3,9 +3,9 @@
   Sort the build output into release categories.
 
 .DESCRIPTION
-  dist\AIMeet-<version>\
-    Windows-x64-Installer\AIMeet-Setup-<version>-x64.exe   standard installer (recommended)
-    Windows-x64-Portable\AIMeet-<version>-x64-Portable.zip  no-install zip (AIMeet\app, runtime, python)
+  dist\TapeMeet-<version>\
+    Windows-x64-Installer\TapeMeet-Setup-<version>-x64.exe   standard installer (recommended)
+    Windows-x64-Portable\TapeMeet-<version>-x64-Portable.zip  no-install zip (TapeMeet\app, runtime, python)
     SHA256SUMS.txt
     README.txt
 
@@ -23,11 +23,11 @@ $repositoryRoot = (Resolve-Path (Join-Path $windowsRoot '..\..')).Path
 $version = (Get-Content -Raw (Join-Path $repositoryRoot 'VERSION')).Trim()
 $dist = Join-Path $windowsRoot 'dist'
 $build = Join-Path $windowsRoot 'build'
-$release = Join-Path $dist "AIMeet-$version"
+$release = Join-Path $dist "TapeMeet-$version"
 $installerDir = Join-Path $release 'Windows-x64-Installer'
 $portableDir = Join-Path $release 'Windows-x64-Portable'
 
-$setupName = "AIMeet-Setup-$version-x64.exe"
+$setupName = "TapeMeet-Setup-$version-x64.exe"
 $setup = Join-Path $dist $setupName
 if (-not (Test-Path $setup)) { $setup = Join-Path $installerDir $setupName }
 if (-not (Test-Path $setup)) { throw "Installer not found: $setupName (run build_installer.ps1 first)" }
@@ -48,17 +48,17 @@ if (-not $SkipPortable) {
     foreach ($part in 'app', 'runtime', 'python') {
         if (-not (Test-Path (Join-Path $build $part))) { throw "build\$part is missing; run build_installer.ps1 first." }
     }
-    if (-not (Test-Path (Join-Path $build 'app\AIMeet.exe'))) { throw 'build\app\AIMeet.exe is missing.' }
+    if (-not (Test-Path (Join-Path $build 'app\TapeMeet.exe'))) { throw 'build\app\TapeMeet.exe is missing.' }
     $stage = Join-Path $dist '.portable-stage'
     if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-    $root = Join-Path $stage 'AIMeet'
+    $root = Join-Path $stage 'TapeMeet'
     New-Item -ItemType Directory -Force -Path $root | Out-Null
     foreach ($part in 'app', 'runtime', 'python') {
         Copy-Item -Recurse -Force (Join-Path $build $part) (Join-Path $root $part)
     }
     Get-ChildItem $root -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
     Copy-Item (Join-Path $windowsRoot 'installer\README-release.txt') (Join-Path $root 'README.txt')
-    $zip = Join-Path $portableDir "AIMeet-$version-x64-Portable.zip"
+    $zip = Join-Path $portableDir "TapeMeet-$version-x64-Portable.zip"
     if (Test-Path $zip) { Remove-Item -Force $zip }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::CreateFromDirectory($root, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $true)

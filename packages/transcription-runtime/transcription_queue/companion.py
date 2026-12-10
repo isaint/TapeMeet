@@ -8,7 +8,7 @@ on, it updates the previous state with the newly transcribed part (``recap``).
 
 The JSON file follows the macOS export (schema ``aimeetings-companion/1``) so
 both apps read each other's boards. The App renders it to PNG with
-``AIMeet.exe --render-overview`` (``tools.overview_renderer``), which
+``TapeMeet.exe --render-overview`` (``tools.overview_renderer``), which
 is the same renderer as the board window.
 
 The text model is the one the user already configured for the AI summary
