@@ -18,7 +18,7 @@ public enum WebIQ {
 
     public static let defaultEndpoint = ""
     public static let placeholderEndpoint = "https://your-gateway.example.com"
-    static let keychainService = "aimeet.recorder.gateway"
+    static let keychainService = "tapemeet.recorder.gateway"
 
     public static func search(endpoint: String = defaultEndpoint, key: String, maxResults: Int = 5, timeout: Double = 8) -> Search {
         let cfg = URLSessionConfiguration.ephemeral

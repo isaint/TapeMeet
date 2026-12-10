@@ -1,4 +1,4 @@
-# 在 Windows 上编译 AIMeet（公开版）
+# 在 Windows 上编译 TapeMeet（公开版）
 
 ## 1. 准备环境（Windows 10/11 x64）
 
@@ -66,7 +66,7 @@ cd packages\transcription-runtime; python -m unittest discover -s tests
 ## 4. 会议文件存在哪
 
 - 录音：`%LOCALAPPDATA%\AIMeetings\recordings`
-- 转写稿 / 总结（markdown）：`文档\AIMeet`（`%USERPROFILE%\Documents\AIMeet`），可以在设置里改。用不用 Obsidian 都行，就是普通 md 文件夹。
+- 转写稿 / 总结（markdown）：`文档\TapeMeet`（`%USERPROFILE%\Documents\TapeMeet`），可以在设置里改。用不用 Obsidian 都行，就是普通 md 文件夹。
 
 ## 5. 和 Mac 公开版的差别
 

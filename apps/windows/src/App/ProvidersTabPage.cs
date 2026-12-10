@@ -190,6 +190,13 @@ public sealed class ProvidersTabPage : TabPage
         Report($"Discovering Cognitive Services / AI Foundry resources in {sub.Name}…");
         var catalog = await _queue.DiscoverAzureResourcesAsync(sub.Id).ConfigureAwait(true);
         FillBuckets(catalog, _azStream, _azFast, _azText, _azVision);
+        var filterNote = catalog.FilteredCount > 0 || catalog.SkippedAccountCount > 0
+            ? $" | Auto-filtered {catalog.FilteredCount} deployment(s)" + (string.IsNullOrWhiteSpace(catalog.FilteredSummary) ? "" : $" ({catalog.FilteredSummary})")
+            : "";
+        var rbacNote = catalog.RbacWarnings is { Count: > 0 }
+            ? "\nRBAC warning: " + string.Join("; ", catalog.RbacWarnings)
+            : "";
+        _azSummary.Text = $"Discovered {catalog.AccountCount} account(s), {catalog.DeploymentCount} deployment(s){filterNote}.{rbacNote}";
         Report($"Discovered {catalog.AccountCount} account(s), {catalog.DeploymentCount} deployment(s) "
             + $"(Streaming {catalog.SpeechStreaming.Count} / Fast {catalog.FastTranscription.Count} / Text {catalog.AiText.Count} / Vision {catalog.AiVision.Count}).");
     }

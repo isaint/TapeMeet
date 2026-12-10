@@ -192,7 +192,7 @@ public sealed class RuntimeConfigPreparer : IRuntimeConfigPreparer
     public RuntimeConfigPreparer(Func<string>? defaultVault = null)
     {
         _defaultVault = defaultVault ?? (() => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIMeet"));
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "TapeMeet"));
     }
 
     public void Prepare(RuntimeBundle bundle, AppPaths paths, RuntimeContext context)

@@ -19,7 +19,7 @@ public struct CaptionSettings: Sendable {
         let endpoint: String = {
             if let r = speechRole, r.wireFormat == .speechUniversalV2, !r.endpoint.isEmpty { return r.endpoint }
             if let ep = d.string(forKey: "captionAzureEndpoint"), !ep.isEmpty { return ep }
-            if let r = fastRole, r.wireFormat == .fastTranscription, !r.endpoint.isEmpty { return r.endpoint }
+            if let r = fastRole, (r.wireFormat == .fastTranscription || r.wireFormat == .fastTranscriptionStandard), !r.endpoint.isEmpty { return r.endpoint }
             return Personal.speechHost
         }()
         return CaptionSettings(

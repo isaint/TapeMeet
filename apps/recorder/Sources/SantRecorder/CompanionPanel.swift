@@ -2156,7 +2156,7 @@ final class GlobalHotKey {
             guard st == noErr else { return nil }
         }
         id = GlobalHotKey.nextID; GlobalHotKey.nextID += 1
-        let hid = EventHotKeyID(signature: OSType(0x4149_4D54), id: id)     // 'AIMT'
+        let hid = EventHotKeyID(signature: OSType(0x5450_4D54), id: id)     // 'TPMT'
         guard RegisterEventHotKey(keyCode, modifiers, hid, GetApplicationEventTarget(), 0, &ref) == noErr else { return nil }
         GlobalHotKey.actions[id] = action
     }

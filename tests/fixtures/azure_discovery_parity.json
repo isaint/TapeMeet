@@ -1,0 +1,328 @@
+{
+  "description": "Shared macOS (Swift) + Windows (Python) Azure ARM discovery & 4-bucket classification parity fixture. All IDs, accounts, and domains are fictional.",
+  "subscriptionId": "00000000-0000-0000-0000-000000000001",
+  "accounts": {
+    "value": [
+      {
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-foundry-speech",
+        "name": "demo-foundry-speech",
+        "kind": "AIServices",
+        "location": "swedencentral",
+        "sku": { "name": "S0" },
+        "properties": {
+          "endpoint": "https://demo-foundry-speech.cognitiveservices.azure.com/",
+          "customSubDomainName": "demo-foundry-speech",
+          "publicNetworkAccess": "Enabled",
+          "endpoints": {
+            "AI Foundry API": "https://demo-foundry-speech.services.ai.azure.com/",
+            "Azure MAI Realtime API v1.0": "https://demo-foundry-speech.services.ai.azure.com/",
+            "OpenAI Language Model Instance API": "https://demo-foundry-speech.openai.azure.com/",
+            "OpenAI Realtime API": "https://demo-foundry-speech.openai.azure.com/",
+            "Speech Services Speech to Text": "https://demo-foundry-speech.cognitiveservices.azure.com/",
+            "Speech Services Speech to Text 2024-11-15": "https://demo-foundry-speech.cognitiveservices.azure.com/",
+            "Speech Services Speech to Text 2025-10-15": "https://demo-foundry-speech.cognitiveservices.azure.com/",
+            "Token": "https://demo-foundry-speech.cognitiveservices.azure.com/",
+            "TextTranslation": "https://demo-foundry-speech.cognitiveservices.azure.com/"
+          }
+        }
+      },
+      {
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-foundry-nospeech",
+        "name": "demo-foundry-nospeech",
+        "kind": "AIServices",
+        "location": "polandcentral",
+        "sku": { "name": "S0" },
+        "properties": {
+          "endpoint": "https://demo-foundry-nospeech.cognitiveservices.azure.com/",
+          "customSubDomainName": "demo-foundry-nospeech",
+          "publicNetworkAccess": "Enabled",
+          "endpoints": {
+            "AI Foundry API": "https://demo-foundry-nospeech.services.ai.azure.com/",
+            "OpenAI Language Model Instance API": "https://demo-foundry-nospeech.openai.azure.com/",
+            "OpenAI Realtime API": "https://demo-foundry-nospeech.openai.azure.com/",
+            "Token Service API": "https://demo-foundry-nospeech.openai.azure.com/"
+          }
+        }
+      },
+      {
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-speech-std",
+        "name": "demo-speech-std",
+        "kind": "SpeechServices",
+        "location": "westeurope",
+        "sku": { "name": "S0" },
+        "properties": {
+          "endpoint": "https://demo-speech-std.cognitiveservices.azure.com/",
+          "customSubDomainName": "demo-speech-std",
+          "publicNetworkAccess": "Enabled",
+          "endpoints": {
+            "Speech Services Speech to Text": "https://demo-speech-std.cognitiveservices.azure.com/",
+            "Speech Services Speech to Text 2024-11-15": "https://demo-speech-std.cognitiveservices.azure.com/",
+            "Token": "https://demo-speech-std.cognitiveservices.azure.com/"
+          }
+        }
+      },
+      {
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-legacy/providers/Microsoft.CognitiveServices/accounts/demo-speech-nosubdomain",
+        "name": "demo-speech-nosubdomain",
+        "kind": "SpeechServices",
+        "location": "eastus",
+        "sku": { "name": "S0" },
+        "properties": {
+          "endpoint": "https://eastus.api.cognitive.microsoft.com/",
+          "publicNetworkAccess": "Enabled"
+        }
+      },
+      {
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/demo-openai-private",
+        "name": "demo-openai-private",
+        "kind": "OpenAI",
+        "location": "eastus2",
+        "sku": { "name": "S0" },
+        "properties": {
+          "endpoint": "https://demo-openai-private.openai.azure.com/",
+          "customSubDomainName": "demo-openai-private",
+          "publicNetworkAccess": "Disabled"
+        }
+      }
+    ]
+  },
+  "deployments": {
+    "demo-foundry-speech": {
+      "value": [
+        {
+          "name": "my-prod-writer",
+          "sku": { "name": "GlobalStandard", "capacity": 50 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "claude-sonnet-5-5", "format": "Anthropic", "version": "1" },
+            "capabilities": { "chatCompletion": "true" }
+          }
+        },
+        {
+          "name": "mai-transcribe-2-streaming",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "MAI-Transcribe-2-Streaming", "format": "Microsoft", "version": "1" },
+            "capabilities": { "realtime": "true" }
+          }
+        },
+        {
+          "name": "gpt-6.2-sol-global",
+          "sku": { "name": "GlobalStandard", "capacity": 100 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "gpt-6.2-sol", "format": "OpenAI", "version": "2026-11-17" },
+            "capabilities": { "chatCompletion": "true", "responses": "true" }
+          }
+        },
+        {
+          "name": "gpt-6.2-sol-dz",
+          "sku": { "name": "DataZoneStandard", "capacity": 100 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "gpt-6.2-sol", "format": "OpenAI", "version": "2026-11-17" },
+            "capabilities": { "chatCompletion": "true", "responses": "true" }
+          }
+        },
+        {
+          "name": "gpt-5.4-mini-batch",
+          "sku": { "name": "GlobalBatch", "capacity": 500 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "gpt-5.4-mini", "format": "OpenAI", "version": "2026-03-17" },
+            "capabilities": { "chatCompletion": "true" }
+          }
+        },
+        {
+          "name": "gpt-5.2-codex",
+          "sku": { "name": "GlobalStandard", "capacity": 50 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "gpt-5.2-codex", "format": "OpenAI", "version": "2026-01-14" },
+            "capabilities": { "chatCompletion": "false", "responses": "true" }
+          }
+        },
+        {
+          "name": "mistral-ocr-4-0",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "mistral-ocr-4-0", "format": "Mistral AI", "version": "1" },
+            "capabilities": { "chatCompletion": "false" }
+          }
+        },
+        {
+          "name": "cohere-rerank-alias",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "Cohere-rerank-v4.0-fast", "format": "Cohere", "version": "1" },
+            "capabilities": { "chatCompletion": "true" }
+          }
+        },
+        {
+          "name": "MAI-Image-2.7",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "MAI-Image-2.7", "format": "Microsoft", "version": "2026-11-02" },
+            "capabilities": { "imageGenerations": "true", "imageEdits": "true" }
+          }
+        },
+        {
+          "name": "Microsoft-Decision-1",
+          "sku": { "name": "DataZoneStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "Microsoft-Decision-1", "format": "Microsoft", "version": "1" },
+            "capabilities": { "chatCompletion": "false", "decision": "true" }
+          }
+        },
+        {
+          "name": "Kimi-K3",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Disabled",
+            "model": { "name": "Kimi-K3", "format": "MoonshotAI", "version": "2026-07-29" },
+            "capabilities": { "chatCompletion": "true" }
+          }
+        },
+        {
+          "name": "FW-GLM-5.3-Flash",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "FW-GLM-5.3-Flash", "format": "Fireworks", "version": "1" },
+            "capabilities": { "chatCompletion": "true" }
+          }
+        },
+        {
+          "name": "DeepSeek-V4-Pro",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "DeepSeek-V4-Pro-0813", "format": "DeepSeek", "version": "2026-08-13" },
+            "capabilities": { "chatCompletion": "true" }
+          }
+        },
+        {
+          "name": "grok-4.6",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "grok-4.6", "format": "xAI", "version": "1" },
+            "capabilities": { "chatCompletion": "true" }
+          }
+        },
+        {
+          "name": "gpt-realtime-mini",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "gpt-realtime-mini", "format": "OpenAI", "version": "2025-12-15" },
+            "capabilities": { "chatCompletion": "false", "realtime": "true" }
+          }
+        },
+        {
+          "name": "whisper-legacy",
+          "sku": { "name": "Standard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "whisper", "format": "OpenAI", "version": "001" },
+            "capabilities": { "audio": "true", "audioTranscriptions": "true" }
+          }
+        }
+      ]
+    },
+    "demo-foundry-nospeech": {
+      "value": [
+        {
+          "name": "gpt-realtime-whisper",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "gpt-realtime-whisper", "format": "OpenAI", "version": "1" },
+            "capabilities": { "realtime": "true" }
+          }
+        },
+        {
+          "name": "gpt-4o-transcribe-diarize",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "gpt-4o-transcribe-diarize", "format": "OpenAI", "version": "1" },
+            "capabilities": { "audioTranscriptions": "true" }
+          }
+        },
+        {
+          "name": "Cohere-Embed-V5-Pro",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "Cohere-Embed-V5-Pro", "format": "Cohere", "version": "1" },
+            "capabilities": {}
+          }
+        }
+      ]
+    },
+    "demo-openai-private": {
+      "value": [
+        {
+          "name": "gpt-5.5",
+          "sku": { "name": "GlobalStandard", "capacity": 10 },
+          "properties": {
+            "provisioningState": "Succeeded",
+            "model": { "name": "gpt-5.5", "format": "OpenAI", "version": "2026-04-24" },
+            "capabilities": { "chatCompletion": "true" }
+          }
+        }
+      ]
+    }
+  },
+  "expected": {
+    "translatorEndpoint": "https://demo-foundry-speech.cognitiveservices.azure.com",
+    "skippedAccountNames": ["demo-speech-nosubdomain"],
+    "speechStreamingModels": [
+      "mai-transcribe-2-streaming",
+      "gpt-realtime-whisper",
+      "azure-speech-v2@demo-speech-std",
+      "azure-speech-v2@demo-foundry-speech"
+    ],
+    "speechStreamingAbsentAccounts": ["demo-foundry-nospeech", "demo-speech-nosubdomain"],
+    "fastTranscriptionModels": [
+      "MAI-Transcribe-2.5@demo-foundry-speech",
+      "azure-speech-fast@demo-speech-std",
+      "gpt-4o-transcribe-diarize@demo-foundry-nospeech",
+      "whisper-legacy@demo-foundry-speech"
+    ],
+    "fastTranscriptionNoDiarization": ["whisper-legacy"],
+    "aiTextModels": [
+      "my-prod-writer",
+      "gpt-6.2-sol-global",
+      "gpt-6.2-sol-dz",
+      "gpt-5.5",
+      "DeepSeek-V4-Pro",
+      "grok-4.6",
+      "FW-GLM-5.3-Flash"
+    ],
+    "aiVisionModels": [
+      "my-prod-writer",
+      "gpt-6.2-sol-global",
+      "gpt-6.2-sol-dz",
+      "gpt-5.5",
+      "grok-4.6"
+    ],
+    "filteredDeployments": {
+      "gpt-5.4-mini-batch": "batchSku",
+      "gpt-5.2-codex": "nonChatCapability",
+      "mistral-ocr-4-0": "excludedTask",
+      "cohere-rerank-alias": "excludedTask",
+      "MAI-Image-2.7": "excludedTask",
+      "Microsoft-Decision-1": "excludedTask",
+      "Kimi-K3": "notReady",
+      "gpt-realtime-mini": "conversationalRealtime",
+      "Cohere-Embed-V5-Pro": "excludedTask"
+    }
+  }
+}

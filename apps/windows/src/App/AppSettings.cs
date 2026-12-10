@@ -130,7 +130,7 @@ public sealed class AppSettings
     }
 
     private static string DefaultVaultRoot() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIMeet");
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "TapeMeet");
 
     private void Validate(AppPaths paths)
     {

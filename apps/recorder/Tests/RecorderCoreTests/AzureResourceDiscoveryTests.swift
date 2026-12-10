@@ -304,6 +304,104 @@ final class AzureResourceDiscoveryTests: XCTestCase {
         let catalog = try await AzureResourceDiscovery.discover(subscriptionId: demoSub1, armToken: "tok", fetcher: fetcher)
         XCTAssertEqual(catalog.accountCount, 2)
         XCTAssertEqual(catalog.aiText.map(\.model), ["gpt-4o"])
+        XCTAssertEqual(catalog.rbacWarnings.count, 1)
+        XCTAssertTrue(catalog.rbacWarnings[0].contains("HTTP 403"))
+    }
+
+    // MARK: Shared Parity Fixture (macOS + Windows)
+
+    func testSharedParityFixtureFilteringAndSpeechTaxonomy() async throws {
+        // Locate tests/fixtures/azure_discovery_parity.json relative to this test file
+        let thisFile = URL(fileURLWithPath: #filePath)
+        let repoRoot = thisFile
+            .deletingLastPathComponent() // RecorderCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // recorder
+            .deletingLastPathComponent() // apps
+            .deletingLastPathComponent() // repo root
+        let fixtureURL = repoRoot.appendingPathComponent("tests/fixtures/azure_discovery_parity.json")
+        let raw = try Data(contentsOf: fixtureURL)
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        let subId = try XCTUnwrap(fixture["subscriptionId"] as? String)
+        let accountsData = try JSONSerialization.data(withJSONObject: fixture["accounts"] as Any)
+        let deploymentsMap = try XCTUnwrap(fixture["deployments"] as? [String: Any])
+        var depPayloads: [String: Data] = [:]
+        for (accName, payload) in deploymentsMap {
+            depPayloads[accName] = try JSONSerialization.data(withJSONObject: payload)
+        }
+        let expected = try XCTUnwrap(fixture["expected"] as? [String: Any])
+
+        let fetcher: AzureResourceDiscovery.HTTPFetcher = { req in
+            let url = req.url?.absoluteString ?? ""
+            if url.contains("/providers/Microsoft.CognitiveServices/accounts?") {
+                return (accountsData, 200)
+            }
+            for (accName, body) in depPayloads where url.contains("/accounts/\(accName)/deployments") {
+                return (body, 200)
+            }
+            return (Data("{\"value\":[]}".utf8), 200)
+        }
+
+        let catalog = try await AzureResourceDiscovery.discover(subscriptionId: subId, armToken: "parity-token", fetcher: fetcher)
+
+        // 1. Account eligibility & Translator auto-discovery
+        XCTAssertEqual(catalog.translatorEndpoint, expected["translatorEndpoint"] as? String)
+        XCTAssertEqual(catalog.skippedAccounts.map(\.name), expected["skippedAccountNames"] as? [String])
+
+        // 2. Speech Streaming taxonomy (no false native Speech for nospeech/nosubdomain, and no gpt-realtime-mini)
+        let absentAccounts = Set(expected["speechStreamingAbsentAccounts"] as? [String] ?? [])
+        for opt in catalog.speechStreaming where opt.wireFormat == .speechUniversalV2 {
+            XCTAssertFalse(absentAccounts.contains(opt.accountName), "Account \(opt.accountName) should not offer native speechUniversalV2")
+        }
+        XCTAssertFalse(catalog.speechStreaming.contains { $0.accountName == "demo-speech-nosubdomain" })
+        XCTAssertFalse(catalog.speechStreaming.contains { $0.model == "gpt-realtime-mini" }, "Conversational realtime must be filtered")
+        XCTAssertEqual(catalog.speechStreaming.first?.model, "mai-transcribe-2-streaming")
+        XCTAssertEqual(catalog.speechStreaming.first?.wireFormat, .maiRealtime)
+        XCTAssertTrue(catalog.speechStreaming.contains { $0.model == "gpt-realtime-whisper" && $0.wireFormat == .openaiRealtime })
+        XCTAssertTrue(catalog.speechStreaming.contains { $0.wireFormat == .speechUniversalV2 && $0.accountName == "demo-foundry-speech" })
+        XCTAssertTrue(catalog.speechStreaming.contains { $0.wireFormat == .speechUniversalV2 && $0.accountName == "demo-speech-std" })
+
+        // 3. Fast Transcription taxonomy (enhanced 2025-10-15 vs standard 2024-11-15 vs diarized vs whisper no-diarize)
+        XCTAssertTrue(catalog.fastTranscription.contains {
+            $0.accountName == "demo-foundry-speech" && $0.wireFormat == .fastTranscription && $0.supportsDiarization == true
+        })
+        XCTAssertTrue(catalog.fastTranscription.contains {
+            $0.accountName == "demo-speech-std" && $0.wireFormat == .fastTranscriptionStandard && $0.supportsDiarization == true
+        })
+        XCTAssertFalse(catalog.fastTranscription.contains { $0.accountName == "demo-foundry-nospeech" && $0.wireFormat == .fastTranscription })
+        XCTAssertTrue(catalog.fastTranscription.contains {
+            $0.model == "gpt-4o-transcribe-diarize" && $0.wireFormat == .openaiAudio && $0.supportsDiarization == true
+        })
+        XCTAssertTrue(catalog.fastTranscription.contains {
+            $0.model == "whisper-legacy" && $0.wireFormat == .openaiAudio && $0.supportsDiarization == false
+        })
+
+        // 4. AI Text & Vision filtering + custom Anthropic alias + privateOnly deprioritization
+        let expectedText = Set(expected["aiTextModels"] as? [String] ?? [])
+        XCTAssertEqual(Set(catalog.aiText.map(\.model)), expectedText)
+        let expectedVision = Set(expected["aiVisionModels"] as? [String] ?? [])
+        XCTAssertEqual(Set(catalog.aiVision.map(\.model)), expectedVision)
+
+        let customClaude = try XCTUnwrap(catalog.aiText.first { $0.model == "my-prod-writer" })
+        XCTAssertEqual(customClaude.wireFormat, .anthropic)
+        XCTAssertEqual(customClaude.modelName, "claude-sonnet-5-5")
+
+        // Verify custom Anthropic alias routes to /anthropic/v1/messages via persisted RoleBinding
+        let d = freshDefaults()
+        RoleSelectionStore.save(customClaude.toBinding(), for: .aiText, scope: .azure, d)
+        XCTAssertEqual(TranslationSettings.api(for: "my-prod-writer", defaults: d), "anthropic")
+        XCTAssertEqual(CaptionTranslator.llmURL(model: "my-prod-writer", endpoint: customClaude.endpoint, wireFormat: customClaude.wireFormat)?.absoluteString,
+                       "https://demo-foundry-speech.cognitiveservices.azure.com/anthropic/v1/messages")
+
+        // Private-only OpenAI account is tagged & ranked below public deployments
+        let privateGpt = try XCTUnwrap(catalog.aiText.first { $0.model == "gpt-5.5" })
+        XCTAssertTrue(privateGpt.privateOnly)
+        XCTAssertGreaterThan(privateGpt.priority, 100)
+
+        // 5. Filtered deployment audit trail matches exact reasons
+        let expectedFiltered = try XCTUnwrap(expected["filteredDeployments"] as? [String: String])
+        let actualFiltered = Dictionary(uniqueKeysWithValues: catalog.filteredDeployments.map { ($0.deploymentName, $0.reason.rawValue) })
+        XCTAssertEqual(actualFiltered, expectedFiltered)
     }
 
     // MARK: Gateway /v1/models Classification

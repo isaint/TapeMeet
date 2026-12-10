@@ -110,9 +110,17 @@ public sealed record DiscoveredOptionInfo(
     string DisplayName,
     string AccountName,
     string Location,
-    string Detail)
+    string Detail,
+    string Group = "",
+    string SkuName = "",
+    bool? SupportsDiarization = null,
+    bool PrivateOnly = false)
 {
-    public override string ToString() => string.IsNullOrWhiteSpace(DisplayName) ? Model : DisplayName;
+    public override string ToString()
+    {
+        var label = string.IsNullOrWhiteSpace(DisplayName) ? Model : DisplayName;
+        return string.IsNullOrWhiteSpace(Group) ? label : $"[{Group}] {label}";
+    }
 }
 
 /// <summary>4-bucket capability discovery catalog shared across macOS and Windows.</summary>
@@ -122,7 +130,12 @@ public sealed record DiscoveryCatalogInfo(
     IReadOnlyList<DiscoveredOptionInfo> SpeechStreaming,
     IReadOnlyList<DiscoveredOptionInfo> FastTranscription,
     IReadOnlyList<DiscoveredOptionInfo> AiText,
-    IReadOnlyList<DiscoveredOptionInfo> AiVision);
+    IReadOnlyList<DiscoveredOptionInfo> AiVision,
+    string TranslatorEndpoint = "",
+    int FilteredCount = 0,
+    string FilteredSummary = "",
+    int SkippedAccountCount = 0,
+    IReadOnlyList<string>? RbacWarnings = null);
 
 /// <summary>Selected binding sent to <c>POST /v1/connection/apply</c>.</summary>
 public sealed record RoleBindingPayload(string Endpoint, string Model, string WireFormat);
@@ -392,7 +405,11 @@ public sealed partial class QueueControlClient
             Text(element, "displayName") ?? Text(element, "model") ?? "",
             Text(element, "accountName") ?? "",
             Text(element, "location") ?? "",
-            Text(element, "detail") ?? "");
+            Text(element, "detail") ?? "",
+            Text(element, "group") ?? "",
+            Text(element, "skuName") ?? "",
+            NullableFlag(element, "supportsDiarization"),
+            Flag(element, "privateOnly"));
 
     private static IReadOnlyList<DiscoveredOptionInfo> ReadOptions(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var arr) && arr.ValueKind == JsonValueKind.Array
@@ -402,6 +419,22 @@ public sealed partial class QueueControlClient
     private static int Number(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var val) && val.TryGetInt32(out var i) ? i : 0;
 
+    private static int ArrayCount(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var arr) && arr.ValueKind == JsonValueKind.Array
+            ? arr.GetArrayLength()
+            : 0;
+
+    private static bool? NullableFlag(JsonElement element, string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var val)) return null;
+        return val.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null
+        };
+    }
+
     private static DiscoveryCatalogInfo ReadCatalog(JsonElement element) =>
         new(
             Number(element, "accountCount"),
@@ -409,7 +442,12 @@ public sealed partial class QueueControlClient
             ReadOptions(element, "speechStreaming"),
             ReadOptions(element, "fastTranscription"),
             ReadOptions(element, "aiText"),
-            ReadOptions(element, "aiVision"));
+            ReadOptions(element, "aiVision"),
+            Text(element, "translatorEndpoint") ?? "",
+            ArrayCount(element, "filteredDeployments"),
+            Text(element, "filteredSummary") ?? "",
+            ArrayCount(element, "skippedAccounts"),
+            Strings(element, "rbacWarnings"));
 
     private static string? Text(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String

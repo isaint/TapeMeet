@@ -18,7 +18,7 @@ public enum MeetingSummary {
         let lines = post.map(captions) ?? live
         let share = SpeakerShare.make(lines, me: me)
         var out = ["---", "title: \(q(title))", "date: \(day)", "start: \(q(time))", "app: \(q(app))", "recording: \(q(stem))",
-                   "transcript: \(post == nil ? "live-captions" : "post-transcript")", "generated_by: AIMeet", "---", "",
+                   "transcript: \(post == nil ? "live-captions" : "post-transcript")", "generated_by: TapeMeet", "---", "",
                    "# \(title)", "", "\(day) \(time) · \(app)", ""]
         if overview { out += ["![一图流](\(stem)_overview.png)", ""] }
         if share.entries.count > 1 {

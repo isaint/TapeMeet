@@ -5,7 +5,7 @@ private let discoveryLogger = Logger(subsystem: RecorderLog.subsystem, category:
 
 // MARK: - 4-Bucket Capability Model
 
-/// AIME 四个能力桶：Azure 资源/部署与 API 网关 `/v1/models` 均归类到这 4 个桶。
+/// TapeMeet 四个能力桶：Azure 资源/部署与 API 网关 `/v1/models` 均归类到这 4 个桶。
 public enum CapabilityBucket: String, Sendable, Codable, CaseIterable, Hashable {
     case speechStreaming
     case fastTranscription
@@ -43,10 +43,88 @@ public enum WireFormat: String, Sendable, Codable, Equatable, Hashable {
     case maiRealtime
     /// OpenAI Realtime 转写 WebSocket (`wss://<host>/openai/v1/realtime?intent=transcription` 或网关 `/v1/realtime`)
     case openaiRealtime
-    /// Azure Speech Fast Transcription (`/speechtotext/transcriptions:transcribe?api-version=2025-10-15` 或网关 `/v1/audio/fast-transcriptions`)
+    /// Azure Speech Fast Transcription 增强模式 (`/speechtotext/transcriptions:transcribe?api-version=2025-10-15`, MAI-Transcribe-2.5)
     case fastTranscription
+    /// Azure Speech Fast Transcription 标准模式 (`/speechtotext/transcriptions:transcribe?api-version=2024-11-15`，支持说话人分离、不含 enhancedMode)
+    case fastTranscriptionStandard
     /// OpenAI Audio Transcriptions (`/openai/v1/audio/transcriptions` 或网关 `/v1/audio/transcriptions`)
     case openaiAudio
+}
+
+/// 模型部署被自动过滤的原因分类（用于设置页透明展示）。
+public enum FilterReason: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
+    case notReady
+    case batchSku
+    case excludedTask
+    case nonChatCapability
+    case conversationalRealtime
+    case unsupportedModel
+
+    public var label: String {
+        switch self {
+        case .notReady: "已停用 / 未就绪"
+        case .batchSku: "批处理 SKU"
+        case .excludedTask: "非交互模型（生图/向量/重排/OCR/TTS）"
+        case .nonChatCapability: "不支持 Chat（如 Codex / Responses 专用）"
+        case .conversationalRealtime: "对话型 Realtime（非纯字幕转写）"
+        case .unsupportedModel: "未识别的交互模型"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .notReady: "已停用"
+        case .batchSku: "批处理 SKU"
+        case .excludedTask: "非交互模型"
+        case .nonChatCapability: "非 Chat/Codex"
+        case .conversationalRealtime: "对话型 Realtime"
+        case .unsupportedModel: "未识别"
+        }
+    }
+}
+
+/// 单条被自动过滤的模型部署记录。
+public struct FilteredDeployment: Sendable, Codable, Equatable, Hashable, Identifiable {
+    public var id: String
+    public var deploymentName: String
+    public var modelName: String
+    public var modelFormat: String
+    public var skuName: String
+    public var accountName: String
+    public var location: String
+    public var reason: FilterReason
+    public var reasonDetail: String
+
+    public init(id: String? = nil, deploymentName: String, modelName: String, modelFormat: String = "",
+                skuName: String = "", accountName: String = "", location: String = "",
+                reason: FilterReason, reasonDetail: String = "") {
+        self.id = id ?? "\(accountName)|\(deploymentName)|\(reason.rawValue)"
+        self.deploymentName = deploymentName
+        self.modelName = modelName
+        self.modelFormat = modelFormat
+        self.skuName = skuName
+        self.accountName = accountName
+        self.location = location
+        self.reason = reason
+        self.reasonDetail = reasonDetail.isEmpty ? reason.label : reasonDetail
+    }
+}
+
+/// 因不符合 Entra ID 准入条件而被跳过的 Azure 资源记录。
+public struct SkippedAccount: Sendable, Codable, Equatable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    public var kind: String
+    public var location: String
+    public var reason: String
+
+    public init(id: String? = nil, name: String, kind: String, location: String = "", reason: String) {
+        self.id = id ?? "\(name)|\(kind)|\(location)"
+        self.name = name
+        self.kind = kind
+        self.location = location
+        self.reason = reason
+    }
 }
 
 /// 单个被发现且归类好的模型或资源选项。
@@ -57,7 +135,7 @@ public struct DiscoveredOption: Sendable, Codable, Equatable, Hashable, Identifi
     public var detail: String
     /// 所属资源的基准地址（Azure 为 `https://<subdomain>.cognitiveservices.azure.com` 等；网关为网关 base URL）。
     public var endpoint: String
-    /// 部署名或模型 ID（Azure Speech 资源本身用 `"azure-speech-v2"` 或 `"MAI-Transcribe-2.5"`）。
+    /// 部署名或模型 ID（Azure Speech 资源本身用 `"azure-speech-v2"` / `"MAI-Transcribe-2.5"` / `"azure-speech-fast"`）。
     public var model: String
     /// 底层模型名（通常与 `model` 一致，Azure 部署可自定义部署名）。
     public var modelName: String
@@ -67,10 +145,22 @@ public struct DiscoveredOption: Sendable, Codable, Equatable, Hashable, Identifi
     public var location: String
     /// 越小越靠前推荐。
     public var priority: Int
+    /// 下拉分组标题（如 "模型部署（MAI / OpenAI）" / "Azure Speech 原生服务（免部署）"）。
+    public var group: String
+    /// 部署 SKU 名称（如 GlobalStandard / DataZoneStandard）。
+    public var skuName: String
+    /// 能力徽标（如 ["低延迟", "说话人分离"]）。
+    public var tags: [String]
+    /// 是否支持说话人分离（仅对 fastTranscription / speechStreaming 有意义）。
+    public var supportsDiarization: Bool?
+    /// 资源是否禁用了公网访问（仅 Private Endpoint）。
+    public var privateOnly: Bool
 
     public init(id: String? = nil, bucket: CapabilityBucket, displayName: String, detail: String = "",
                 endpoint: String, model: String, modelName: String? = nil, wireFormat: WireFormat,
-                accountName: String = "", accountKind: String = "", location: String = "", priority: Int = 50) {
+                accountName: String = "", accountKind: String = "", location: String = "", priority: Int = 50,
+                group: String = "", skuName: String = "", tags: [String] = [],
+                supportsDiarization: Bool? = nil, privateOnly: Bool = false) {
         self.id = id ?? "\(bucket.rawValue)|\(endpoint)|\(model)|\(wireFormat.rawValue)"
         self.bucket = bucket
         self.displayName = displayName
@@ -83,6 +173,38 @@ public struct DiscoveredOption: Sendable, Codable, Equatable, Hashable, Identifi
         self.accountKind = accountKind
         self.location = location
         self.priority = priority
+        self.group = group
+        self.skuName = skuName
+        self.tags = tags
+        self.supportsDiarization = supportsDiarization
+        self.privateOnly = privateOnly
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, bucket, displayName, detail, endpoint, model, modelName, wireFormat
+        case accountName, accountKind, location, priority
+        case group, skuName, tags, supportsDiarization, privateOnly
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        bucket = try c.decode(CapabilityBucket.self, forKey: .bucket)
+        displayName = try c.decode(String.self, forKey: .displayName)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        endpoint = try c.decode(String.self, forKey: .endpoint)
+        model = try c.decode(String.self, forKey: .model)
+        modelName = try c.decodeIfPresent(String.self, forKey: .modelName) ?? model
+        wireFormat = try c.decode(WireFormat.self, forKey: .wireFormat)
+        accountName = try c.decodeIfPresent(String.self, forKey: .accountName) ?? ""
+        accountKind = try c.decodeIfPresent(String.self, forKey: .accountKind) ?? ""
+        location = try c.decodeIfPresent(String.self, forKey: .location) ?? ""
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 50
+        group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
+        skuName = try c.decodeIfPresent(String.self, forKey: .skuName) ?? ""
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        supportsDiarization = try c.decodeIfPresent(Bool.self, forKey: .supportsDiarization)
+        privateOnly = try c.decodeIfPresent(Bool.self, forKey: .privateOnly) ?? false
     }
 
     public func toBinding() -> RoleBinding {
@@ -91,7 +213,7 @@ public struct DiscoveredOption: Sendable, Codable, Equatable, Hashable, Identifi
     }
 }
 
-/// 按 4 个能力桶分组的发现结果。
+/// 按 4 个能力桶分组的发现结果，附带过滤透明度、自动识别的 Translator 端点及 RBAC 警告。
 public struct DiscoveryCatalog: Sendable, Codable, Equatable {
     public var speechStreaming: [DiscoveredOption]
     public var fastTranscription: [DiscoveredOption]
@@ -99,16 +221,48 @@ public struct DiscoveryCatalog: Sendable, Codable, Equatable {
     public var aiVision: [DiscoveredOption]
     public var accountCount: Int
     public var deploymentCount: Int
+    public var translatorEndpoint: String
+    public var filteredDeployments: [FilteredDeployment]
+    public var skippedAccounts: [SkippedAccount]
+    public var rbacWarnings: [String]
 
     public init(speechStreaming: [DiscoveredOption] = [], fastTranscription: [DiscoveredOption] = [],
                 aiText: [DiscoveredOption] = [], aiVision: [DiscoveredOption] = [],
-                accountCount: Int = 0, deploymentCount: Int = 0) {
+                accountCount: Int = 0, deploymentCount: Int = 0,
+                translatorEndpoint: String = "",
+                filteredDeployments: [FilteredDeployment] = [],
+                skippedAccounts: [SkippedAccount] = [],
+                rbacWarnings: [String] = []) {
         self.speechStreaming = speechStreaming
         self.fastTranscription = fastTranscription
         self.aiText = aiText
         self.aiVision = aiVision
         self.accountCount = accountCount
         self.deploymentCount = deploymentCount
+        self.translatorEndpoint = translatorEndpoint
+        self.filteredDeployments = filteredDeployments
+        self.skippedAccounts = skippedAccounts
+        self.rbacWarnings = rbacWarnings
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case speechStreaming, fastTranscription, aiText, aiVision
+        case accountCount, deploymentCount
+        case translatorEndpoint, filteredDeployments, skippedAccounts, rbacWarnings
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        speechStreaming = try c.decodeIfPresent([DiscoveredOption].self, forKey: .speechStreaming) ?? []
+        fastTranscription = try c.decodeIfPresent([DiscoveredOption].self, forKey: .fastTranscription) ?? []
+        aiText = try c.decodeIfPresent([DiscoveredOption].self, forKey: .aiText) ?? []
+        aiVision = try c.decodeIfPresent([DiscoveredOption].self, forKey: .aiVision) ?? []
+        accountCount = try c.decodeIfPresent(Int.self, forKey: .accountCount) ?? 0
+        deploymentCount = try c.decodeIfPresent(Int.self, forKey: .deploymentCount) ?? 0
+        translatorEndpoint = try c.decodeIfPresent(String.self, forKey: .translatorEndpoint) ?? ""
+        filteredDeployments = try c.decodeIfPresent([FilteredDeployment].self, forKey: .filteredDeployments) ?? []
+        skippedAccounts = try c.decodeIfPresent([SkippedAccount].self, forKey: .skippedAccounts) ?? []
+        rbacWarnings = try c.decodeIfPresent([String].self, forKey: .rbacWarnings) ?? []
     }
 
     public func options(for bucket: CapabilityBucket) -> [DiscoveredOption] {
@@ -129,6 +283,25 @@ public struct DiscoveryCatalog: Sendable, Codable, Equatable {
     }
 
     public var isEmpty: Bool { totalOptions == 0 }
+
+    /// 按原因统计被过滤部署数量（按 FilterReason 定义顺序）。
+    public var filteredCountByReason: [(reason: FilterReason, count: Int)] {
+        var counts: [FilterReason: Int] = [:]
+        for item in filteredDeployments { counts[item.reason, default: 0] += 1 }
+        return FilterReason.allCases.compactMap { r in
+            guard let n = counts[r], n > 0 else { return nil }
+            return (r, n)
+        }
+    }
+
+    /// 紧凑的过滤原因摘要（如 `"批处理 SKU 1 · 非 Chat/Codex 2 · 非交互模型 12"`）。
+    public var filteredSummary: String {
+        var parts = filteredCountByReason.map { "\($0.reason.shortLabel) \($0.count)" }
+        if !skippedAccounts.isEmpty {
+            parts.append("跳过资源 \(skippedAccounts.count)")
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 // MARK: - Persisted Role Binding
@@ -178,6 +351,7 @@ public enum RoleSelectionStore {
 
     public static let subscriptionKey = "azureSubscriptionId"
     public static let legacySubscriptionKey = "captionAzureSubscription"
+    public static let translatorEndpointKey = "azureDiscoveredTranslatorEndpoint"
 
     public static func key(scope: Scope, bucket: CapabilityBucket) -> String {
         "\(scope.rawValue)Role.\(bucket.rawValue)"
@@ -199,6 +373,19 @@ public enum RoleSelectionStore {
         d.set(trimmed, forKey: legacySubscriptionKey)
     }
 
+    public static func translatorEndpoint(_ d: UserDefaults = .standard) -> String? {
+        d.string(forKey: translatorEndpointKey).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    public static func setTranslatorEndpoint(_ endpoint: String, _ d: UserDefaults = .standard) {
+        let trimmed = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            d.removeObject(forKey: translatorEndpointKey)
+        } else {
+            d.set(trimmed, forKey: translatorEndpointKey)
+        }
+    }
+
     public static func load(_ bucket: CapabilityBucket, scope: Scope, _ d: UserDefaults = .standard) -> RoleBinding? {
         guard let data = d.data(forKey: key(scope: scope, bucket: bucket)) else { return nil }
         return try? JSONDecoder().decode(RoleBinding.self, from: data)
@@ -214,6 +401,20 @@ public enum RoleSelectionStore {
         }
     }
 
+    /// 查找指定部署/模型 ID 已绑定的 WireFormat（支持自定义非 claude 别名的 Anthropic 部署路由）。
+    public static func wireFormat(forModel model: String, _ d: UserDefaults = .standard) -> WireFormat? {
+        let target = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return nil }
+        for scope in [Scope.azure, .gateway] {
+            for bucket in [CapabilityBucket.aiText, .aiVision] {
+                if let b = load(bucket, scope: scope, d), b.model == target {
+                    return b.wireFormat
+                }
+            }
+        }
+        return nil
+    }
+
     public static func loadCatalog(scope: Scope, _ d: UserDefaults = .standard) -> DiscoveryCatalog? {
         guard let data = d.data(forKey: catalogKey(scope: scope)) else { return nil }
         return try? JSONDecoder().decode(DiscoveryCatalog.self, from: data)
@@ -225,10 +426,13 @@ public enum RoleSelectionStore {
         }
     }
 
-    /// 发现完成后，为尚未配置（或当前值不在新列表里）的桶自动填入首个推荐项，并同步旧键。
+    /// 发现完成后，为尚未配置（或当前值不在新列表里）的桶自动填入首个推荐项，并同步旧键与 Translator 端点。
     @discardableResult
     public static func applyDefaults(from catalog: DiscoveryCatalog, scope: Scope, _ d: UserDefaults = .standard) -> [CapabilityBucket: RoleBinding] {
         saveCatalog(catalog, scope: scope, d)
+        if scope == .azure {
+            setTranslatorEndpoint(catalog.translatorEndpoint, d)
+        }
         var result: [CapabilityBucket: RoleBinding] = [:]
         for bucket in CapabilityBucket.allCases {
             let opts = catalog.options(for: bucket)
@@ -284,7 +488,8 @@ public enum RoleSelectionStore {
         case .fastTranscription:
             if scope == .azure {
                 d.set(binding.speechHost, forKey: "postAzureHost")
-                if d.string(forKey: "captionAzureEndpoint")?.isEmpty ?? true {
+                if d.string(forKey: "captionAzureEndpoint")?.isEmpty ?? true,
+                   binding.wireFormat == .fastTranscription || binding.wireFormat == .fastTranscriptionStandard {
                     d.set(binding.endpoint, forKey: "captionAzureEndpoint")
                 }
             }
@@ -337,6 +542,15 @@ public enum AzureCLIStatus: Sendable, Equatable {
     }
 }
 
+/// Azure Speech 资源级快速转录支持级别。
+public enum FastTranscriptionTier: Sendable, Equatable {
+    case none
+    /// `2024-11-15` 标准快速转录（含说话人分离，不含 MAI-Transcribe-2.5 enhancedMode）
+    case standard2024
+    /// `2025-10-15` 增强快速转录（支持 MAI-Transcribe-2.5 enhancedMode + 自动语言 + clean 模式）
+    case enhanced2025
+}
+
 public struct AzureCognitiveAccount: Sendable, Codable, Equatable {
     public var id: String
     public var name: String
@@ -345,9 +559,13 @@ public struct AzureCognitiveAccount: Sendable, Codable, Equatable {
     public var endpoint: String
     public var customSubDomainName: String
     public var endpoints: [String: String]
+    public var publicNetworkAccess: String
+    public var disableLocalAuth: Bool?
+    public var skuName: String
 
     public init(id: String, name: String, kind: String, location: String,
-                endpoint: String, customSubDomainName: String = "", endpoints: [String: String] = [:]) {
+                endpoint: String, customSubDomainName: String = "", endpoints: [String: String] = [:],
+                publicNetworkAccess: String = "Enabled", disableLocalAuth: Bool? = nil, skuName: String = "") {
         self.id = id
         self.name = name
         self.kind = kind
@@ -355,6 +573,9 @@ public struct AzureCognitiveAccount: Sendable, Codable, Equatable {
         self.endpoint = endpoint
         self.customSubDomainName = customSubDomainName
         self.endpoints = endpoints
+        self.publicNetworkAccess = publicNetworkAccess
+        self.disableLocalAuth = disableLocalAuth
+        self.skuName = skuName
     }
 
     /// 从 ARM resource ID 提取 resourceGroup 名。
@@ -366,27 +587,92 @@ public struct AzureCognitiveAccount: Sendable, Codable, Equatable {
         return ""
     }
 
-    /// 规范化后的资源基础地址（Entra ID 要求自定义域名；若 `endpoint` 是区域通用地址且有 `customSubDomainName`，自动拼成自定义域名）。
+    /// 是否具备 Entra ID 所需的自定义子域名（区域通用 `.api.cognitive.microsoft.com` 无法使用 Entra ID 令牌）。
+    public var hasCustomSubdomain: Bool {
+        if !customSubDomainName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        return AzureEndpointHelper.customSubdomain(of: endpoint) != nil
+    }
+
+    /// 是否仅限内网 / Private Endpoint 访问。
+    public var isPrivateOnly: Bool {
+        publicNetworkAccess.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "disabled"
+    }
+
+    /// 规范化后的资源基础地址；若未开启自定义域名则返回空串（不可用于 Entra ID）。
     public var canonicalEndpoint: String {
+        guard hasCustomSubdomain else { return "" }
         let trimmed = endpoint.trimmingCharacters(in: CharacterSet(charactersIn: " /\n\t"))
-        if !customSubDomainName.isEmpty {
-            if trimmed.isEmpty || trimmed.contains(".api.cognitive.microsoft.com") {
-                return "https://\(customSubDomainName).cognitiveservices.azure.com"
+        let sub = customSubDomainName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !sub.isEmpty {
+            if trimmed.isEmpty || trimmed.lowercased().contains(".api.cognitive.microsoft.com") {
+                return "https://\(sub).cognitiveservices.azure.com"
             }
         }
         return trimmed
     }
 
+    /// 与 TapeMeet 相关的账号类型（用于区分是否需要报告未开启自定义域名）。
+    public var isRelevantKind: Bool {
+        let k = kind.lowercased()
+        return k == "aiservices" || k == "openai" || k == "cognitiveservices" || k == "speechservices" || k == "texttranslation"
+    }
+
     /// 能否托管模型部署（AIServices / OpenAI / CognitiveServices）。
     public var supportsDeployments: Bool {
         let k = kind.lowercased()
-        return k == "aiservices" || k == "openai" || k == "cognitiveservices"
+        return (k == "aiservices" || k == "openai" || k == "cognitiveservices") && hasCustomSubdomain
     }
 
-    /// 能否作为 Azure Speech（Universal v2 实时流式 / Fast Transcription）资源使用。
-    public var supportsSpeech: Bool {
+    private var lowerEndpointKeys: [String] {
+        endpoints.keys.map { $0.lowercased() }
+    }
+
+    /// 能否作为 Azure Speech Universal v2 实时流式资源使用（精确检查 `properties.endpoints`）。
+    public var supportsSpeechUniversalV2: Bool {
+        guard hasCustomSubdomain, !canonicalEndpoint.isEmpty else { return false }
         let k = kind.lowercased()
-        return (k == "speechservices" || k == "aiservices" || k == "cognitiveservices") && !canonicalEndpoint.isEmpty
+        guard k == "speechservices" || k == "aiservices" || k == "cognitiveservices" else { return false }
+        if endpoints.isEmpty {
+            // 兼容简化 mock / 未返回 endpoints 字段的场景
+            return true
+        }
+        let keys = lowerEndpointKeys
+        let hasSTT = keys.contains { $0 == "speech services speech to text" || $0.contains("speech to text") }
+        let hasToken = keys.contains { $0 == "token" || $0 == "speech services speech to text" }
+        if k == "speechservices" { return hasSTT }
+        return hasSTT && keys.contains("token") && hasToken
+    }
+
+    /// 该资源原生支持的 Azure Speech Fast Transcription 级别。
+    public var fastTranscriptionTier: FastTranscriptionTier {
+        guard hasCustomSubdomain, !canonicalEndpoint.isEmpty else { return .none }
+        let k = kind.lowercased()
+        guard k == "speechservices" || k == "aiservices" || k == "cognitiveservices" else { return .none }
+        if endpoints.isEmpty {
+            return .enhanced2025
+        }
+        let keys = lowerEndpointKeys
+        if keys.contains(where: { $0.contains("speech to text 2025-10-15") }) {
+            return .enhanced2025
+        }
+        if keys.contains(where: { $0.contains("speech to text 2024-11-15") || $0 == "speech services speech to text" }) {
+            return .standard2024
+        }
+        return .none
+    }
+
+    /// 兼容旧属性名：是否支持任意一种 Azure Speech 原生能力。
+    public var supportsSpeech: Bool {
+        supportsSpeechUniversalV2 || fastTranscriptionTier != .none
+    }
+
+    /// 是否支持 Azure Translator 文本快译端点。
+    public var supportsTextTranslation: Bool {
+        guard hasCustomSubdomain, !canonicalEndpoint.isEmpty else { return false }
+        let k = kind.lowercased()
+        if k == "texttranslation" { return true }
+        guard k == "aiservices" || k == "cognitiveservices" else { return false }
+        return lowerEndpointKeys.contains { $0 == "texttranslation" }
     }
 }
 
@@ -398,9 +684,11 @@ public struct AzureDeployment: Sendable, Codable, Equatable {
     public var provisioningState: String
     public var skuName: String
     public var skuCapacity: Int
+    public var capabilities: [String: String]
 
     public init(name: String, modelName: String, modelFormat: String = "", modelVersion: String = "",
-                provisioningState: String = "Succeeded", skuName: String = "", skuCapacity: Int = 0) {
+                provisioningState: String = "Succeeded", skuName: String = "", skuCapacity: Int = 0,
+                capabilities: [String: String] = [:]) {
         self.name = name
         self.modelName = modelName
         self.modelFormat = modelFormat
@@ -408,11 +696,21 @@ public struct AzureDeployment: Sendable, Codable, Equatable {
         self.provisioningState = provisioningState
         self.skuName = skuName
         self.skuCapacity = skuCapacity
+        self.capabilities = capabilities
     }
 
     public var isReady: Bool {
-        let s = provisioningState.lowercased()
+        let s = provisioningState.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return s.isEmpty || s == "succeeded" || s == "accepted" || s == "updating"
+    }
+
+    public func capFlag(_ key: String) -> Bool? {
+        for (k, v) in capabilities where k.caseInsensitiveCompare(key) == .orderedSame {
+            let low = v.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if low == "true" { return true }
+            if low == "false" { return false }
+        }
+        return nil
     }
 }
 
@@ -568,24 +866,32 @@ public enum AzureResourceDiscovery {
         let deployable = accounts.filter { $0.supportsDeployments && !$0.resourceGroup.isEmpty }
 
         var deploymentsByAccount: [String: [AzureDeployment]] = [:]
-        await withTaskGroup(of: (String, [AzureDeployment]).self) { group in
+        var rbacWarnings: [String] = []
+
+        await withTaskGroup(of: (String, [AzureDeployment], String?).self) { group in
             for acc in deployable {
                 group.addTask {
                     do {
                         let deps = try await listDeployments(subscriptionId: subscriptionId, account: acc,
                                                              armToken: armToken, fetcher: fetcher)
-                        return (acc.id, deps)
+                        return (acc.id, deps, nil)
                     } catch {
-                        discoveryLogger.notice("deployments skipped for \(acc.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                        return (acc.id, [])
+                        let msg = error.localizedDescription
+                        discoveryLogger.notice("deployments skipped for \(acc.name, privacy: .public): \(msg, privacy: .public)")
+                        if msg.contains("HTTP 403") {
+                            return (acc.id, [], "资源 \(acc.name) 缺少部署读取权限（HTTP 403），请在 Azure 门户授予当前账号 Cognitive Services User / Reader 角色")
+                        }
+                        return (acc.id, [], nil)
                     }
                 }
             }
-            for await (id, deps) in group {
+            for await (id, deps, warning) in group {
                 deploymentsByAccount[id] = deps
+                if let warning { rbacWarnings.append(warning) }
             }
         }
-        return classifyAzure(accounts: accounts, deploymentsByAccount: deploymentsByAccount)
+        rbacWarnings.sort()
+        return classifyAzure(accounts: accounts, deploymentsByAccount: deploymentsByAccount, rbacWarnings: rbacWarnings)
     }
 
     public static func listAccounts(subscriptionId: String, armToken: String,
@@ -599,6 +905,9 @@ public enum AzureResourceDiscovery {
         req.timeoutInterval = 20
         req.setValue("Bearer \(armToken)", forHTTPHeaderField: "Authorization")
         let (data, code) = try await fetcher(req)
+        if code == 403 {
+            throw CaptionError.connect("无权限列出该订阅的 Cognitive Services 资源（HTTP 403），请确认当前 Entra ID 账号具备订阅或资源组的 Reader 权限")
+        }
         guard code == 200 else {
             throw CaptionError.connect("查询 Cognitive Services 资源失败（HTTP \(code)）")
         }
@@ -654,15 +963,20 @@ public enum AzureResourceDiscovery {
             guard let id = item["id"] as? String, let name = item["name"] as? String else { return nil }
             let kind = item["kind"] as? String ?? ""
             let location = item["location"] as? String ?? ""
+            let skuName = (item["sku"] as? [String: Any])?["name"] as? String ?? ""
             let props = item["properties"] as? [String: Any] ?? [:]
             let endpoint = props["endpoint"] as? String ?? ""
             let customSub = props["customSubDomainName"] as? String ?? ""
             let endpoints = props["endpoints"] as? [String: String] ?? [:]
+            let pubNet = props["publicNetworkAccess"] as? String ?? "Enabled"
+            let disableLocal = props["disableLocalAuth"] as? Bool
             return AzureCognitiveAccount(id: id, name: name, kind: kind, location: location,
-                                         endpoint: endpoint, customSubDomainName: customSub, endpoints: endpoints)
+                                         endpoint: endpoint, customSubDomainName: customSub, endpoints: endpoints,
+                                         publicNetworkAccess: pubNet, disableLocalAuth: disableLocal, skuName: skuName)
         }
     }
 
+    /// 解析 ARM `/deployments` 列表（保留非 Succeeded 部署，以便在分类阶段透明报告为 `notReady`）。
     public static func parseDeployments(_ data: Data) -> [AzureDeployment] {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let values = obj["value"] as? [[String: Any]] else { return [] }
@@ -677,33 +991,64 @@ public enum AzureResourceDiscovery {
             let sku = item["sku"] as? [String: Any] ?? [:]
             let skuName = sku["name"] as? String ?? ""
             let skuCap = sku["capacity"] as? Int ?? 0
+            var caps: [String: String] = [:]
+            if let rawCaps = props["capabilities"] as? [String: Any] {
+                for (k, v) in rawCaps {
+                    caps[k] = "\(v)"
+                }
+            }
             return AzureDeployment(name: name, modelName: modelName, modelFormat: format, modelVersion: version,
-                                   provisioningState: state, skuName: skuName, skuCapacity: skuCap)
-        }.filter(\.isReady)
+                                   provisioningState: state, skuName: skuName, skuCapacity: skuCap, capabilities: caps)
+        }
     }
 
     // MARK: 4-Bucket Classification (Azure & Gateway)
 
-    /// 把 Azure 订阅中发现的 Cognitive Services 资源和模型部署归类到 4 个能力桶。
+    /// 把 Azure 订阅中发现的 Cognitive Services 资源和模型部署按 4 层规则归类到 4 个能力桶。
     public static func classifyAzure(accounts: [AzureCognitiveAccount],
-                                     deploymentsByAccount: [String: [AzureDeployment]]) -> DiscoveryCatalog {
+                                     deploymentsByAccount: [String: [AzureDeployment]],
+                                     rbacWarnings: [String] = []) -> DiscoveryCatalog {
         var speech: [DiscoveredOption] = []
         var fast: [DiscoveredOption] = []
         var text: [DiscoveredOption] = []
         var vision: [DiscoveredOption] = []
+        var filtered: [FilteredDeployment] = []
+        var skipped: [SkippedAccount] = []
+        var translatorCandidates: [(endpoint: String, priority: Int)] = []
         var totalDeployments = 0
 
         for acc in accounts {
+            if !acc.hasCustomSubdomain {
+                if acc.isRelevantKind {
+                    skipped.append(SkippedAccount(
+                        name: acc.name,
+                        kind: acc.kind,
+                        location: acc.location,
+                        reason: "未开启自定义域名（Entra ID 令牌要求 customSubDomainName）"
+                    ))
+                }
+                continue
+            }
+
             let ep = acc.canonicalEndpoint
             guard !ep.isEmpty else { continue }
             let regionTag = acc.location.isEmpty ? acc.name : "\(acc.name) · \(acc.location)"
+            let privatePenalty = acc.isPrivateOnly ? 100 : 0
+            let privateTags = acc.isPrivateOnly ? ["仅内网"] : []
 
-            // 1) 资源本身支持 Speech Universal v2 与 Fast Transcription（SpeechServices / AIServices / CognitiveServices）
-            if acc.supportsSpeech {
+            // 0) 隐式自动识别 Azure Translator 快译端点
+            if acc.supportsTextTranslation {
+                let prio = (acc.kind.lowercased() == "texttranslation" ? 10 : 20) + privatePenalty
+                translatorCandidates.append((ep, prio))
+            }
+
+            // 1) 资源原生 Speech Universal v2（严格依据 endpoints 能力）
+            if acc.supportsSpeechUniversalV2 {
+                let tags = ["免部署", "实时说话人分离", "热词表"] + privateTags
                 speech.append(DiscoveredOption(
                     bucket: .speechStreaming,
                     displayName: "Azure Speech 实时转写（\(regionTag)）",
-                    detail: "\(acc.kind) · Universal v2 WebSocket · Entra ID",
+                    detail: ([acc.kind, "Universal v2 WebSocket", "免部署 · 说话人分离"] + privateTags).joined(separator: " · "),
                     endpoint: ep,
                     model: "azure-speech-v2",
                     modelName: "azure-speech-v2",
@@ -711,12 +1056,23 @@ public enum AzureResourceDiscovery {
                     accountName: acc.name,
                     accountKind: acc.kind,
                     location: acc.location,
-                    priority: acc.kind.lowercased() == "speechservices" ? 28 : 30
+                    priority: (acc.kind.lowercased() == "speechservices" ? 28 : 30) + privatePenalty,
+                    group: "Azure Speech 原生服务（免部署）",
+                    skuName: acc.skuName,
+                    tags: tags,
+                    supportsDiarization: true,
+                    privateOnly: acc.isPrivateOnly
                 ))
+            }
+
+            // 2) 资源原生 Fast Transcription（区分 2025-10-15 增强模式 vs 2024-11-15 标准模式）
+            switch acc.fastTranscriptionTier {
+            case .enhanced2025:
+                let tags = ["推荐", "说话人分离", "自动语言", "clean 模式"] + privateTags
                 fast.append(DiscoveredOption(
                     bucket: .fastTranscription,
                     displayName: "Azure Speech 快速转录 · MAI-Transcribe-2.5（\(regionTag)）",
-                    detail: "\(acc.kind) · Fast Transcription + 说话人分离",
+                    detail: ([acc.kind, "增强模式 2025-10-15", "说话人分离 · 自动语言"] + privateTags).joined(separator: " · "),
                     endpoint: ep,
                     model: PostTranscript.azureModel,
                     modelName: PostTranscript.azureModel,
@@ -724,35 +1080,154 @@ public enum AzureResourceDiscovery {
                     accountName: acc.name,
                     accountKind: acc.kind,
                     location: acc.location,
-                    priority: acc.kind.lowercased() == "aiservices" ? 10 : 12
+                    priority: (acc.kind.lowercased() == "aiservices" ? 10 : 12) + privatePenalty,
+                    group: "增强快速转录（含说话人分离）",
+                    skuName: acc.skuName,
+                    tags: tags,
+                    supportsDiarization: true,
+                    privateOnly: acc.isPrivateOnly
                 ))
+            case .standard2024:
+                let tags = ["说话人分离", "标准模式 2024-11-15"] + privateTags
+                fast.append(DiscoveredOption(
+                    bucket: .fastTranscription,
+                    displayName: "Azure Speech 快速转录 · 标准模式（\(regionTag)）",
+                    detail: ([acc.kind, "标准快速转录 2024-11-15", "说话人分离"] + privateTags).joined(separator: " · "),
+                    endpoint: ep,
+                    model: "azure-speech-fast",
+                    modelName: "azure-speech-fast",
+                    wireFormat: .fastTranscriptionStandard,
+                    accountName: acc.name,
+                    accountKind: acc.kind,
+                    location: acc.location,
+                    priority: (acc.kind.lowercased() == "speechservices" ? 16 : 18) + privatePenalty,
+                    group: "标准快速转录（含说话人分离）",
+                    skuName: acc.skuName,
+                    tags: tags,
+                    supportsDiarization: true,
+                    privateOnly: acc.isPrivateOnly
+                ))
+            case .none:
+                break
             }
 
-            // 2) 资源下的模型部署
+            // 3) 资源下的模型部署（4 级筛选流水线）
             let deps = deploymentsByAccount[acc.id] ?? []
             totalDeployments += deps.count
             for dep in deps {
-                let classes = classifyModel(id: dep.name, modelName: dep.modelName, format: dep.modelFormat)
-                for c in classes {
-                    let label: String
-                    if dep.name.lowercased() == dep.modelName.lowercased() {
-                        label = "\(dep.name)（\(regionTag)）"
-                    } else {
-                        label = "\(dep.name) [\(dep.modelName)]（\(regionTag)）"
+                switch classifyDeployment(dep) {
+                case .filtered(let reason, let detail):
+                    filtered.append(FilteredDeployment(
+                        deploymentName: dep.name,
+                        modelName: dep.modelName,
+                        modelFormat: dep.modelFormat,
+                        skuName: dep.skuName,
+                        accountName: acc.name,
+                        location: acc.location,
+                        reason: reason,
+                        reasonDetail: detail
+                    ))
+                case .matched(let classes):
+                    for c in classes {
+                        let baseName: String
+                        if dep.name.lowercased() == dep.modelName.lowercased() {
+                            baseName = dep.name
+                        } else {
+                            baseName = "\(dep.name) [\(dep.modelName)]"
+                        }
+                        let skuSuffix = dep.skuName.isEmpty ? "" : " · \(dep.skuName)"
+                        let diarizeNote = c.supportsDiarization == false ? " · 无说话人分离" : ""
+                        let privateNote = acc.isPrivateOnly ? " · 仅内网" : ""
+                        let label = "\(baseName)\(diarizeNote)（\(regionTag)\(skuSuffix)\(privateNote)）"
+
+                        let wireNote = wireDescription(c.wireFormat)
+                        let tags = c.tags + (dep.skuName.isEmpty ? [] : [dep.skuName]) + privateTags
+                        let detailParts = [acc.kind, dep.modelFormat, dep.skuName, wireNote] + c.tags + privateTags
+                        let opt = DiscoveredOption(
+                            bucket: c.bucket,
+                            displayName: label,
+                            detail: detailParts.filter { !$0.isEmpty }.joined(separator: " · "),
+                            endpoint: ep,
+                            model: dep.name,
+                            modelName: dep.modelName,
+                            wireFormat: c.wireFormat,
+                            accountName: acc.name,
+                            accountKind: acc.kind,
+                            location: acc.location,
+                            priority: c.priority + privatePenalty,
+                            group: c.group,
+                            skuName: dep.skuName,
+                            tags: tags,
+                            supportsDiarization: c.supportsDiarization,
+                            privateOnly: acc.isPrivateOnly
+                        )
+                        switch c.bucket {
+                        case .speechStreaming: speech.append(opt)
+                        case .fastTranscription: fast.append(opt)
+                        case .aiText: text.append(opt)
+                        case .aiVision: vision.append(opt)
+                        }
                     }
-                    let wireNote = wireDescription(c.wireFormat)
+                }
+            }
+        }
+
+        let translatorEp = translatorCandidates
+            .sorted { $0.priority != $1.priority ? $0.priority < $1.priority : $0.endpoint < $1.endpoint }
+            .first?.endpoint ?? ""
+
+        filtered.sort {
+            if $0.reason != $1.reason {
+                return (FilterReason.allCases.firstIndex(of: $0.reason) ?? 99) < (FilterReason.allCases.firstIndex(of: $1.reason) ?? 99)
+            }
+            return $0.deploymentName.localizedCaseInsensitiveCompare($1.deploymentName) == .orderedAscending
+        }
+
+        return DiscoveryCatalog(
+            speechStreaming: sortAndDedupe(speech),
+            fastTranscription: sortAndDedupe(fast),
+            aiText: sortAndDedupe(text),
+            aiVision: sortAndDedupe(vision),
+            accountCount: accounts.count,
+            deploymentCount: totalDeployments,
+            translatorEndpoint: translatorEp,
+            filteredDeployments: filtered,
+            skippedAccounts: skipped,
+            rbacWarnings: rbacWarnings
+        )
+    }
+
+    /// 把 OpenAI 兼容网关 `/v1/models` 返回的模型列表归类到 4 个能力桶。
+    public static func classifyGateway(endpoint: String, models: [String]) -> DiscoveryCatalog {
+        let base = Connection.normalize(endpoint)
+        var speech: [DiscoveredOption] = []
+        var fast: [DiscoveredOption] = []
+        var text: [DiscoveredOption] = []
+        var vision: [DiscoveredOption] = []
+        var filtered: [FilteredDeployment] = []
+
+        for id in models {
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let dep = AzureDeployment(name: trimmed, modelName: trimmed)
+            switch classifyDeployment(dep) {
+            case .filtered(let reason, let detail):
+                filtered.append(FilteredDeployment(deploymentName: trimmed, modelName: trimmed, reason: reason, reasonDetail: detail))
+            case .matched(let classes):
+                for c in classes {
+                    let diarizeNote = c.supportsDiarization == false ? "（无说话人分离）" : ""
                     let opt = DiscoveredOption(
                         bucket: c.bucket,
-                        displayName: label,
-                        detail: [acc.kind, dep.modelFormat, wireNote].filter { !$0.isEmpty }.joined(separator: " · "),
-                        endpoint: ep,
-                        model: dep.name,
-                        modelName: dep.modelName,
+                        displayName: trimmed + diarizeNote,
+                        detail: (["网关", wireDescription(c.wireFormat)] + c.tags).joined(separator: " · "),
+                        endpoint: base,
+                        model: trimmed,
+                        modelName: trimmed,
                         wireFormat: c.wireFormat,
-                        accountName: acc.name,
-                        accountKind: acc.kind,
-                        location: acc.location,
-                        priority: c.priority
+                        priority: c.priority,
+                        group: c.group,
+                        tags: c.tags,
+                        supportsDiarization: c.supportsDiarization
                     )
                     switch c.bucket {
                     case .speechStreaming: speech.append(opt)
@@ -769,120 +1244,175 @@ public enum AzureResourceDiscovery {
             fastTranscription: sortAndDedupe(fast),
             aiText: sortAndDedupe(text),
             aiVision: sortAndDedupe(vision),
-            accountCount: accounts.count,
-            deploymentCount: totalDeployments
-        )
-    }
-
-    /// 把 OpenAI 兼容网关 `/v1/models` 返回的模型列表归类到 4 个能力桶。
-    public static func classifyGateway(endpoint: String, models: [String]) -> DiscoveryCatalog {
-        let base = Connection.normalize(endpoint)
-        var speech: [DiscoveredOption] = []
-        var fast: [DiscoveredOption] = []
-        var text: [DiscoveredOption] = []
-        var vision: [DiscoveredOption] = []
-
-        for id in models {
-            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let classes = classifyModel(id: trimmed, modelName: trimmed, format: "")
-            for c in classes {
-                let opt = DiscoveredOption(
-                    bucket: c.bucket,
-                    displayName: trimmed,
-                    detail: "网关 · " + wireDescription(c.wireFormat),
-                    endpoint: base,
-                    model: trimmed,
-                    modelName: trimmed,
-                    wireFormat: c.wireFormat,
-                    priority: c.priority
-                )
-                switch c.bucket {
-                case .speechStreaming: speech.append(opt)
-                case .fastTranscription: fast.append(opt)
-                case .aiText: text.append(opt)
-                case .aiVision: vision.append(opt)
-                }
-            }
-        }
-
-        return DiscoveryCatalog(
-            speechStreaming: sortAndDedupe(speech),
-            fastTranscription: sortAndDedupe(fast),
-            aiText: sortAndDedupe(text),
-            aiVision: sortAndDedupe(vision),
             accountCount: base.isEmpty ? 0 : 1,
-            deploymentCount: models.count
+            deploymentCount: models.count,
+            filteredDeployments: filtered
         )
     }
 
-    // MARK: Classification Heuristics
+    // MARK: 4-Gate Deployment Classification Pipeline
 
     private struct ModelMatch {
         let bucket: CapabilityBucket
         let wireFormat: WireFormat
         let priority: Int
+        let group: String
+        let tags: [String]
+        let supportsDiarization: Bool?
     }
 
-    /// 单个模型/部署归类规则：一个模型可同时出现在 `aiText` 和 `aiVision`（如 Claude Sonnet / GPT-4o / GPT-5）。
-    private static func classifyModel(id: String, modelName: String, format: String) -> [ModelMatch] {
-        let n = "\(id) \(modelName)".lowercased()
-        let fmt = format.lowercased()
+    private enum ClassificationOutcome {
+        case matched([ModelMatch])
+        case filtered(FilterReason, String)
+    }
 
-        // 明确排除：向量、生图、TTS、视频、审核、重排
-        if isExcludedNonInteractiveModel(n) { return [] }
+    private static func classifyDeployment(_ dep: AzureDeployment) -> ClassificationOutcome {
+        let modelLow = dep.modelName.lowercased()
+        let combined = "\(dep.modelName) \(dep.name)".lowercased()
+        let fmt = dep.modelFormat.lowercased()
 
-        // 1) Speech 实时流式
-        if isMAIStreaming(n) {
-            let prio = n.contains("2.5") || n.contains("2-5") ? 5 : 8
-            return [ModelMatch(bucket: .speechStreaming, wireFormat: .maiRealtime, priority: prio)]
+        // Gate 1: 生命周期 & 异步批处理 SKU 硬过滤
+        if !dep.isReady {
+            return .filtered(.notReady, "部署状态为 \(dep.provisioningState)")
         }
-        if isOpenAIRealtime(n) {
-            let prio = n.contains("whisper") ? 18 : n.contains("live-transcribe") ? 22 : 25
-            return [ModelMatch(bucket: .speechStreaming, wireFormat: .openaiRealtime, priority: prio)]
+        if dep.skuName.lowercased().contains("batch") {
+            return .filtered(.batchSku, "SKU \(dep.skuName) 仅支持异步批处理，不可用于实时交互")
         }
 
-        // 2) 快速转录 / 说话人分离（批量转写，非流式）
-        if isFastTranscriptionModel(n) {
-            let isMAI = n.contains("mai-transcribe") || n.contains("mai_transcribe")
+        // Gate 2: 任务类型硬黑名单（先于 ARM capabilities 评估，拦截脏元数据如 Cohere-rerank 标 chatCompletion=true）
+        if let taskReason = excludedTaskReason(modelLow: modelLow, combined: combined) {
+            return .filtered(.excludedTask, taskReason)
+        }
+
+        // Gate 3: 语音与转写部署（严格区分纯流式转写 vs 对话型 Realtime vs 批量转写）
+        if isMAIStreaming(combined) {
+            let prio = combined.contains("2.5") || combined.contains("2-5") ? 5 : 8
+            return .matched([ModelMatch(
+                bucket: .speechStreaming,
+                wireFormat: .maiRealtime,
+                priority: prio,
+                group: "模型部署（MAI / OpenAI）",
+                tags: ["低延迟", "中间临时字幕", "自动语言"],
+                supportsDiarization: false
+            )])
+        }
+        if isPureOpenAIRealtimeSTT(combined) {
+            let prio = combined.contains("whisper") ? 18 : 22
+            return .matched([ModelMatch(
+                bucket: .speechStreaming,
+                wireFormat: .openaiRealtime,
+                priority: prio,
+                group: "模型部署（MAI / OpenAI）",
+                tags: ["低延迟", "支持热词 Prompt"],
+                supportsDiarization: false
+            )])
+        }
+        if dep.capFlag("realtime") == true || combined.contains("realtime") {
+            return .filtered(.conversationalRealtime, "全双工语音对话模型（非纯字幕转写）")
+        }
+
+        if dep.capFlag("audioTranscriptions") == true || isFastTranscriptionModel(combined) {
+            let isMAI = combined.contains("mai-transcribe") || combined.contains("mai_transcribe")
+            let hasDiarize = isMAI || combined.contains("diarize")
             let prio: Int
-            if n.contains("mai-transcribe-2.5") || n.contains("mai-transcribe-2-5") { prio = 8 }
-            else if isMAI { prio = 14 }
-            else if n.contains("diarize") { prio = 18 }
-            else if n.contains("transcribe") { prio = 22 }
-            else { prio = 28 } // whisper
-            return [ModelMatch(bucket: .fastTranscription, wireFormat: isMAI ? .fastTranscription : .openaiAudio, priority: prio)]
+            let group: String
+            let tags: [String]
+            if combined.contains("mai-transcribe-2.5") || combined.contains("mai-transcribe-2-5") {
+                prio = 8; group = "增强快速转录（含说话人分离）"; tags = ["推荐", "说话人分离", "自动语言"]
+            } else if isMAI {
+                prio = 14; group = "增强快速转录（含说话人分离）"; tags = ["说话人分离"]
+            } else if combined.contains("diarize") {
+                prio = 18; group = "音频模型部署（含说话人分离）"; tags = ["说话人分离", "diarized_json"]
+            } else if combined.contains("transcribe") {
+                prio = 26; group = "音频模型部署（无说话人分离）"; tags = ["无说话人分离", "仅文本"]
+            } else {
+                prio = 30; group = "音频模型部署（无说话人分离）"; tags = ["无说话人分离", "仅文本+时间戳"]
+            }
+            return .matched([ModelMatch(
+                bucket: .fastTranscription,
+                wireFormat: isMAI ? .fastTranscription : .openaiAudio,
+                priority: prio,
+                group: group,
+                tags: tags,
+                supportsDiarization: hasDiarize
+            )])
         }
 
-        // 3) AI 文本与推理 + 4) AI 视觉（看屏幕）
-        guard isChatOrReasoningModel(n, format: fmt) else { return [] }
-        let wire: WireFormat = (n.contains("claude") || fmt.contains("anthropic")) ? .anthropic : .openai
-        var matches = [ModelMatch(bucket: .aiText, wireFormat: wire, priority: textPriority(n, wire: wire))]
-        if isVisionCapable(n, format: fmt) {
-            matches.append(ModelMatch(bucket: .aiVision, wireFormat: wire, priority: visionPriority(n, wire: wire)))
+        // Gate 4: ARM capabilities 权威闸门 + 协议与多模态判定
+        if dep.capFlag("embeddings") == true {
+            return .filtered(.excludedTask, "向量嵌入模型")
         }
-        return matches
+        if (dep.capFlag("imageGenerations") == true || dep.capFlag("imageEdits") == true)
+            && dep.capFlag("chatCompletion") != true {
+            return .filtered(.excludedTask, "图像生成 / 编辑模型")
+        }
+        if dep.capFlag("chatCompletion") == false {
+            let detail = dep.capFlag("responses") == true
+                ? "仅支持 Responses API（不支持 Chat Completions）"
+                : "ARM capabilities 标记 chatCompletion=false"
+            return .filtered(.nonChatCapability, detail)
+        }
+
+        let chatEligible = dep.capFlag("chatCompletion") == true || isChatOrReasoningModel(combined, format: fmt)
+        guard chatEligible else {
+            return .filtered(.unsupportedModel, "非聊天 / 推理交互模型")
+        }
+
+        let wire: WireFormat = (fmt.contains("anthropic") || modelLow.contains("claude") || dep.name.lowercased().contains("claude"))
+            ? .anthropic : .openai
+        let group = wire == .anthropic ? "Anthropic（Claude）" : "OpenAI / AI Foundry"
+        let textTags = wire == .anthropic ? ["Anthropic Messages"] : ["Chat Completions"]
+        var matches = [ModelMatch(
+            bucket: .aiText,
+            wireFormat: wire,
+            priority: textPriority(combined, wire: wire),
+            group: group,
+            tags: textTags,
+            supportsDiarization: nil
+        )]
+
+        let visionCap = dep.capFlag("vision") == true || dep.capFlag("multimodal") == true
+        let visionAllowed = visionCap || isVisionCapable(modelLow, combined: combined, format: fmt)
+        if visionAllowed {
+            matches.append(ModelMatch(
+                bucket: .aiVision,
+                wireFormat: wire,
+                priority: visionPriority(combined, wire: wire),
+                group: group,
+                tags: ["多模态视觉"] + textTags,
+                supportsDiarization: nil
+            ))
+        }
+        return .matched(matches)
     }
 
-    private static func isExcludedNonInteractiveModel(_ n: String) -> Bool {
-        let excluded = [
-            "embedding", "embed-", "text-embedding", "ada-002", "bge-",
-            "dall-e", "gpt-image", "flux", "stable-diffusion", "sdxl", "imagen",
-            "sora", "veo",
-            "tts", "text-to-speech", "audio-preview", "gpt-4o-audio",
-            "moderation", "rerank", "content-safety", "document-intelligence",
-            "computer-vision", "text-davinci", "babbage", "davinci", "curie",
+    private static func excludedTaskReason(modelLow: String, combined: String) -> String? {
+        let categories: [(tokens: [String], reason: String)] = [
+            (["embedding", "embed-", "text-embedding", "ada-002", "bge-"], "向量嵌入模型"),
+            (["rerank"], "重排（Rerank）模型"),
+            (["dall-e", "dalle", "gpt-image", "mai-image", "flux", "stable-diffusion", "sdxl", "imagen"], "图像生成 / 编辑模型"),
+            (["sora", "veo"], "视频生成模型"),
+            (["-ocr", "ocr-", "document-ai", "document-intelligence", "-parse-", "computer-vision"], "OCR / 文档解析模型"),
+            (["decision", "moderation", "content-safety"], "决策 / 内容安全审核模型"),
+            (["tts", "text-to-speech", "audio-preview", "gpt-4o-audio"], "语音合成（TTS）/ 纯音频输出模型"),
+            (["text-davinci", "davinci", "curie", "babbage"], "旧版补全（Legacy Completion）模型"),
         ]
-        return excluded.contains { n.contains($0) }
+        for cat in categories {
+            if cat.tokens.contains(where: { modelLow.contains($0) || combined.contains($0) }) {
+                return cat.reason
+            }
+        }
+        return nil
     }
 
     private static func isMAIStreaming(_ n: String) -> Bool {
         (n.contains("mai-transcribe") || n.contains("mai_transcribe")) && n.contains("stream")
     }
 
-    private static func isOpenAIRealtime(_ n: String) -> Bool {
+    /// 仅匹配纯字幕转写型 OpenAI Realtime 模型（排除全双工对话模型 gpt-realtime / gpt-realtime-mini / gpt-4o-realtime）。
+    private static func isPureOpenAIRealtimeSTT(_ n: String) -> Bool {
         if n.contains("gpt-live-transcribe") { return true }
-        if n.contains("realtime") && (n.contains("gpt") || n.contains("whisper") || n.contains("transcribe")) { return true }
+        if n.contains("realtime") && (n.contains("whisper") || n.contains("transcribe")) { return true }
         return false
     }
 
@@ -900,55 +1430,60 @@ public enum AzureResourceDiscovery {
             "o1", "o3", "o4",
             "deepseek", "kimi", "mistral", "ministral", "codestral", "pixtral",
             "phi-", "phi3", "phi4", "llama", "grok", "mai-thinking", "mai-ds", "mai-1", "mai-2",
-            "gemini", "qwen", "command-", "jamba", "cohere", "moonshot",
+            "gemini", "qwen", "glm-", "command-", "jamba", "cohere", "moonshot",
         ]
         if prefixes.contains(where: { n.contains($0) }) { return true }
-        let knownFormats = ["anthropic", "openai", "deepseek", "mistral", "meta", "xai", "moonshot", "cohere", "google"]
+        let knownFormats = ["anthropic", "openai", "deepseek", "mistral", "meta", "xai", "moonshot", "cohere", "google", "fireworks"]
         return knownFormats.contains { fmt.contains($0) }
     }
 
-    private static func isVisionCapable(_ n: String, format fmt: String) -> Bool {
+    private static func isVisionCapable(_ modelLow: String, combined n: String, format fmt: String) -> Bool {
+        // 明确排除纯代码模型
+        if modelLow.contains("codex") || n.contains("codex") { return false }
         // 所有现代 Claude 模型支持视觉
-        if n.contains("claude") || fmt.contains("anthropic") { return true }
-        // GPT-4o / 4.1 / 4-turbo / 4-vision / 5 / 6（排除纯 codex 变体）
-        if (n.contains("gpt-4o") || n.contains("gpt-4.1") || n.contains("gpt-4-1") || n.contains("gpt-4-turbo")
-            || n.contains("gpt-4-vision") || n.contains("gpt-5") || n.contains("gpt-6"))
-            && !n.contains("codex") {
+        if modelLow.contains("claude") || n.contains("claude") || fmt.contains("anthropic") { return true }
+        // GPT-4o / 4.1 / 4-turbo / 4-vision / 5 / 6
+        if modelLow.contains("gpt-4o") || modelLow.contains("gpt-4.1") || modelLow.contains("gpt-4-1")
+            || modelLow.contains("gpt-4-turbo") || modelLow.contains("gpt-4-vision")
+            || modelLow.contains("gpt-5") || modelLow.contains("gpt-6") {
             return true
         }
-        // o3 / o4-mini（支持多模态图像输入，排除 o1-mini / o3-mini）
-        if (n.contains("o3") && !n.contains("o3-mini")) || n.contains("o4-mini") { return true }
-        // Gemini 全系列（1.5 / 2.x / 3.x）
-        if n.contains("gemini") { return true }
+        // o3（非 o3-mini）/ o4-mini
+        if (modelLow.contains("o3") && !modelLow.contains("o3-mini")) || modelLow.contains("o4-mini") { return true }
+        // Gemini 全系列
+        if modelLow.contains("gemini") { return true }
         // Llama 4 Maverick / Scout、Llama 3.2 Vision
-        if n.contains("llama-4-maverick") || n.contains("llama-4-scout") || (n.contains("llama") && n.contains("vision")) { return true }
+        if modelLow.contains("llama-4-maverick") || modelLow.contains("llama-4-scout")
+            || (modelLow.contains("llama") && modelLow.contains("vision")) { return true }
         // Phi-4-multimodal / Phi-3.5-vision
-        if n.contains("phi-4-multimodal") || (n.contains("phi") && (n.contains("vision") || n.contains("multimodal"))) { return true }
-        // Pixtral / Qwen-VL / Grok-vision / Grok-4 / Kimi-VL
-        if n.contains("pixtral") || n.contains("-vl") || n.contains("grok-2-vision") || n.contains("grok-4") { return true }
+        if modelLow.contains("phi-4-multimodal") || (modelLow.contains("phi") && (modelLow.contains("vision") || modelLow.contains("multimodal"))) { return true }
+        // Pixtral / Qwen-VL / Grok-2-vision / Grok-4 / Kimi-VL
+        if modelLow.contains("pixtral") || modelLow.contains("-vl") || modelLow.contains("grok-2-vision") || modelLow.contains("grok-4") { return true }
         return false
     }
 
     private static func textPriority(_ n: String, wire: WireFormat) -> Int {
         if n.contains("claude-sonnet") { return 10 }
         if n.contains("claude-opus") { return 12 }
-        if n.contains("gpt-5.4") || n.contains("gpt-5-4") || n.contains("gpt-6") { return 15 }
+        if n.contains("gpt-6") { return 14 }
+        if n.contains("gpt-5.4") || n.contains("gpt-5-4") || n.contains("gpt-5.5") { return 15 }
         if n.contains("gpt-5") { return 18 }
         if n.contains("gpt-4.1") || n.contains("gpt-4-1") || n.contains("gpt-4o") { return 20 }
         if n.contains("claude-haiku") { return 22 }
         if wire == .anthropic { return 24 }
-        if n.contains("deepseek") || n.contains("kimi") || n.contains("gemini") { return 28 }
+        if n.contains("deepseek") || n.contains("kimi") || n.contains("gemini") || n.contains("grok") { return 28 }
         return 35
     }
 
     private static func visionPriority(_ n: String, wire: WireFormat) -> Int {
         if n.contains("claude-sonnet") { return 10 }
-        if n.contains("gpt-5.4") || n.contains("gpt-5-4") || n.contains("gpt-6") { return 14 }
+        if n.contains("gpt-6") { return 13 }
+        if n.contains("gpt-5.4") || n.contains("gpt-5-4") || n.contains("gpt-5.5") { return 14 }
         if n.contains("gpt-4.1") || n.contains("gpt-4-1") || n.contains("gpt-4o") { return 18 }
         if n.contains("claude-opus") { return 20 }
         if n.contains("gpt-5") { return 22 }
         if n.contains("claude-haiku") { return 24 }
-        if n.contains("gemini") { return 26 }
+        if n.contains("gemini") || n.contains("grok-4") { return 26 }
         return 32
     }
 
@@ -959,7 +1494,8 @@ public enum AzureResourceDiscovery {
         case .speechUniversalV2: "Speech Universal v2"
         case .maiRealtime: "MAI Realtime WebSocket"
         case .openaiRealtime: "OpenAI Realtime WebSocket"
-        case .fastTranscription: "Fast Transcription + 说话人分离"
+        case .fastTranscription: "Fast Transcription 2025-10-15 (MAI-Transcribe-2.5)"
+        case .fastTranscriptionStandard: "Fast Transcription 2024-11-15 (标准)"
         case .openaiAudio: "Audio Transcriptions"
         }
     }

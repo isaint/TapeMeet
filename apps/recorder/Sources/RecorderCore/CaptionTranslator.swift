@@ -56,9 +56,12 @@ public struct TranslationSettings: Sendable, Equatable {
 
     public static func llmModel(_ id: String) -> LLMModel? { llmModels.first { $0.id == id } }
 
-    /// 走哪个接口：表里的看表；不在表里的含 claude 走 anthropic，其它走 openai。
-    public static func api(for model: String) -> String {
-        llmModel(model)?.api ?? (model.lowercased().contains("claude") ? "anthropic" : "openai")
+    /// 走哪个接口：优先按显式 wireFormat / RoleSelectionStore 绑定；再查内置表；最后兜底按模型名含 claude 判定。
+    public static func api(for model: String, wireFormat: WireFormat? = nil, defaults d: UserDefaults = .standard) -> String {
+        if let wf = wireFormat ?? RoleSelectionStore.wireFormat(forModel: model, d) {
+            return wf == .anthropic ? "anthropic" : "openai"
+        }
+        return llmModel(model)?.api ?? (model.lowercased().contains("claude") ? "anthropic" : "openai")
     }
 
     /// openai：要不要带 reasoning_effort；anthropic：thinking.type。不在表里的：gpt-5.x / gpt-6 带 none，claude 不带，其它不带。
@@ -77,6 +80,7 @@ public struct TranslationSettings: Sendable, Equatable {
         let speechRole = RoleSelectionStore.load(.speechStreaming, scope: .azure, d)
         let fastRole = RoleSelectionStore.load(.fastTranscription, scope: .azure, d)
         let translatorEndpoint = d.string(forKey: "captionTranslateEndpoint").flatMap { $0.isEmpty ? nil : $0 }
+            ?? RoleSelectionStore.translatorEndpoint(d)
             ?? speechRole?.endpoint
             ?? fastRole?.endpoint
             ?? Personal.speechHost
@@ -344,11 +348,11 @@ public actor CaptionTranslator {
     static func effortFor(_ model: String) -> String? { TranslationSettings.effort(for: model) }
 
     /// 请求地址。Anthropic → `<resource>/anthropic/v1/messages`；OpenAI → `<resource>/openai/v1/chat/completions`。
-    public static func llmURL(model: String, endpoint: String) -> URL? {
+    public static func llmURL(model: String, endpoint: String, wireFormat: WireFormat? = nil) -> URL? {
         let hostOverride = TranslationSettings.llmModel(model)?.host.flatMap { $0.isEmpty ? nil : $0 }
         let resource = AzureEndpointHelper.resourceBase(hostOverride ?? endpoint)
         guard !resource.isEmpty else { return nil }
-        if TranslationSettings.api(for: model) == "anthropic" { return URL(string: resource + "/anthropic/v1/messages") }
+        if TranslationSettings.api(for: model, wireFormat: wireFormat) == "anthropic" { return URL(string: resource + "/anthropic/v1/messages") }
         return URL(string: resource + "/openai/v1/chat/completions")
     }
 

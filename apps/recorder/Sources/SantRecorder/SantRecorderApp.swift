@@ -1389,12 +1389,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let iconColors: [String: NSColor] = ["red": .systemRed, "blue": .systemBlue, "orange": .systemOrange,
                                                         "yellow": .systemYellow, "green": .systemGreen]
 
-    /// 菜单栏图标：标准 16pt SF Symbol；开发版右下角加一个橙色小点。
+    /// 缓存的 TapeMeet 单色菜单栏模板图标（18×18pt，来自 Resources/MenuBarIcon.png）。
+    private static let brandMenuBarImage: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
+              let img = NSImage(contentsOf: url) else { return nil }
+        img.size = NSSize(width: 18, height: 18)
+        img.isTemplate = true
+        return img
+    }()
+
+    /// 菜单栏图标：空闲时使用 TapeMeet 品牌单色磁带模板图标，其余状态使用带语义色的 SF Symbol；开发版右下角加一个橙色小点。
     private func statusImage(_ icon: RecorderIcon) -> NSImage? {
         let color = Self.iconColors[icon.colorName ?? ""]
-        var cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-        if let color { cfg = cfg.applying(.init(hierarchicalColor: color)) }
-        guard let sym = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: icon.label)?.withSymbolConfiguration(cfg) else { return nil }
+        let sym: NSImage
+        if icon == .idle, let brand = Self.brandMenuBarImage {
+            sym = brand.copy() as! NSImage   // swiftlint:disable:this force_cast
+        } else {
+            var cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+            if let color { cfg = cfg.applying(.init(hierarchicalColor: color)) }
+            guard let sf = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: icon.label)?.withSymbolConfiguration(cfg) else { return nil }
+            sym = sf
+        }
         guard flavor.isDev else { sym.isTemplate = color == nil; return sym }
         let size = NSSize(width: sym.size.width + 3, height: max(sym.size.height, 15))
         let out = NSImage(size: size, flipped: false) { r in

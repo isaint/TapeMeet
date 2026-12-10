@@ -14,7 +14,7 @@ public sealed class SettingsForm : Form
         _paths = paths;
         _settings = settings;
         _queue = queue;
-        Text = "AIMeet Settings";
+        Text = "TapeMeet Settings";
         Width = 800;
         Height = 620;
         StartPosition = FormStartPosition.CenterScreen;
@@ -77,7 +77,7 @@ public sealed class SettingsForm : Form
             new Label { Text = "Capture device", Left = 16, Top = 72 }, capture,
             new Label
             {
-                Text = "ffmpeg is bundled with AIMeet and managed automatically.",
+                Text = "ffmpeg is bundled with TapeMeet and managed automatically.",
                 Left = 16, Top = 140, Width = 680, ForeColor = SystemColors.GrayText
             }
         ]);

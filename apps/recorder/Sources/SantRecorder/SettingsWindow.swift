@@ -3,7 +3,7 @@ import RecorderCore
 import ServiceManagement
 import SwiftUI
 
-/// AIMeet「设置…」窗口：连接 / 实时字幕 / 翻译 / 通用 / 关于。
+/// TapeMeet「设置…」窗口：连接 / 实时字幕 / 翻译 / 通用 / 关于。
 /// 所有偏好存在本机 UserDefaults（API Key 仅存在系统钥匙串），改了立即生效。
 @MainActor
 final class SettingsModel: ObservableObject {
@@ -20,10 +20,11 @@ final class SettingsModel: ObservableObject {
 // MARK: 品牌色彩与共用组件
 
 private enum BrandPalette {
-    static let primary = Color(red: 0.145, green: 0.388, blue: 0.922)   // #2563EB
-    static let secondary = Color(red: 0.024, green: 0.714, blue: 0.831) // #06B6D4
+    static let primary = Color(red: 0.353, green: 0.220, blue: 0.627)    // #5A38A0
+    static let secondary = Color(red: 0.176, green: 0.831, blue: 0.749)  // #2DD4BF
+    static let deep = Color(red: 0.102, green: 0.059, blue: 0.220)       // #1A0F38
     static let gradient = LinearGradient(
-        colors: [primary, secondary],
+        colors: [primary, deep],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
@@ -107,7 +108,7 @@ extension ChoiceRow where Trailing == EmptyView {
     }
 }
 
-/// AIMeet 真实应用图标（自动取 Bundle 的 AppIcon.icns，缺失时优雅降级为品牌渐变徽标）。
+/// TapeMeet 真实应用图标（自动取 Bundle 的 AppIcon.icns，缺失时优雅降级为品牌渐变徽标）。
 private struct AppBrandIcon: View {
     var size: CGFloat = 56
     var body: some View {
@@ -152,6 +153,7 @@ private struct ConnectionTab: View {
     @State private var cliChecking = false
     @State private var cliStatus: AzureCLIStatus?
     @State private var subscriptions: [AzureSubscription] = []
+    @State private var subSearch = ""
     @State private var selectedSubId: String = RoleSelectionStore.subscription()
     @State private var discovering = false
     @State private var discoveryMessage = ""
@@ -159,6 +161,20 @@ private struct ConnectionTab: View {
     @State private var azureCatalog: DiscoveryCatalog = RoleSelectionStore.loadCatalog(scope: .azure) ?? DiscoveryCatalog()
     @State private var azureBindings: [CapabilityBucket: RoleBinding] = Self.loadBindings(scope: .azure)
     @State private var copiedLoginCmd = false
+    @State private var showFilteredDetails = false
+
+    private var visibleSubscriptions: [AzureSubscription] {
+        let q = subSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return subscriptions }
+        var matched = subscriptions.filter {
+            $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q)
+        }
+        if let selected = subscriptions.first(where: { $0.id == selectedSubId }),
+           !matched.contains(where: { $0.id == selected.id }) {
+            matched.insert(selected, at: 0)
+        }
+        return matched
+    }
 
     private static func loadBindings(scope: RoleSelectionStore.Scope) -> [CapabilityBucket: RoleBinding] {
         var out: [CapabilityBucket: RoleBinding] = [:]
@@ -326,6 +342,13 @@ private struct ConnectionTab: View {
             }
 
             if !subscriptions.isEmpty {
+                if subscriptions.count > 10 {
+                    LabeledContent("筛选订阅") {
+                        TextField("", text: $subSearch, prompt: Text("按名称或 ID 过滤（共 \(subscriptions.count) 个）"))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 320)
+                    }
+                }
                 Picker("Azure 订阅", selection: Binding(
                     get: { selectedSubId },
                     set: { newVal in
@@ -333,7 +356,7 @@ private struct ConnectionTab: View {
                         RoleSelectionStore.setSubscription(newVal)
                     }
                 )) {
-                    ForEach(subscriptions) { sub in
+                    ForEach(visibleSubscriptions) { sub in
                         Text(sub.displayLabel).tag(sub.id)
                     }
                 }
@@ -367,10 +390,67 @@ private struct ConnectionTab: View {
             ForEach(CapabilityBucket.allCases, id: \.self) { bucket in
                 bucketPickerRow(bucket: bucket, scope: .azure, catalog: azureCatalog, bindings: $azureBindings)
             }
+            if !azureCatalog.rbacWarnings.isEmpty {
+                ForEach(azureCatalog.rbacWarnings, id: \.self) { warn in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .foregroundStyle(.orange)
+                        Text(warn)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if !azureCatalog.filteredDeployments.isEmpty || !azureCatalog.skippedAccounts.isEmpty {
+                DisclosureGroup(isExpanded: $showFilteredDetails) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(azureCatalog.skippedAccounts) { acc in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Badge("跳过资源", .orange)
+                                Text("\(acc.name)（\(acc.kind)\(acc.location.isEmpty ? "" : " · \(acc.location)")）")
+                                    .font(.caption.weight(.medium))
+                                Text("— \(acc.reason)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        ForEach(azureCatalog.filteredDeployments) { item in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Badge(item.reason.shortLabel, .secondary)
+                                Text(item.deploymentName == item.modelName ? item.deploymentName : "\(item.deploymentName) [\(item.modelName)]")
+                                    .font(.caption.weight(.medium))
+                                if !item.accountName.isEmpty {
+                                    Text("(\(item.accountName))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                Text("— \(item.reasonDetail)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .foregroundStyle(.secondary)
+                        Text("已自动过滤 \(azureCatalog.filteredDeployments.count) 个不适用部署" + (azureCatalog.skippedAccounts.isEmpty ? "" : "、跳过 \(azureCatalog.skippedAccounts.count) 个资源"))
+                            .font(.caption.weight(.medium))
+                        if !azureCatalog.filteredSummary.isEmpty {
+                            Text("(\(azureCatalog.filteredSummary))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
         } header: {
             SectionHeader("Azure 资源与模型分配（4 项能力）", icon: "square.stack.3d.up")
         } footer: {
-            Text("每个模型自动记住其所属的 Azure 资源 Endpoint 与协议格式（Claude 走 /anthropic/v1/messages，GPT / DeepSeek 等走 /openai/v1/chat/completions）。")
+            Text("自动按 ARM endpoints / SKU / capabilities 筛选：排除批处理 SKU、非聊天模型（Codex/OCR/生图/向量/重排）和对话型 Realtime，并保留每个模型的所属 Endpoint 与协议格式（含自定义部署别名）。")
                 .settingsFootnote()
         }
     }
@@ -424,7 +504,7 @@ private struct ConnectionTab: View {
         } header: {
             SectionHeader("API 网关地址与 Key", icon: "key.horizontal")
         } footer: {
-            Text("填写 OpenAI 兼容网关地址（例如 \(WebIQ.placeholderEndpoint)）。Key 仅保存在这台 Mac 的系统钥匙串（aimeet.recorder.gateway），绝不写入明文配置。")
+            Text("填写 OpenAI 兼容网关地址（例如 \(WebIQ.placeholderEndpoint)）。Key 仅保存在这台 Mac 的系统钥匙串（tapemeet.recorder.gateway），绝不写入明文配置。")
                 .settingsFootnote()
         }
 
@@ -492,9 +572,20 @@ private struct ConnectionTab: View {
                         RoleSelectionStore.save(b, for: bucket, scope: scope)
                     }
                 )
+                let grouped = groupedOptions(options)
                 Picker(selection: selectionId) {
-                    ForEach(options) { opt in
-                        Text(opt.displayName).tag(opt.id)
+                    if grouped.count > 1 {
+                        ForEach(grouped, id: \.title) { section in
+                            Section(header: Text(section.title)) {
+                                ForEach(section.items) { opt in
+                                    Text(opt.displayName).tag(opt.id)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(options) { opt in
+                            Text(opt.displayName).tag(opt.id)
+                        }
                     }
                 } label: {
                     HStack(spacing: 7) {
@@ -507,16 +598,36 @@ private struct ConnectionTab: View {
                 if let cur = bindings.wrappedValue[bucket],
                    let opt = options.first(where: { $0.endpoint == cur.endpoint && $0.model == cur.model && $0.wireFormat == cur.wireFormat }) {
                     HStack(spacing: 6) {
+                        if opt.supportsDiarization == true {
+                            Badge("说话人分离", .green)
+                        } else if opt.supportsDiarization == false && bucket == .fastTranscription {
+                            Badge("无说话人分离", .orange)
+                        }
+                        if opt.privateOnly {
+                            Badge("仅内网", .orange)
+                        }
                         Text(bucket.subtitle)
                         if !opt.detail.isEmpty { Text("· " + opt.detail) }
                     }
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
                     .padding(.leading, 22)
                 }
             }
         }
         .padding(.vertical, 1)
+    }
+
+    private func groupedOptions(_ options: [DiscoveredOption]) -> [(title: String, items: [DiscoveredOption])] {
+        var order: [String] = []
+        var map: [String: [DiscoveredOption]] = [:]
+        for opt in options {
+            let g = opt.group.isEmpty ? "其他" : opt.group
+            if map[g] == nil { order.append(g) }
+            map[g, default: []].append(opt)
+        }
+        return order.map { ($0, map[$0] ?? []) }
     }
 
     // MARK: Summary Section
@@ -529,6 +640,9 @@ private struct ConnectionTab: View {
             usage("rectangle.on.rectangle", CapabilityBucket.aiVision.title, describe(activeBindings[.aiVision]), ready: activeBindings[.aiVision]?.isConfigured == true)
             let hasGatewaySearch = saved && !Connection.normalize(endpoint).isEmpty
             usage("globe", "联网搜索", hasGatewaySearch ? "网关 /v1/search" : "Azure Responses（随 AI 文本模型）", ready: hasGatewaySearch || activeBindings[.aiText]?.isConfigured == true)
+            if activeMode == .azure, !azureCatalog.translatorEndpoint.isEmpty {
+                usage("character.book.closed", "Azure Translator 快译", AzureEndpointHelper.host(of: azureCatalog.translatorEndpoint), ready: true)
+            }
         } header: {
             SectionHeader("当前生效配置", icon: "checkmark.seal")
         } footer: {
@@ -582,7 +696,8 @@ private struct ConnectionTab: View {
             let catalog = try await AzureResourceDiscovery.discover(subscriptionId: selectedSubId)
             azureCatalog = catalog
             azureBindings = RoleSelectionStore.applyDefaults(from: catalog, scope: .azure)
-            discoveryMessage = "发现 \(catalog.accountCount) 个资源、\(catalog.deploymentCount) 个部署（流式 \(catalog.speechStreaming.count) / 快转 \(catalog.fastTranscription.count) / 文本 \(catalog.aiText.count) / 视觉 \(catalog.aiVision.count)）"
+            let filteredPart = catalog.filteredDeployments.isEmpty ? "" : "，已过滤 \(catalog.filteredDeployments.count) 项"
+            discoveryMessage = "发现 \(catalog.accountCount) 个资源、\(catalog.deploymentCount) 个部署（流式 \(catalog.speechStreaming.count) / 快转 \(catalog.fastTranscription.count) / 文本 \(catalog.aiText.count) / 视觉 \(catalog.aiVision.count)\(filteredPart)）"
         } catch {
             discoveryIsError = true
             discoveryMessage = error.localizedDescription
@@ -911,7 +1026,7 @@ private struct GeneralTab: View {
         Form {
             if flavor.isDev {
                 Section {
-                    Label("开发版隔离模式：录音存到 ~/Documents/AIMeet-dev，默认关闭自动录音且不注册登录项。",
+                    Label("开发版隔离模式：录音存到 ~/Documents/TapeMeet-dev，默认关闭自动录音且不注册登录项。",
                           systemImage: "hammer.fill")
                         .font(.callout)
                         .foregroundStyle(.orange)
@@ -957,12 +1072,12 @@ private struct GeneralTab: View {
             } header: {
                 SectionHeader("会中助手与窗口分屏", icon: "rectangle.split.2x1")
             } footer: {
-                Text("AIMeet 会按显示器记住你摆好的窗口位置；自动两栏移动会议窗口需要 macOS 辅助功能权限，未授权时仍可正常定位助手窗口。")
+                Text("TapeMeet 会按显示器记住你摆好的窗口位置；自动两栏移动会议窗口需要 macOS 辅助功能权限，未授权时仍可正常定位助手窗口。")
                     .settingsFootnote()
             }
 
             Section {
-                Toggle("登录 macOS 时自动启动 AIMeet", isOn: Binding(get: { login }, set: { v in
+                Toggle("登录 macOS 时自动启动 TapeMeet", isOn: Binding(get: { login }, set: { v in
                     do {
                         if v { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
                         loginError = ""
@@ -1156,7 +1271,7 @@ struct SettingsView: View {
             case .captions: return "实时字幕"
             case .translate: return "双语翻译"
             case .general: return "通用与录音"
-            case .about: return "关于 AIMeet"
+            case .about: return "关于 TapeMeet"
             }
         }
         var subtitle: String {
