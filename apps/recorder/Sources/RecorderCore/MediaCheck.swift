@@ -29,7 +29,7 @@ public enum MediaCheck {
     /// Apple 自己的媒体 App（其余 com.apple.* 当系统进程忽略）
     static let appleMedia = ["com.apple.Music", "com.apple.podcasts", "com.apple.iBooksX", "com.apple.TV",
                              "com.apple.QuickTimePlayerX", "com.apple.Safari"]
-    static let ownBundles = ["com.aimeet.app", "com.aimeet.app.dev", "com.meetingtranscriber.app", "aime.aimeetings"]
+    static let ownBundles = ["com.tapemeet.app", "com.tapemeet.app.dev", "com.aimeet.app", "com.aimeet.app.dev", "com.meetingtranscriber.app", "aime.aimeetings"]
 
     /// - bundle: bundle id；没有 bundle 的进程由 `AudioOutputProbe` 写成 `exe:<名字>`（命令行播放器，算媒体）
     ///   或 `sys:<名字>`（系统目录里的守护进程，忽略）。开头的 Team ID（`5ZSL2CJU2T.com.dingtalk.mac`）先去掉。

@@ -3,7 +3,7 @@ import RecorderCore
 import ServiceManagement
 import SwiftUI
 
-/// AIMeet「设置…」窗口：连接 / 实时字幕 / 翻译 / 通用 / 关于。
+/// TapeMeet「设置…」窗口：连接 / 实时字幕 / 翻译 / 通用 / 关于。
 /// 所有偏好存在本机 UserDefaults（API Key 仅存在系统钥匙串），改了立即生效。
 @MainActor
 final class SettingsModel: ObservableObject {
@@ -20,10 +20,18 @@ final class SettingsModel: ObservableObject {
 // MARK: 品牌色彩与共用组件
 
 private enum BrandPalette {
-    static let primary = Color(red: 0.145, green: 0.388, blue: 0.922)   // #2563EB
-    static let secondary = Color(red: 0.024, green: 0.714, blue: 0.831) // #06B6D4
+    static let primary = Color(red: 0.353, green: 0.220, blue: 0.627)    // #5A38A0
+    static let secondary = Color(red: 0.176, green: 0.831, blue: 0.749)  // #2DD4BF
+    static let deep = Color(red: 0.102, green: 0.059, blue: 0.220)       // #1A0F38
+    /// 自适应主色：浅色模式下用品牌深紫，深色模式下提亮为柔和紫罗兰以保证 WCAG AA 对比度。
+    static let adaptiveAccent = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark
+            ? NSColor(red: 0.655, green: 0.545, blue: 0.980, alpha: 1.0) // #A78BFA
+            : NSColor(red: 0.353, green: 0.220, blue: 0.627, alpha: 1.0) // #5A38A0
+    })
     static let gradient = LinearGradient(
-        colors: [primary, secondary],
+        colors: [primary, deep],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
@@ -107,12 +115,24 @@ extension ChoiceRow where Trailing == EmptyView {
     }
 }
 
-/// AIMeet 真实应用图标（自动取 Bundle 的 AppIcon.icns，缺失时优雅降级为品牌渐变徽标）。
+/// TapeMeet 真实应用图标（优先从 `.app` Bundle 加载 `AppIcon.icns`，非 `.app` 裸运行或缺失时降级为品牌渐变徽标，避免 macOS 默认文件夹图标）。
 private struct AppBrandIcon: View {
     var size: CGFloat = 56
+    private static let cachedBundleIcon: NSImage? = {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let img = NSImage(contentsOf: url), img.isValid {
+            return img
+        }
+        if Bundle.main.bundlePath.hasSuffix(".app"),
+           let img = NSApp.applicationIconImage, img.isValid {
+            return img
+        }
+        return nil
+    }()
+
     var body: some View {
         Group {
-            if let img = NSApp.applicationIconImage, img.isValid {
+            if let img = Self.cachedBundleIcon {
                 Image(nsImage: img)
                     .resizable()
                     .interpolation(.high)
@@ -152,6 +172,7 @@ private struct ConnectionTab: View {
     @State private var cliChecking = false
     @State private var cliStatus: AzureCLIStatus?
     @State private var subscriptions: [AzureSubscription] = []
+    @State private var subSearch = ""
     @State private var selectedSubId: String = RoleSelectionStore.subscription()
     @State private var discovering = false
     @State private var discoveryMessage = ""
@@ -159,6 +180,46 @@ private struct ConnectionTab: View {
     @State private var azureCatalog: DiscoveryCatalog = RoleSelectionStore.loadCatalog(scope: .azure) ?? DiscoveryCatalog()
     @State private var azureBindings: [CapabilityBucket: RoleBinding] = Self.loadBindings(scope: .azure)
     @State private var copiedLoginCmd = false
+    @State private var showFilteredDetails = false
+
+    // 实时端到端连接验证状态
+    @State private var verifying = false
+    @State private var azureReport = AzureResourceDiscovery.LiveVerificationReport()
+    @State private var gatewayReport = AzureResourceDiscovery.LiveVerificationReport()
+    @State private var discoveryTask: Task<Void, Never>?
+    @State private var verifyTask: Task<Void, Never>?
+
+    private var isDemoPreview: Bool {
+        BuildFlavor.current.isDev && UserDefaults.standard.bool(forKey: "settingsshotDemo")
+    }
+
+    private var activeReport: AzureResourceDiscovery.LiveVerificationReport {
+        activeMode == .key ? gatewayReport : azureReport
+    }
+
+    private func isDifferentFromRecommended(catalog: DiscoveryCatalog, bindings: [CapabilityBucket: RoleBinding]) -> Bool {
+        for b in CapabilityBucket.allCases {
+            guard let top = catalog.options(for: b).first else { continue }
+            guard let cur = bindings[b] else { return true }
+            if cur.endpoint != top.endpoint || cur.model != top.model || cur.wireFormat != top.wireFormat {
+                return true
+            }
+        }
+        return false
+    }
+
+    private var visibleSubscriptions: [AzureSubscription] {
+        let q = subSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return subscriptions }
+        var matched = subscriptions.filter {
+            $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q)
+        }
+        if let selected = subscriptions.first(where: { $0.id == selectedSubId }),
+           !matched.contains(where: { $0.id == selected.id }) {
+            matched.insert(selected, at: 0)
+        }
+        return matched
+    }
 
     private static func loadBindings(scope: RoleSelectionStore.Scope) -> [CapabilityBucket: RoleBinding] {
         var out: [CapabilityBucket: RoleBinding] = [:]
@@ -214,13 +275,18 @@ private struct ConnectionTab: View {
         }
         .formStyle(.grouped)
         .task {
+            if isDemoPreview {
+                applyDemoPreview()
+                return
+            }
             if activeMode == .azure && cliStatus == nil {
-                await checkCLI()
+                await checkCLI(autoDiscoverIfEmpty: true)
             }
         }
         .onChange(of: mode) { _, _ in
+            guard !isDemoPreview else { return }
             if activeMode == .azure && cliStatus == nil {
-                Task { await checkCLI() }
+                Task { await checkCLI(autoDiscoverIfEmpty: true) }
             }
         }
     }
@@ -228,10 +294,20 @@ private struct ConnectionTab: View {
     // MARK: Hero Status Card
 
     private var statusHeroCard: some View {
+        let report = activeReport
         let (pillText, pillColor, headline, subtitle): (String, Color, String, String) = {
             if activeMode == .key {
                 let norm = Connection.normalize(endpoint)
                 if saved && !norm.isEmpty {
+                    if verifying {
+                        return ("正在实测…", .blue, "API 网关模式已连接", norm)
+                    }
+                    if report.totalCount > 0 {
+                        if report.failedCount == 0 {
+                            return ("\(report.passedCount)/\(report.totalCount) 实测通过", .green, "API 网关模式已连接", norm)
+                        }
+                        return ("\(report.passedCount)/\(report.totalCount) 通过 · \(report.failedCount) 项异常", .orange, "API 网关模式已连接", norm)
+                    }
                     let countText = configuredCount > 0 ? "\(configuredCount)/4 能力已就绪" : "已保存 Key"
                     return (countText, configuredCount > 0 ? .green : .blue, "API 网关模式已连接", norm)
                 }
@@ -239,11 +315,23 @@ private struct ConnectionTab: View {
             } else {
                 if case .loggedIn(let current, _) = cliStatus {
                     let subName = subscriptions.first(where: { $0.id == selectedSubId })?.name ?? current.name
-                    let pill = configuredCount > 0 ? "\(configuredCount)/4 能力已就绪" : "待加载资源"
                     let userLabel = current.userName.isEmpty ? subName : current.userName
                     let sub = configuredCount > 0
                         ? "Entra ID：\(userLabel) · 订阅：\(subName)"
-                        : "已登录 \(userLabel) · 点击下方「加载 / 刷新 Azure 资源」自动分配"
+                        : "已登录 \(userLabel) · 正在或可随时点击「加载 / 刷新 Azure 资源」"
+                    if verifying {
+                        return ("正在实测…", .blue, "Azure CLI (Entra ID / AAD)", sub)
+                    }
+                    if discovering {
+                        return ("发现资源中…", .blue, "Azure CLI (Entra ID / AAD)", sub)
+                    }
+                    if report.totalCount > 0 {
+                        if report.failedCount == 0 {
+                            return ("\(report.passedCount)/\(report.totalCount) 实测通过", .green, "Azure CLI (Entra ID / AAD)", sub)
+                        }
+                        return ("\(report.passedCount)/\(report.totalCount) 通过 · \(report.failedCount) 项异常", .orange, "Azure CLI (Entra ID / AAD)", sub)
+                    }
+                    let pill = configuredCount > 0 ? "\(configuredCount)/4 能力已就绪" : "待加载资源"
                     return (pill, configuredCount > 0 ? .green : .blue, "Azure CLI (Entra ID / AAD)", sub)
                 }
                 if case .notInstalled = cliStatus {
@@ -326,35 +414,56 @@ private struct ConnectionTab: View {
             }
 
             if !subscriptions.isEmpty {
+                if subscriptions.count > 10 {
+                    LabeledContent("筛选订阅") {
+                        TextField("", text: $subSearch, prompt: Text("按名称或 ID 过滤（共 \(subscriptions.count) 个）"))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 320)
+                    }
+                }
                 Picker("Azure 订阅", selection: Binding(
                     get: { selectedSubId },
                     set: { newVal in
+                        guard newVal != selectedSubId else { return }
                         selectedSubId = newVal
                         RoleSelectionStore.setSubscription(newVal)
+                        azureReport = AzureResourceDiscovery.LiveVerificationReport()
+                        triggerAzureDiscovery()
                     }
                 )) {
-                    ForEach(subscriptions) { sub in
+                    ForEach(visibleSubscriptions) { sub in
                         Text(sub.displayLabel).tag(sub.id)
                     }
                 }
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    Task { await discoverAzureResources() }
-                } label: {
-                    Label(discovering ? "正在发现资源…" : "加载 / 刷新 Azure 资源", systemImage: "arrow.clockwise")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Button {
+                        triggerAzureDiscovery()
+                    } label: {
+                        Label(discovering ? "正在发现资源…" : "加载 / 刷新 Azure 资源", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(discovering || cliChecking || !(cliStatus?.isLoggedIn ?? false) || selectedSubId.isEmpty)
+
+                    Button {
+                        triggerVerification()
+                    } label: {
+                        Label(verifying ? "正在实测连接…" : "验证所选连接", systemImage: "checkmark.shield")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(verifying || discovering || cliChecking || !(cliStatus?.isLoggedIn ?? false) || configuredCount == 0)
+
+                    if discovering || verifying { ProgressView().controlSize(.small) }
+                    Spacer()
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(discovering || cliChecking || !(cliStatus?.isLoggedIn ?? false) || selectedSubId.isEmpty)
-                if discovering { ProgressView().controlSize(.small) }
                 if !discoveryMessage.isEmpty {
                     Text(discoveryMessage)
                         .font(.caption)
                         .foregroundStyle(discoveryIsError ? Color.red : Color.secondary)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
             }
         } header: {
             SectionHeader("Azure 身份与订阅", icon: "person.badge.shield.checkmark")
@@ -365,12 +474,78 @@ private struct ConnectionTab: View {
 
         Section {
             ForEach(CapabilityBucket.allCases, id: \.self) { bucket in
-                bucketPickerRow(bucket: bucket, scope: .azure, catalog: azureCatalog, bindings: $azureBindings)
+                bucketPickerRow(bucket: bucket, scope: .azure, catalog: azureCatalog, bindings: $azureBindings, report: $azureReport)
+            }
+            if !azureCatalog.rbacWarnings.isEmpty {
+                ForEach(azureCatalog.rbacWarnings, id: \.self) { warn in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .foregroundStyle(.orange)
+                        Text(warn)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if !azureCatalog.filteredDeployments.isEmpty || !azureCatalog.skippedAccounts.isEmpty {
+                DisclosureGroup(isExpanded: $showFilteredDetails) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(azureCatalog.skippedAccounts) { acc in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Badge("跳过资源", .orange)
+                                Text("\(acc.name)（\(acc.kind)\(acc.location.isEmpty ? "" : " · \(acc.location)")）")
+                                    .font(.caption.weight(.medium))
+                                Text("— \(acc.reason)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        ForEach(azureCatalog.filteredDeployments) { item in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Badge(item.reason.shortLabel, .secondary)
+                                Text(item.deploymentName == item.modelName ? item.deploymentName : "\(item.deploymentName) [\(item.modelName)]")
+                                    .font(.caption.weight(.medium))
+                                if !item.accountName.isEmpty {
+                                    Text("(\(item.accountName))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                Text("— \(item.reasonDetail)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .foregroundStyle(.secondary)
+                        Text("已自动过滤 \(azureCatalog.filteredDeployments.count) 个不适用部署" + (azureCatalog.skippedAccounts.isEmpty ? "" : "、跳过 \(azureCatalog.skippedAccounts.count) 个资源"))
+                            .font(.caption.weight(.medium))
+                        if !azureCatalog.filteredSummary.isEmpty {
+                            Text("(\(azureCatalog.filteredSummary))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
             }
         } header: {
-            SectionHeader("Azure 资源与模型分配（4 项能力）", icon: "square.stack.3d.up")
+            HStack {
+                SectionHeader("Azure 资源与模型分配（4 项能力）", icon: "square.stack.3d.up")
+                Spacer()
+                if isDifferentFromRecommended(catalog: azureCatalog, bindings: azureBindings) {
+                    Button("恢复推荐") { resetToRecommended(scope: .azure) }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .foregroundStyle(BrandPalette.adaptiveAccent)
+                }
+            }
         } footer: {
-            Text("每个模型自动记住其所属的 Azure 资源 Endpoint 与协议格式（Claude 走 /anthropic/v1/messages，GPT / DeepSeek 等走 /openai/v1/chat/completions）。")
+            Text("自动按 ARM endpoints / SKU / capabilities 筛选：排除批处理 SKU、非聊天模型（Codex/OCR/生图/向量/重排）和对话型 Realtime，并保留每个模型的所属 Endpoint 与协议格式（含自定义部署别名）。")
                 .settingsFootnote()
         }
     }
@@ -403,37 +578,59 @@ private struct ConnectionTab: View {
                     }
                 }
             }
-            HStack(spacing: 10) {
-                Button {
-                    Task { await testGateway() }
-                } label: {
-                    Label(testing ? "正在测试…" : "测试连接并加载模型", systemImage: "bolt.horizontal.circle")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await testGateway() }
+                    } label: {
+                        Label(testing ? "正在测试…" : "测试连接并加载模型", systemImage: "bolt.horizontal.circle")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(testing || (!saved && key.isEmpty) || Connection.normalize(endpoint).isEmpty)
+
+                    Button {
+                        triggerVerification()
+                    } label: {
+                        Label(verifying ? "正在实测连接…" : "验证所选连接", systemImage: "checkmark.shield")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(verifying || testing || !saved || configuredCount == 0)
+
+                    if testing || verifying { ProgressView().controlSize(.small) }
+                    Spacer()
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(testing || (!saved && key.isEmpty) || Connection.normalize(endpoint).isEmpty)
-                if testing { ProgressView().controlSize(.small) }
                 if let r = gatewayTest {
-                    Image(systemName: r.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                        .foregroundStyle(r.ok ? .green : .red)
-                    Text(r.message + (r.ok ? String(format: " · %.1f 秒", r.seconds) : ""))
-                        .font(.callout)
-                        .foregroundStyle(r.ok ? Color.primary : Color.red)
+                    HStack(spacing: 6) {
+                        Image(systemName: r.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                            .foregroundStyle(r.ok ? .green : .red)
+                        Text(r.message + (r.ok ? String(format: " · %.1f 秒", r.seconds) : ""))
+                            .font(.caption)
+                            .foregroundStyle(r.ok ? Color.secondary : Color.red)
+                    }
                 }
-                Spacer()
             }
         } header: {
             SectionHeader("API 网关地址与 Key", icon: "key.horizontal")
         } footer: {
-            Text("填写 OpenAI 兼容网关地址（例如 \(WebIQ.placeholderEndpoint)）。Key 仅保存在这台 Mac 的系统钥匙串（aimeet.recorder.gateway），绝不写入明文配置。")
+            Text("填写 OpenAI 兼容网关地址（例如 \(WebIQ.placeholderEndpoint)）。Key 仅保存在这台 Mac 的系统钥匙串（tapemeet.recorder.gateway），绝不写入明文配置。")
                 .settingsFootnote()
         }
 
         Section {
             ForEach(CapabilityBucket.allCases, id: \.self) { bucket in
-                bucketPickerRow(bucket: bucket, scope: .gateway, catalog: gatewayCatalog, bindings: $gatewayBindings)
+                bucketPickerRow(bucket: bucket, scope: .gateway, catalog: gatewayCatalog, bindings: $gatewayBindings, report: $gatewayReport)
             }
         } header: {
-            SectionHeader("网关模型分配（4 项能力）", icon: "square.stack.3d.up")
+            HStack {
+                SectionHeader("网关模型分配（4 项能力）", icon: "square.stack.3d.up")
+                Spacer()
+                if isDifferentFromRecommended(catalog: gatewayCatalog, bindings: gatewayBindings) {
+                    Button("恢复推荐") { resetToRecommended(scope: .gateway) }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .foregroundStyle(BrandPalette.adaptiveAccent)
+                }
+            }
         } footer: {
             Text("从网关 /v1/models 列表中自动归类。选定后立即生效，下一场会议开始使用。")
                 .settingsFootnote()
@@ -453,10 +650,12 @@ private struct ConnectionTab: View {
 
     @ViewBuilder
     private func bucketPickerRow(bucket: CapabilityBucket, scope: RoleSelectionStore.Scope,
-                                 catalog: DiscoveryCatalog, bindings: Binding<[CapabilityBucket: RoleBinding]>) -> some View {
+                                 catalog: DiscoveryCatalog, bindings: Binding<[CapabilityBucket: RoleBinding]>,
+                                 report: Binding<AzureResourceDiscovery.LiveVerificationReport>) -> some View {
         let options = catalog.options(for: bucket)
         let current = bindings.wrappedValue[bucket]
         let isReady = current?.isConfigured == true
+        let probe = report.wrappedValue.buckets[bucket]
 
         VStack(alignment: .leading, spacing: 5) {
             if options.isEmpty {
@@ -470,9 +669,7 @@ private struct ConnectionTab: View {
                     }
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: isReady ? "checkmark.circle.fill" : "circle.dashed")
-                            .foregroundStyle(isReady ? Color.green : Color.secondary.opacity(0.6))
-                            .font(.caption)
+                        bucketStatusIcon(isReady: isReady, probe: probe)
                         Label(bucket.title, systemImage: bucketIcon(bucket))
                     }
                 }
@@ -489,34 +686,105 @@ private struct ConnectionTab: View {
                         guard let opt = options.first(where: { $0.id == pickedId }) else { return }
                         let b = opt.toBinding()
                         bindings.wrappedValue[bucket] = b
-                        RoleSelectionStore.save(b, for: bucket, scope: scope)
+                        report.wrappedValue.buckets.removeValue(forKey: bucket)
+                        if !isDemoPreview {
+                            RoleSelectionStore.save(b, for: bucket, scope: scope)
+                        }
                     }
                 )
+                let grouped = groupedOptions(options)
                 Picker(selection: selectionId) {
-                    ForEach(options) { opt in
-                        Text(opt.displayName).tag(opt.id)
+                    if grouped.count > 1 {
+                        ForEach(grouped, id: \.title) { section in
+                            Section(header: Text(section.title)) {
+                                ForEach(section.items) { opt in
+                                    Text(opt.displayName).tag(opt.id)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(options) { opt in
+                            Text(opt.displayName).tag(opt.id)
+                        }
                     }
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.caption)
+                        bucketStatusIcon(isReady: true, probe: probe)
                         Label(bucket.title, systemImage: bucketIcon(bucket))
                     }
                 }
                 if let cur = bindings.wrappedValue[bucket],
                    let opt = options.first(where: { $0.endpoint == cur.endpoint && $0.model == cur.model && $0.wireFormat == cur.wireFormat }) {
-                    HStack(spacing: 6) {
-                        Text(bucket.subtitle)
-                        if !opt.detail.isEmpty { Text("· " + opt.detail) }
+                    let metaText = opt.detail.isEmpty ? bucket.subtitle : "\(bucket.subtitle) · \(opt.detail)"
+                    HStack(alignment: .center, spacing: 6) {
+                        if let probe {
+                            Badge(probe.ok ? "✓ 实测 \(probe.summary)" : "✗ \(probe.summary)", probe.ok ? .green : .red)
+                                .fixedSize()
+                                .help(probe.detail)
+                        }
+                        if opt.supportsDiarization == true {
+                            Badge("说话人分离", .green)
+                                .fixedSize()
+                        } else if opt.supportsDiarization == false && bucket == .fastTranscription {
+                            Badge("无说话人分离", .orange)
+                                .fixedSize()
+                        }
+                        if opt.privateOnly {
+                            Badge("仅内网", .orange)
+                                .fixedSize()
+                        }
+                        Text(metaText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .help(metaText)
                     }
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .padding(.leading, 22)
                 }
+                if let probe, !probe.ok, !probe.detail.isEmpty {
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                        Text(probe.detail)
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 22)
+                }
             }
         }
         .padding(.vertical, 1)
+    }
+
+    @ViewBuilder
+    private func bucketStatusIcon(isReady: Bool, probe: AzureResourceDiscovery.LiveProbeResult?) -> some View {
+        if verifying && isReady {
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: 12, height: 12)
+        } else if let probe {
+            Image(systemName: probe.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(probe.ok ? Color.green : Color.red)
+                .font(.caption)
+        } else {
+            Image(systemName: isReady ? "checkmark.circle.fill" : "circle.dashed")
+                .foregroundStyle(isReady ? Color.green : Color.secondary.opacity(0.6))
+                .font(.caption)
+        }
+    }
+
+    private func groupedOptions(_ options: [DiscoveredOption]) -> [(title: String, items: [DiscoveredOption])] {
+        var order: [String] = []
+        var map: [String: [DiscoveredOption]] = [:]
+        for opt in options {
+            let g = opt.group.isEmpty ? "其他" : opt.group
+            if map[g] == nil { order.append(g) }
+            map[g, default: []].append(opt)
+        }
+        return order.map { ($0, map[$0] ?? []) }
     }
 
     // MARK: Summary Section
@@ -529,6 +797,23 @@ private struct ConnectionTab: View {
             usage("rectangle.on.rectangle", CapabilityBucket.aiVision.title, describe(activeBindings[.aiVision]), ready: activeBindings[.aiVision]?.isConfigured == true)
             let hasGatewaySearch = saved && !Connection.normalize(endpoint).isEmpty
             usage("globe", "联网搜索", hasGatewaySearch ? "网关 /v1/search" : "Azure Responses（随 AI 文本模型）", ready: hasGatewaySearch || activeBindings[.aiText]?.isConfigured == true)
+            if activeMode == .azure, !azureCatalog.translatorEndpoint.isEmpty {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        if let trProbe = azureReport.translator {
+                            Badge(trProbe.ok ? "✓ \(trProbe.summary)" : "✗ \(trProbe.summary)", trProbe.ok ? .green : .red)
+                                .help(trProbe.detail)
+                        }
+                        Text(AzureEndpointHelper.host(of: azureCatalog.translatorEndpoint))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } label: {
+                    Label("Azure Translator 快译", systemImage: "character.book.closed")
+                }
+            }
         } header: {
             SectionHeader("当前生效配置", icon: "checkmark.seal")
         } footer: {
@@ -557,7 +842,7 @@ private struct ConnectionTab: View {
 
     // MARK: Actions
 
-    private func checkCLI() async {
+    private func checkCLI(autoDiscoverIfEmpty: Bool = false) async {
         cliChecking = true; defer { cliChecking = false }
         let st = await AzureResourceDiscovery.checkCLIStatus()
         cliStatus = st
@@ -567,9 +852,19 @@ private struct ConnectionTab: View {
                 selectedSubId = current.id
                 RoleSelectionStore.setSubscription(current.id)
             }
+            if autoDiscoverIfEmpty && azureCatalog.accountCount == 0 && !selectedSubId.isEmpty {
+                triggerAzureDiscovery()
+            }
         } else {
             subscriptions = []
         }
+    }
+
+    private func triggerAzureDiscovery() {
+        discoveryTask?.cancel()
+        verifyTask?.cancel()
+        verifying = false
+        discoveryTask = Task { await discoverAzureResources() }
     }
 
     private func discoverAzureResources() async {
@@ -577,15 +872,65 @@ private struct ConnectionTab: View {
         discovering = true; defer { discovering = false }
         discoveryMessage = ""
         discoveryIsError = false
+        azureReport = AzureResourceDiscovery.LiveVerificationReport()
         RoleSelectionStore.setSubscription(selectedSubId)
         do {
             let catalog = try await AzureResourceDiscovery.discover(subscriptionId: selectedSubId)
+            guard !Task.isCancelled else { return }
             azureCatalog = catalog
             azureBindings = RoleSelectionStore.applyDefaults(from: catalog, scope: .azure)
-            discoveryMessage = "发现 \(catalog.accountCount) 个资源、\(catalog.deploymentCount) 个部署（流式 \(catalog.speechStreaming.count) / 快转 \(catalog.fastTranscription.count) / 文本 \(catalog.aiText.count) / 视觉 \(catalog.aiVision.count)）"
+            let filteredPart = catalog.filteredDeployments.isEmpty ? "" : "，已过滤 \(catalog.filteredDeployments.count) 项"
+            discoveryMessage = "发现 \(catalog.accountCount) 个资源、\(catalog.deploymentCount) 个部署（流式 \(catalog.speechStreaming.count) / 快转 \(catalog.fastTranscription.count) / 文本 \(catalog.aiText.count) / 视觉 \(catalog.aiVision.count)\(filteredPart)）"
         } catch {
+            guard !Task.isCancelled else { return }
             discoveryIsError = true
             discoveryMessage = error.localizedDescription
+        }
+    }
+
+    private func triggerVerification() {
+        verifyTask?.cancel()
+        verifyTask = Task { await verifyActiveConnections() }
+    }
+
+    private func verifyActiveConnections() async {
+        let scope: RoleSelectionStore.Scope = activeMode == .key ? .gateway : .azure
+        let bindings = activeBindings
+        guard bindings.values.contains(where: \.isConfigured) else { return }
+        verifying = true; defer { verifying = false }
+        let report = await AzureResourceDiscovery.verifyAll(
+            bindings: bindings,
+            scope: scope,
+            subscription: selectedSubId,
+            gatewayKey: scope == .gateway ? WebIQ.loadKey() : nil,
+            translatorEndpoint: scope == .azure ? azureCatalog.translatorEndpoint : ""
+        )
+        guard !Task.isCancelled else { return }
+        if scope == .gateway {
+            gatewayReport = report
+        } else {
+            azureReport = report
+        }
+    }
+
+    private func resetToRecommended(scope: RoleSelectionStore.Scope) {
+        let catalog = scope == .gateway ? gatewayCatalog : azureCatalog
+        var next: [CapabilityBucket: RoleBinding] = [:]
+        for bucket in CapabilityBucket.allCases {
+            if let top = catalog.options(for: bucket).first {
+                let b = top.toBinding()
+                next[bucket] = b
+                if !isDemoPreview {
+                    RoleSelectionStore.save(b, for: bucket, scope: scope)
+                }
+            }
+        }
+        if scope == .gateway {
+            gatewayBindings = next
+            gatewayReport = AzureResourceDiscovery.LiveVerificationReport()
+        } else {
+            azureBindings = next
+            azureReport = AzureResourceDiscovery.LiveVerificationReport()
         }
     }
 
@@ -603,6 +948,7 @@ private struct ConnectionTab: View {
         if !key.isEmpty { saveGatewayKey(); return }
         guard let k = WebIQ.loadKey() else { return }
         endpoint = Connection.normalize(endpoint)
+        gatewayReport = AzureResourceDiscovery.LiveVerificationReport()
         let res = await Connection.test(endpoint: endpoint, key: k)
         gatewayTest = res
         if res.ok {
@@ -610,6 +956,88 @@ private struct ConnectionTab: View {
             gatewayCatalog = catalog
             gatewayBindings = RoleSelectionStore.applyDefaults(from: catalog, scope: .gateway)
         }
+    }
+
+    /// 仅开发版 `-settingsshotDemo YES` 截图自检用：构造全脱敏的合成目录与验证结果，用于审核浅色/深色排版，不接触真实订阅。
+    private func applyDemoPreview() {
+        let demoSub = AzureSubscription(id: "00000000-0000-0000-0000-000000000001", name: "Contoso AI Sandbox",
+                                        tenantId: "00000000-0000-0000-0000-000000000002", userName: "demo@contoso.example",
+                                        isDefault: true, state: "Enabled")
+        cliStatus = .loggedIn(current: demoSub, subscriptions: [demoSub])
+        subscriptions = [demoSub]
+        selectedSubId = demoSub.id
+        let ep1 = "https://demo-foundry-eu.cognitiveservices.azure.com"
+        let ep2 = "https://demo-speech-eu.cognitiveservices.azure.com"
+        let optSpeech = DiscoveredOption(
+            bucket: .speechStreaming,
+            displayName: "Azure Speech 实时转写（demo-speech-eu · swedencentral）",
+            detail: "SpeechServices · Universal v2 WebSocket · 免部署 · 说话人分离",
+            endpoint: ep2, model: "azure-speech-v2", modelName: "azure-speech-v2",
+            wireFormat: .speechUniversalV2, accountName: "demo-speech-eu", accountKind: "SpeechServices",
+            location: "swedencentral", priority: 28, group: "Azure Speech 原生服务（免部署）",
+            skuName: "S0", tags: ["免部署", "实时说话人分离"], supportsDiarization: true
+        )
+        let optFast = DiscoveredOption(
+            bucket: .fastTranscription,
+            displayName: "Azure Speech 快速转录 · MAI-Transcribe-2.5（demo-foundry-eu · swedencentral）",
+            detail: "AIServices · 增强模式 2025-10-15 · 说话人分离 · 自动语言",
+            endpoint: ep1, model: PostTranscript.azureModel, modelName: PostTranscript.azureModel,
+            wireFormat: .fastTranscription, accountName: "demo-foundry-eu", accountKind: "AIServices",
+            location: "swedencentral", priority: 10, group: "增强快速转录（含说话人分离）",
+            skuName: "S0", tags: ["推荐", "说话人分离"], supportsDiarization: true
+        )
+        let optText1 = DiscoveredOption(
+            bucket: .aiText, displayName: "claude-sonnet-5-5（demo-foundry-eu · swedencentral）",
+            detail: "Anthropic Messages (/anthropic/v1/messages) · GlobalStandard",
+            endpoint: ep1, model: "claude-sonnet-5-5", modelName: "claude-sonnet-5-5",
+            wireFormat: .anthropic, accountName: "demo-foundry-eu", accountKind: "AIServices",
+            location: "swedencentral", priority: 10, group: "Anthropic（Claude）", skuName: "GlobalStandard"
+        )
+        let optText2 = DiscoveredOption(
+            bucket: .aiText, displayName: "gpt-5.5（demo-foundry-eu · swedencentral）",
+            detail: "OpenAI Chat (/openai/v1/chat/completions) · GlobalStandard",
+            endpoint: ep1, model: "gpt-5.5", modelName: "gpt-5.5",
+            wireFormat: .openai, accountName: "demo-foundry-eu", accountKind: "AIServices",
+            location: "swedencentral", priority: 15, group: "OpenAI / AI Foundry", skuName: "GlobalStandard"
+        )
+        let optVision = DiscoveredOption(
+            bucket: .aiVision, displayName: "claude-sonnet-5-5（demo-foundry-eu · swedencentral）",
+            detail: "Anthropic Messages (/anthropic/v1/messages) · GlobalStandard",
+            endpoint: ep1, model: "claude-sonnet-5-5", modelName: "claude-sonnet-5-5",
+            wireFormat: .anthropic, accountName: "demo-foundry-eu", accountKind: "AIServices",
+            location: "swedencentral", priority: 10, group: "Anthropic（Claude）", skuName: "GlobalStandard"
+        )
+        azureCatalog = DiscoveryCatalog(
+            speechStreaming: [optSpeech],
+            fastTranscription: [optFast],
+            aiText: [optText1, optText2],
+            aiVision: [optVision],
+            accountCount: 3, deploymentCount: 9,
+            translatorEndpoint: ep1,
+            filteredDeployments: [
+                FilteredDeployment(deploymentName: "gpt-5.4-mini-batch", modelName: "gpt-5.4-mini", accountName: "demo-foundry-eu", reason: .batchSku, reasonDetail: "GlobalBatch 批处理 SKU 不支持实时推理"),
+                FilteredDeployment(deploymentName: "gpt-5.2-codex", modelName: "gpt-5.2-codex", accountName: "demo-foundry-eu", reason: .excludedTask, reasonDetail: "Codex 代码专用模型")
+            ],
+            skippedAccounts: [
+                SkippedAccount(name: "demo-legacy-speech", kind: "SpeechServices", location: "eastus", reason: "未开启自定义域名（Entra ID 令牌要求 customSubDomainName）")
+            ]
+        )
+        azureBindings = [
+            .speechStreaming: optSpeech.toBinding(),
+            .fastTranscription: optFast.toBinding(),
+            .aiText: optText1.toBinding(),
+            .aiVision: optVision.toBinding(),
+        ]
+        azureReport = AzureResourceDiscovery.LiveVerificationReport(
+            buckets: [
+                .speechStreaming: .init(ok: true, statusCode: 101, seconds: 0.9, summary: "0.9s", detail: "STS 令牌 + Universal v2 WebSocket 握手通过"),
+                .fastTranscription: .init(ok: true, statusCode: 200, seconds: 0.7, summary: "0.7s", detail: "增强快速转录 (2025-10-15 · 含说话人分离) 正常"),
+                .aiText: .init(ok: true, statusCode: 200, seconds: 1.1, summary: "1.1s", detail: "Anthropic Messages 推理正常"),
+                .aiVision: .init(ok: true, statusCode: 200, seconds: 1.4, summary: "1.4s", detail: "多模态视觉读图正常"),
+            ],
+            translator: .init(ok: true, statusCode: 200, seconds: 0.4, summary: "0.4s", detail: "Translator v3.0 快译连通正常")
+        )
+        discoveryMessage = "发现 3 个资源、9 个部署（流式 1 / 快转 1 / 文本 2 / 视觉 1，已过滤 2 项）"
     }
 }
 
@@ -619,6 +1047,7 @@ private struct CaptionsTab: View {
     @ObservedObject var m: SettingsModel
     var openLook: () -> Void
     var onLookChanged: () -> Void
+    var onOpenConnection: () -> Void
     @AppStorage("liveCaptions") private var captionsOn = false
     @AppStorage("echoCancel") private var echoCancel = true
     @AppStorage("captionDelay") private var delay = "low"
@@ -633,6 +1062,16 @@ private struct CaptionsTab: View {
     @AppStorage("screenModel") private var screenModel = ScreenReader.defaultModel
     @AppStorage("screenAuto") private var screenAuto = true
     @AppStorage("companionRecapModel") private var recapModel = CompanionSettings.defaultRecapModel
+
+    private var activeScope: RoleSelectionStore.Scope {
+        Connection.current().usesKey ? .gateway : .azure
+    }
+    private var boundTextModel: RoleBinding? {
+        RoleSelectionStore.load(.aiText, scope: activeScope)
+    }
+    private var boundVisionModel: RoleBinding? {
+        RoleSelectionStore.load(.aiVision, scope: activeScope)
+    }
 
     static let engines: [(id: String, name: String, badges: [(String, Color)], note: String)] = [
         ("mai", "MAI-Transcribe-2-Streaming", [("推荐", .accentColor), ("流式", .cyan)],
@@ -717,27 +1156,53 @@ private struct CaptionsTab: View {
                             .frame(maxWidth: 260)
                     }
                 }
-                Picker("会中总结模型（兜底选项）", selection: $recapModel) {
-                    ForEach(CompanionSettings.recapModels, id: \.id) { Text($0.name).tag($0.id) }
+                if let bound = boundTextModel, bound.isConfigured {
+                    LabeledContent("会中总结模型") {
+                        HStack(spacing: 8) {
+                            Badge("连接页生效", .green)
+                            Text(bound.model)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(1)
+                            Button("去切换") { onOpenConnection() }
+                                .controlSize(.small)
+                        }
+                    }
+                } else {
+                    Picker("会中总结模型（兜底选项）", selection: $recapModel) {
+                        ForEach(CompanionSettings.recapModels, id: \.id) { Text($0.name).tag($0.id) }
+                    }
                 }
                 Toggle("别人提问时自动起草建议回答（结合会议与联网）", isOn: $autoAnswer)
             } header: {
                 SectionHeader("会中助手与点名提醒", icon: "bell.badge")
             } footer: {
-                Text("优先使用你在「连接」页「AI 文本与推理」桶中选定的模型。联网搜索优先使用网关 /v1/search，未配置网关时使用 Azure Responses 联网。随时按 ⌃⌥W 打开会中助手。")
+                Text("优先使用你在「连接与模型」页「AI 文本与推理」桶中选定的模型。联网搜索优先使用网关 /v1/search，未配置网关时使用 Azure Responses 联网。随时按 ⌃⌥W 打开会中助手。")
                     .settingsFootnote()
             }
 
             Section {
                 Toggle("录会议软件时自动跟踪共享屏幕窗口", isOn: $screenAuto)
-                Picker("看图模型（兜底选项）", selection: $screenModel) {
-                    ForEach(ScreenReader.models, id: \.id) { Text($0.name).tag($0.id) }
-                    Text("仅截图与本机 OCR，不调模型").tag("")
+                if let bound = boundVisionModel, bound.isConfigured {
+                    LabeledContent("看图模型") {
+                        HStack(spacing: 8) {
+                            Badge("连接页生效", .green)
+                            Text(bound.model)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(1)
+                            Button("去切换") { onOpenConnection() }
+                                .controlSize(.small)
+                        }
+                    }
+                } else {
+                    Picker("看图模型（兜底选项）", selection: $screenModel) {
+                        ForEach(ScreenReader.models, id: \.id) { Text($0.name).tag($0.id) }
+                        Text("仅截图与本机 OCR，不调模型").tag("")
+                    }
                 }
             } header: {
                 SectionHeader("看共享屏幕", icon: "rectangle.on.rectangle")
             } footer: {
-                Text("优先使用你在「连接」页「AI 视觉（看屏幕）」桶中选定的模型。画面停住约 2 秒自动记为一页，翻页时结合同期字幕总结，截图与 pages.json 仅保存在本机录音目录。")
+                Text("优先使用你在「连接与模型」页「AI 视觉（看屏幕）」桶中选定的模型。画面停住约 2 秒自动记为一页，翻页时结合同期字幕总结，截图与 pages.json 仅保存在本机录音目录。")
                     .settingsFootnote()
             }
         }
@@ -749,6 +1214,7 @@ private struct CaptionsTab: View {
 
 private struct TranslateTab: View {
     var onTranslationChanged: () -> Void
+    var onOpenConnection: () -> Void
     @AppStorage("captionTranslate") private var translate = "off"
     @AppStorage("captionTranslateEngine") private var trEngine = "llm"
     @AppStorage("captionTranslatePartial") private var trPartial = true
@@ -757,8 +1223,17 @@ private struct TranslateTab: View {
     @State private var sample = "下周三前我们把产品发布方案和预算再确认一下，有问题随时在群里同步。"
     @State private var probing = false
     @State private var probe: CaptionTranslator.ProbeResult?
+    @State private var showFallbackModels = false
 
-    private var model: TranslationSettings.LLMModel? { TranslationSettings.llmModels.first { $0.id == llmModel } }
+    private var boundTextModel: RoleBinding? {
+        let scope: RoleSelectionStore.Scope = Connection.current().usesKey ? .gateway : .azure
+        return RoleSelectionStore.load(.aiText, scope: scope)
+    }
+
+    private var model: TranslationSettings.LLMModel? {
+        let activeId = boundTextModel?.model ?? llmModel
+        return TranslationSettings.llmModels.first { $0.id == activeId }
+    }
 
     var body: some View {
         Form {
@@ -795,13 +1270,37 @@ private struct TranslateTab: View {
 
             if trEngine == "llm" {
                 Section {
-                    ForEach(TranslationSettings.llmModels, id: \.id) { mm in
-                        ChoiceRow(selected: llmModel == mm.id, title: mm.name, note: mm.note,
-                                  action: { llmModel = mm.id; onTranslationChanged() }) {
-                            Text(String(format: "约 %.1f 秒", mm.seconds))
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(mm.seconds > llmTimeout ? Color.orange : Color.secondary)
+                    if let bound = boundTextModel, bound.isConfigured {
+                        LabeledContent("当前精译模型") {
+                            HStack(spacing: 8) {
+                                Badge("连接页生效", .green)
+                                Text(bound.model)
+                                    .font(.callout.weight(.medium))
+                                    .lineLimit(1)
+                                Button("去连接页切换") { onOpenConnection() }
+                                    .controlSize(.small)
+                            }
+                        }
+                        DisclosureGroup("兜底模型列表（仅连接页未选定模型时生效）", isExpanded: $showFallbackModels) {
+                            ForEach(TranslationSettings.llmModels, id: \.id) { mm in
+                                ChoiceRow(selected: llmModel == mm.id, title: mm.name, note: mm.note,
+                                          action: { llmModel = mm.id; onTranslationChanged() }) {
+                                    Text(String(format: "约 %.1f 秒", mm.seconds))
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(mm.seconds > llmTimeout ? Color.orange : Color.secondary)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(TranslationSettings.llmModels, id: \.id) { mm in
+                            ChoiceRow(selected: llmModel == mm.id, title: mm.name, note: mm.note,
+                                      action: { llmModel = mm.id; onTranslationChanged() }) {
+                                Text(String(format: "约 %.1f 秒", mm.seconds))
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(mm.seconds > llmTimeout ? Color.orange : Color.secondary)
+                            }
                         }
                     }
                     LabeledContent("精译最大等待") {
@@ -911,7 +1410,7 @@ private struct GeneralTab: View {
         Form {
             if flavor.isDev {
                 Section {
-                    Label("开发版隔离模式：录音存到 ~/Documents/AIMeet-dev，默认关闭自动录音且不注册登录项。",
+                    Label("开发版隔离模式：录音存到 ~/Documents/TapeMeet-dev，默认关闭自动录音且不注册登录项。",
                           systemImage: "hammer.fill")
                         .font(.callout)
                         .foregroundStyle(.orange)
@@ -957,12 +1456,12 @@ private struct GeneralTab: View {
             } header: {
                 SectionHeader("会中助手与窗口分屏", icon: "rectangle.split.2x1")
             } footer: {
-                Text("AIMeet 会按显示器记住你摆好的窗口位置；自动两栏移动会议窗口需要 macOS 辅助功能权限，未授权时仍可正常定位助手窗口。")
+                Text("TapeMeet 会按显示器记住你摆好的窗口位置；自动两栏移动会议窗口需要 macOS 辅助功能权限，未授权时仍可正常定位助手窗口。")
                     .settingsFootnote()
             }
 
             Section {
-                Toggle("登录 macOS 时自动启动 AIMeet", isOn: Binding(get: { login }, set: { v in
+                Toggle("登录 macOS 时自动启动 TapeMeet", isOn: Binding(get: { login }, set: { v in
                     do {
                         if v { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
                         loginError = ""
@@ -1050,7 +1549,7 @@ private struct AboutTab: View {
                     Text(flavor.displayName)
                         .font(.title.weight(.bold))
                     HStack(spacing: 8) {
-                        Badge(versionText, BrandPalette.primary)
+                        Badge(versionText, BrandPalette.adaptiveAccent)
                         Badge(flavor.isDev ? "Dev Build" : "Public Release", flavor.isDev ? .orange : .green)
                     }
                     Text("本地优先、跨平台的会议录音、实时双语字幕、共享屏幕解读与 AI 会议纪要助手")
@@ -1156,7 +1655,7 @@ struct SettingsView: View {
             case .captions: return "实时字幕"
             case .translate: return "双语翻译"
             case .general: return "通用与录音"
-            case .about: return "关于 AIMeet"
+            case .about: return "关于 TapeMeet"
             }
         }
         var subtitle: String {
@@ -1179,7 +1678,7 @@ struct SettingsView: View {
         }
         var tint: Color {
             switch self {
-            case .connection: return BrandPalette.primary
+            case .connection: return BrandPalette.adaptiveAccent
             case .captions: return Color(red: 0.04, green: 0.65, blue: 0.85)
             case .translate: return Color(red: 0.48, green: 0.36, blue: 0.92)
             case .general: return Color(red: 0.42, green: 0.46, blue: 0.53)
@@ -1329,9 +1828,11 @@ struct SettingsView: View {
                 case .connection:
                     ConnectionTab()
                 case .captions:
-                    CaptionsTab(m: m, openLook: openLook, onLookChanged: onLookChanged)
+                    CaptionsTab(m: m, openLook: openLook, onLookChanged: onLookChanged,
+                                onOpenConnection: { m.tab = .connection })
                 case .translate:
-                    TranslateTab(onTranslationChanged: onTranslationChanged)
+                    TranslateTab(onTranslationChanged: onTranslationChanged,
+                                 onOpenConnection: { m.tab = .connection })
                 case .general:
                     GeneralTab(onAutoChanged: onAutoChanged, onRecordingsDirChanged: onRecordingsDirChanged)
                 case .about:

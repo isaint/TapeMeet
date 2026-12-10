@@ -304,6 +304,104 @@ final class AzureResourceDiscoveryTests: XCTestCase {
         let catalog = try await AzureResourceDiscovery.discover(subscriptionId: demoSub1, armToken: "tok", fetcher: fetcher)
         XCTAssertEqual(catalog.accountCount, 2)
         XCTAssertEqual(catalog.aiText.map(\.model), ["gpt-4o"])
+        XCTAssertEqual(catalog.rbacWarnings.count, 1)
+        XCTAssertTrue(catalog.rbacWarnings[0].contains("HTTP 403"))
+    }
+
+    // MARK: Shared Parity Fixture (macOS + Windows)
+
+    func testSharedParityFixtureFilteringAndSpeechTaxonomy() async throws {
+        // Locate tests/fixtures/azure_discovery_parity.json relative to this test file
+        let thisFile = URL(fileURLWithPath: #filePath)
+        let repoRoot = thisFile
+            .deletingLastPathComponent() // RecorderCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // recorder
+            .deletingLastPathComponent() // apps
+            .deletingLastPathComponent() // repo root
+        let fixtureURL = repoRoot.appendingPathComponent("tests/fixtures/azure_discovery_parity.json")
+        let raw = try Data(contentsOf: fixtureURL)
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        let subId = try XCTUnwrap(fixture["subscriptionId"] as? String)
+        let accountsData = try JSONSerialization.data(withJSONObject: fixture["accounts"] as Any)
+        let deploymentsMap = try XCTUnwrap(fixture["deployments"] as? [String: Any])
+        var depPayloads: [String: Data] = [:]
+        for (accName, payload) in deploymentsMap {
+            depPayloads[accName] = try JSONSerialization.data(withJSONObject: payload)
+        }
+        let expected = try XCTUnwrap(fixture["expected"] as? [String: Any])
+
+        let fetcher: AzureResourceDiscovery.HTTPFetcher = { req in
+            let url = req.url?.absoluteString ?? ""
+            if url.contains("/providers/Microsoft.CognitiveServices/accounts?") {
+                return (accountsData, 200)
+            }
+            for (accName, body) in depPayloads where url.contains("/accounts/\(accName)/deployments") {
+                return (body, 200)
+            }
+            return (Data("{\"value\":[]}".utf8), 200)
+        }
+
+        let catalog = try await AzureResourceDiscovery.discover(subscriptionId: subId, armToken: "parity-token", fetcher: fetcher)
+
+        // 1. Account eligibility & Translator auto-discovery
+        XCTAssertEqual(catalog.translatorEndpoint, expected["translatorEndpoint"] as? String)
+        XCTAssertEqual(catalog.skippedAccounts.map(\.name), expected["skippedAccountNames"] as? [String])
+
+        // 2. Speech Streaming taxonomy (no false native Speech for nospeech/nosubdomain, and no gpt-realtime-mini)
+        let absentAccounts = Set(expected["speechStreamingAbsentAccounts"] as? [String] ?? [])
+        for opt in catalog.speechStreaming where opt.wireFormat == .speechUniversalV2 {
+            XCTAssertFalse(absentAccounts.contains(opt.accountName), "Account \(opt.accountName) should not offer native speechUniversalV2")
+        }
+        XCTAssertFalse(catalog.speechStreaming.contains { $0.accountName == "demo-speech-nosubdomain" })
+        XCTAssertFalse(catalog.speechStreaming.contains { $0.model == "gpt-realtime-mini" }, "Conversational realtime must be filtered")
+        XCTAssertEqual(catalog.speechStreaming.first?.model, "mai-transcribe-2-streaming")
+        XCTAssertEqual(catalog.speechStreaming.first?.wireFormat, .maiRealtime)
+        XCTAssertTrue(catalog.speechStreaming.contains { $0.model == "gpt-realtime-whisper" && $0.wireFormat == .openaiRealtime })
+        XCTAssertTrue(catalog.speechStreaming.contains { $0.wireFormat == .speechUniversalV2 && $0.accountName == "demo-foundry-speech" })
+        XCTAssertTrue(catalog.speechStreaming.contains { $0.wireFormat == .speechUniversalV2 && $0.accountName == "demo-speech-std" })
+
+        // 3. Fast Transcription taxonomy (enhanced 2025-10-15 vs standard 2024-11-15 vs diarized vs whisper no-diarize)
+        XCTAssertTrue(catalog.fastTranscription.contains {
+            $0.accountName == "demo-foundry-speech" && $0.wireFormat == .fastTranscription && $0.supportsDiarization == true
+        })
+        XCTAssertTrue(catalog.fastTranscription.contains {
+            $0.accountName == "demo-speech-std" && $0.wireFormat == .fastTranscriptionStandard && $0.supportsDiarization == true
+        })
+        XCTAssertFalse(catalog.fastTranscription.contains { $0.accountName == "demo-foundry-nospeech" && $0.wireFormat == .fastTranscription })
+        XCTAssertTrue(catalog.fastTranscription.contains {
+            $0.model == "gpt-4o-transcribe-diarize" && $0.wireFormat == .openaiAudio && $0.supportsDiarization == true
+        })
+        XCTAssertTrue(catalog.fastTranscription.contains {
+            $0.model == "whisper-legacy" && $0.wireFormat == .openaiAudio && $0.supportsDiarization == false
+        })
+
+        // 4. AI Text & Vision filtering + custom Anthropic alias + privateOnly deprioritization
+        let expectedText = Set(expected["aiTextModels"] as? [String] ?? [])
+        XCTAssertEqual(Set(catalog.aiText.map(\.model)), expectedText)
+        let expectedVision = Set(expected["aiVisionModels"] as? [String] ?? [])
+        XCTAssertEqual(Set(catalog.aiVision.map(\.model)), expectedVision)
+
+        let customClaude = try XCTUnwrap(catalog.aiText.first { $0.model == "my-prod-writer" })
+        XCTAssertEqual(customClaude.wireFormat, .anthropic)
+        XCTAssertEqual(customClaude.modelName, "claude-sonnet-5-5")
+
+        // Verify custom Anthropic alias routes to /anthropic/v1/messages via persisted RoleBinding
+        let d = freshDefaults()
+        RoleSelectionStore.save(customClaude.toBinding(), for: .aiText, scope: .azure, d)
+        XCTAssertEqual(TranslationSettings.api(for: "my-prod-writer", defaults: d), "anthropic")
+        XCTAssertEqual(CaptionTranslator.llmURL(model: "my-prod-writer", endpoint: customClaude.endpoint, wireFormat: customClaude.wireFormat)?.absoluteString,
+                       "https://demo-foundry-speech.cognitiveservices.azure.com/anthropic/v1/messages")
+
+        // Private-only OpenAI account is tagged & ranked below public deployments
+        let privateGpt = try XCTUnwrap(catalog.aiText.first { $0.model == "gpt-5.5" })
+        XCTAssertTrue(privateGpt.privateOnly)
+        XCTAssertGreaterThan(privateGpt.priority, 100)
+
+        // 5. Filtered deployment audit trail matches exact reasons
+        let expectedFiltered = try XCTUnwrap(expected["filteredDeployments"] as? [String: String])
+        let actualFiltered = Dictionary(uniqueKeysWithValues: catalog.filteredDeployments.map { ($0.deploymentName, $0.reason.rawValue) })
+        XCTAssertEqual(actualFiltered, expectedFiltered)
     }
 
     // MARK: Gateway /v1/models Classification
@@ -447,5 +545,89 @@ final class AzureResourceDiscoveryTests: XCTestCase {
               + "aiVision=\(catalog.aiVision.count)")
         XCTAssertGreaterThan(subs.count, 0)
         XCTAssertGreaterThan(catalog.accountCount, 0)
+    }
+
+    func testLiveProbeHelpersAndEffortRules() {
+        // 1. tinySilentWAV produces valid 44-byte RIFF/WAVE header + 8000 bytes 16kHz mono PCM
+        let wav = AzureResourceDiscovery.tinySilentWAV()
+        XCTAssertEqual(wav.count, 8044)
+        XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: wav.subdata(in: 8 ..< 12), encoding: .ascii), "WAVE")
+
+        // 2. tinyProbePNGBase64 decodes to a valid PNG signature
+        let png = Data(base64Encoded: AzureResourceDiscovery.tinyProbePNGBase64)
+        XCTAssertNotNil(png)
+        XCTAssertEqual(Array(png!.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+        // 3. Structured HTTP error parsing
+        let unknownModelErr = Data(#"{"error":{"code":"unknown_model","message":"Unknown model"}}"#.utf8)
+        let parsed400 = AzureResourceDiscovery.parseHTTPError(status: 400, data: unknownModelErr)
+        XCTAssertEqual(parsed400.short, "400 unknown_model")
+        XCTAssertTrue(parsed400.detail.contains("unknown_model"))
+
+        let parsed403 = AzureResourceDiscovery.parseHTTPError(status: 403, data: Data(#"{"error":{"message":"Forbidden"}}"#.utf8))
+        XCTAssertEqual(parsed403.short, "403 缺少权限")
+        XCTAssertTrue(parsed403.detail.contains("Cognitive Services User"))
+
+        let parsed429 = AzureResourceDiscovery.parseHTTPError(status: 429, data: Data())
+        XCTAssertEqual(parsed429.short, "429 限流")
+
+        // 4. Reasoning effort rules (gpt-6.2* must use "low", never "none")
+        XCTAssertEqual(TranslationSettings.effort(for: "gpt-6.2-astra"), "low")
+        XCTAssertEqual(TranslationSettings.effort(for: "gpt-6.2-sol"), "low")
+        XCTAssertEqual(TranslationSettings.effort(for: "gpt-5.5"), "none")
+        XCTAssertEqual(TranslationSettings.effort(for: "gpt-6-luna-dz"), "none")
+        XCTAssertEqual(TranslationSettings.effort(for: "claude-sonnet-5-5"), "between_tools")
+        XCTAssertNil(TranslationSettings.effort(for: "kimi-k2.6"))
+
+        // 5. LiveVerificationReport counters
+        let report = AzureResourceDiscovery.LiveVerificationReport(
+            buckets: [
+                .speechStreaming: .init(ok: true, statusCode: 101, seconds: 0.9, summary: "0.9s", detail: "ok"),
+                .fastTranscription: .init(ok: true, statusCode: 200, seconds: 0.7, summary: "0.7s", detail: "ok"),
+                .aiText: .init(ok: false, statusCode: 400, seconds: 0.5, summary: "400 unknown_model", detail: "bad"),
+                .aiVision: .init(ok: true, statusCode: 200, seconds: 1.2, summary: "1.2s", detail: "ok"),
+            ]
+        )
+        XCTAssertEqual(report.passedCount, 3)
+        XCTAssertEqual(report.failedCount, 1)
+        XCTAssertEqual(report.totalCount, 4)
+    }
+
+    /// 真实端到端 4 能力桶 + Translator 实测（仅当设置 AIME_LIVE_AZ_SMOKE=1 时执行；只输出状态码与耗时，不打印账号/订阅/资源名）。
+    func testLiveAzureCLIVerifyAllSmoke() async throws {
+        guard ProcessInfo.processInfo.environment["AIME_LIVE_AZ_SMOKE"] == "1" else {
+            throw XCTSkip("仅在 AIME_LIVE_AZ_SMOKE=1 时执行真实端到端连接验证")
+        }
+        let status = await AzureResourceDiscovery.checkCLIStatus()
+        guard case .loggedIn(let current, _) = status else {
+            return XCTFail("Azure CLI 未登录或不可用")
+        }
+        let catalog = try await AzureResourceDiscovery.discover(subscriptionId: current.id)
+        var bindings: [CapabilityBucket: RoleBinding] = [:]
+        for bucket in CapabilityBucket.allCases {
+            if let top = catalog.options(for: bucket).first {
+                bindings[bucket] = top.toBinding()
+            }
+        }
+        let report = await AzureResourceDiscovery.verifyAll(
+            bindings: bindings,
+            scope: .azure,
+            subscription: current.id,
+            translatorEndpoint: catalog.translatorEndpoint
+        )
+        for bucket in CapabilityBucket.allCases {
+            if let r = report.buckets[bucket] {
+                print("LIVE_VERIFY bucket=\(bucket.rawValue) ok=\(r.ok) status=\(r.statusCode ?? -1) summary=\(r.summary)")
+            }
+        }
+        if let tr = report.translator {
+            print("LIVE_VERIFY bucket=translator ok=\(tr.ok) status=\(tr.statusCode ?? -1) summary=\(tr.summary)")
+        }
+        XCTAssertGreaterThan(report.totalCount, 0)
+        XCTAssertEqual(report.failedCount, 0, "所有推荐能力桶均应实测通过")
+        if let tr = report.translator {
+            XCTAssertTrue(tr.ok, "自动发现的 Translator 端点应实测通过")
+        }
     }
 }

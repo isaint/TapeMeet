@@ -235,6 +235,36 @@ public enum PostTranscript {
         }
     }
 
+    /// Azure Speech 快速转录标准模式（`api-version=2024-11-15`，不含 enhancedMode.model，兼容未开通 2025-10-15 / MAI-Transcribe-2.5 的区域）。
+    public static func azureStandard(_ o: AzureOptions, phrases: [String] = [], timeout: Double = 120,
+                                     token: (@Sendable () async throws -> String)? = nil) -> Transcribe {
+        let session = session(timeout)
+        let sub = o.subscription
+        let token = token ?? { try await AzureCLIToken.shared.token(subscription: sub) }
+        var d: [String: Any] = ["locales": [o.locale ?? "zh-CN"]]
+        if o.diarize { d["diarization"] = ["enabled": true] }
+        let ps = Array(phrases.prefix(MeetingGlossary.limit))
+        if !ps.isEmpty { d["phraseList"] = ["phrases": ps] }
+        let defData = (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])) ?? Data()
+        let def = String(decoding: defData, as: UTF8.self)
+        return { file in
+            guard let url = URL(string: "https://\(o.host)/speechtotext/transcriptions:transcribe?api-version=2024-11-15") else {
+                throw Unavailable(errorDescription: "Azure Fast Transcription Standard: bad host")
+            }
+            let t: String
+            do { t = try await token() } catch { throw Unavailable(errorDescription: "Azure 令牌：\(error.localizedDescription)") }
+            var req = try multipart(url: url, fields: [("definition", def)], audio: file)
+            req.setValue("Bearer " + t, forHTTPHeaderField: "Authorization")
+            let (data, resp) = try await session.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            switch code {
+            case 200: return heard(data, model: "azure-speech-fast")
+            case 400, 401, 403, 404: throw Unavailable(errorDescription: "Azure Fast Transcription Standard HTTP \(code)")
+            default: throw CaptionError.connect("Azure Fast Transcription Standard HTTP \(code)")
+            }
+        }
+    }
+
     /// 先用 primary；失败这一段改用 fallback。primary 报 Unavailable 后这场会不再试它。
     public static func preferring(_ primary: @escaping Transcribe, fallback: Transcribe?) -> Transcribe {
         let off = Flag()
@@ -285,6 +315,9 @@ public enum PostTranscript {
                     }
                     return preferring(azAudio, fallback: gw)
                 }
+            }
+            if role.wireFormat == .fastTranscriptionStandard, let o, !o.host.isEmpty {
+                return preferring(azureStandard(o, phrases: phrases), fallback: gw)
             }
         }
         guard let o, !o.host.isEmpty else { return gw }

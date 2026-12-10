@@ -3,15 +3,15 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>AIMeet</string>
+	<string>TapeMeet</string>
 	<key>CFBundleExecutable</key>
-	<string>AIMeet</string>
+	<string>TapeMeet</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.aimeet.app</string>
+	<string>com.tapemeet.app</string>
 	<key>CFBundleName</key>
-	<string>AIMeet</string>
+	<string>TapeMeet</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -28,14 +28,14 @@
 		<true/>
 	</dict>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>AIMeet 录制会议软件（Teams、腾讯会议、飞书等）播放的声音，只保存在本机。</string>
+	<string>TapeMeet 录制会议软件（Teams、腾讯会议、飞书等）播放的声音，只保存在本机。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>AIMeet 读取日历里正在进行的会议标题用于录音命名（只读，不修改日历）。</string>
+	<string>TapeMeet 读取日历里正在进行的会议标题用于录音命名（只读，不修改日历）。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>AIMeet 录制会议里你的声音（麦克风），只保存在本机。</string>
+	<string>TapeMeet 录制会议里你的声音（麦克风），只保存在本机。</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>AIMeet 在你点击「看共享屏幕」并选中会议窗口后，定时识别共享内容并整理进会议记录；截图仅保存在本机。</string>
+	<string>TapeMeet 在你点击「看共享屏幕」并选中会议窗口后，定时识别共享内容并整理进会议记录；截图仅保存在本机。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>AIMeet 在本机把会议声音转成实时字幕，不上传。</string>
+	<string>TapeMeet 在本机把会议声音转成实时字幕，不上传。</string>
 </dict>
 </plist>

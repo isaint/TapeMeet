@@ -56,15 +56,20 @@ public struct TranslationSettings: Sendable, Equatable {
 
     public static func llmModel(_ id: String) -> LLMModel? { llmModels.first { $0.id == id } }
 
-    /// 走哪个接口：表里的看表；不在表里的含 claude 走 anthropic，其它走 openai。
-    public static func api(for model: String) -> String {
-        llmModel(model)?.api ?? (model.lowercased().contains("claude") ? "anthropic" : "openai")
+    /// 走哪个接口：优先按显式 wireFormat / RoleSelectionStore 绑定；再查内置表；最后兜底按模型名含 claude 判定。
+    public static func api(for model: String, wireFormat: WireFormat? = nil, defaults d: UserDefaults = .standard) -> String {
+        if let wf = wireFormat ?? RoleSelectionStore.wireFormat(forModel: model, d) {
+            return wf == .anthropic ? "anthropic" : "openai"
+        }
+        return llmModel(model)?.api ?? (model.lowercased().contains("claude") ? "anthropic" : "openai")
     }
 
-    /// openai：要不要带 reasoning_effort；anthropic：thinking.type。不在表里的：gpt-5.x / gpt-6 带 none，claude 不带，其它不带。
+    /// openai：要不要带 reasoning_effort；anthropic：thinking.type。
+    /// gpt-6.2* 不支持 "none"（Azure 返回 HTTP 400），统一用 "low"；gpt-5* / gpt-6-* 用 "none"；claude 及其他不带。
     public static func effort(for model: String) -> String? {
         if let m = llmModel(model) { return m.effort }
         let low = model.lowercased()
+        if low.hasPrefix("gpt-6.2") { return "low" }
         return low.hasPrefix("gpt-5") || low.hasPrefix("gpt-6-") ? "none" : nil
     }
 
@@ -77,6 +82,7 @@ public struct TranslationSettings: Sendable, Equatable {
         let speechRole = RoleSelectionStore.load(.speechStreaming, scope: .azure, d)
         let fastRole = RoleSelectionStore.load(.fastTranscription, scope: .azure, d)
         let translatorEndpoint = d.string(forKey: "captionTranslateEndpoint").flatMap { $0.isEmpty ? nil : $0 }
+            ?? RoleSelectionStore.translatorEndpoint(d)
             ?? speechRole?.endpoint
             ?? fastRole?.endpoint
             ?? Personal.speechHost
@@ -344,11 +350,11 @@ public actor CaptionTranslator {
     static func effortFor(_ model: String) -> String? { TranslationSettings.effort(for: model) }
 
     /// 请求地址。Anthropic → `<resource>/anthropic/v1/messages`；OpenAI → `<resource>/openai/v1/chat/completions`。
-    public static func llmURL(model: String, endpoint: String) -> URL? {
+    public static func llmURL(model: String, endpoint: String, wireFormat: WireFormat? = nil) -> URL? {
         let hostOverride = TranslationSettings.llmModel(model)?.host.flatMap { $0.isEmpty ? nil : $0 }
         let resource = AzureEndpointHelper.resourceBase(hostOverride ?? endpoint)
         guard !resource.isEmpty else { return nil }
-        if TranslationSettings.api(for: model) == "anthropic" { return URL(string: resource + "/anthropic/v1/messages") }
+        if TranslationSettings.api(for: model, wireFormat: wireFormat) == "anthropic" { return URL(string: resource + "/anthropic/v1/messages") }
         return URL(string: resource + "/openai/v1/chat/completions")
     }
 
@@ -361,7 +367,7 @@ public actor CaptionTranslator {
             if let e = effort { b["thinking"] = ["type": e] }                     // 不思考：快
             return b
         }
-        var b: [String: Any] = ["model": model, "max_completion_tokens": 300,
+        var b: [String: Any] = ["model": model, "max_completion_tokens": 800,
                                 "messages": [["role": "system", "content": system], ["role": "user", "content": user]]]
         if let e = effort { b["reasoning_effort"] = e }
         return b

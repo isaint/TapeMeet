@@ -354,5 +354,74 @@ class ConnectionRouteTests(unittest.TestCase):
         self.assertEqual(status, 409)
 
 
+class SharedParityFixtureTests(unittest.TestCase):
+    def test_shared_parity_fixture_matches_macos_rules(self) -> None:
+        fixture_path = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "azure_discovery_parity.json"
+        fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        sub_id = fixture["subscriptionId"]
+        expected = fixture["expected"]
+
+        def fetcher(url: str, token: str):
+            if "/providers/Microsoft.CognitiveServices/accounts?" in url:
+                return 200, fixture["accounts"]
+            for acc_name, body in fixture["deployments"].items():
+                if f"/accounts/{acc_name}/deployments" in url:
+                    return 200, body
+            return 200, {"value": []}
+
+        cat = ad.discover_azure(sub_id, runner=fake_runner(), fetcher=fetcher)
+
+        # 1. Account eligibility & Translator auto-discovery
+        self.assertEqual(cat["translatorEndpoint"], expected["translatorEndpoint"])
+        self.assertEqual([a["name"] for a in cat["skippedAccounts"]], expected["skippedAccountNames"])
+
+        # 2. Speech Streaming taxonomy (no false native Speech for nospeech/nosubdomain, and no gpt-realtime-mini)
+        absent = set(expected["speechStreamingAbsentAccounts"])
+        for opt in cat["speechStreaming"]:
+            if opt["wireFormat"] == "speechUniversalV2":
+                self.assertNotIn(opt["accountName"], absent)
+        self.assertFalse(any(o["accountName"] == "demo-speech-nosubdomain" for o in cat["speechStreaming"]))
+        self.assertFalse(any(o["model"] == "gpt-realtime-mini" for o in cat["speechStreaming"]))
+        self.assertTrue(any(o["model"] == "mai-transcribe-2-streaming" and o["wireFormat"] == "maiRealtime"
+                            for o in cat["speechStreaming"]))
+        self.assertTrue(any(o["model"] == "gpt-realtime-whisper" and o["wireFormat"] == "openaiRealtime"
+                            for o in cat["speechStreaming"]))
+        self.assertTrue(any(o["wireFormat"] == "speechUniversalV2" and o["accountName"] == "demo-foundry-speech"
+                            for o in cat["speechStreaming"]))
+        self.assertTrue(any(o["wireFormat"] == "speechUniversalV2" and o["accountName"] == "demo-speech-std"
+                            for o in cat["speechStreaming"]))
+
+        # 3. Fast Transcription taxonomy + standard 2024-11-15 selection_update
+        self.assertTrue(any(o["accountName"] == "demo-foundry-speech" and o["wireFormat"] == "fastTranscription"
+                            and o["supportsDiarization"] is True for o in cat["fastTranscription"]))
+        std_opt = next(o for o in cat["fastTranscription"]
+                       if o["accountName"] == "demo-speech-std" and o["wireFormat"] == "fastTranscriptionStandard")
+        self.assertTrue(std_opt["supportsDiarization"])
+        std_update, _ = ad.selection_update("azure", {"fastTranscription": std_opt})
+        self.assertEqual(std_update["azure_speech"]["api_version"], "2024-11-15")
+        self.assertFalse(any(o["accountName"] == "demo-foundry-nospeech" and o["wireFormat"] == "fastTranscription"
+                             for o in cat["fastTranscription"]))
+        self.assertTrue(any(o["model"] == "gpt-4o-transcribe-diarize" and o["supportsDiarization"] is True
+                            for o in cat["fastTranscription"]))
+        self.assertTrue(any(o["model"] == "whisper-legacy" and o["supportsDiarization"] is False
+                            for o in cat["fastTranscription"]))
+
+        # 4. AI Text & Vision + custom Anthropic alias + privateOnly deprioritization
+        self.assertEqual({o["model"] for o in cat["aiText"]}, set(expected["aiTextModels"]))
+        self.assertEqual({o["model"] for o in cat["aiVision"]}, set(expected["aiVisionModels"]))
+
+        custom_claude = next(o for o in cat["aiText"] if o["model"] == "my-prod-writer")
+        self.assertEqual(custom_claude["wireFormat"], "anthropic")
+        self.assertEqual(custom_claude["modelName"], "claude-sonnet-5-5")
+
+        priv_gpt = next(o for o in cat["aiText"] if o["model"] == "gpt-5.5")
+        self.assertTrue(priv_gpt["privateOnly"])
+        self.assertGreater(priv_gpt["priority"], 100)
+
+        # 5. Filtered deployment audit trail matches exact reasons
+        actual_filtered = {f["deploymentName"]: f["reason"] for f in cat["filteredDeployments"]}
+        self.assertEqual(actual_filtered, expected["filteredDeployments"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,7 +24,7 @@ dotnet test apps/windows/src/AIMeetings.Win.sln -c Release
 
 ### 2.2 隐私与零泄漏扫描
 `apps/recorder/package.sh` 在生成 `.dmg` 前自动执行：
-- 检查二进制与资源包中是否包含本机钥匙串里的任何 Key 片段（`aimeet.recorder.gateway` / 历史服务名）。
+- 检查二进制与资源包中是否包含本机钥匙串里的任何 Key 片段（`tapemeet.recorder.gateway` / 历史服务名）。
 - 检查二进制中是否残留未剥离的私域模块字符串（`voice_live` 等，可通过 `AIME_LEAK_PATTERNS` 扩展）。
 - 检查 `Info.plist` 权限说明是否最小化（不包含蓝牙 / 本地网络等未使用的权限声明）。
 - 验证代码签名完整性（`codesign --verify --strict`）。
@@ -36,8 +36,8 @@ dotnet test apps/windows/src/AIMeetings.Win.sln -c Release
 cd apps/recorder
 ./package.sh
 # 产物：
-#   apps/recorder/dist/AIMeet-<版本>.dmg
-#   apps/recorder/dist/AIMeet-<版本>.dmg.sha256
+#   apps/recorder/dist/TapeMeet-<版本>.dmg
+#   apps/recorder/dist/TapeMeet-<版本>.dmg.sha256
 ```
 
 ### Developer ID 正式签名与 Apple Notarization 公证
@@ -51,7 +51,7 @@ NOTARY_PROFILE="your-notary-profile" \
 验证校验和：
 ```bash
 cd apps/recorder/dist
-shasum -a 256 -c AIMeet-<版本>.dmg.sha256
+shasum -a 256 -c TapeMeet-<版本>.dmg.sha256
 ```
 
 ## 4. Windows 打包
@@ -63,6 +63,6 @@ powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps
 
 ## 5. 数据目录与隔离说明
 
-- macOS 正式版：`com.aimeet.app`，录音与总结默认保存在 `~/Documents/AIMeet`，Keychain 服务名 `aimeet.recorder.gateway`。
-- macOS 开发版：`com.aimeet.app.dev`，录音保存在 `~/Documents/AIMeet-dev`，默认关闭自动录音、不注册登录项。
+- macOS 正式版：`com.tapemeet.app`，录音与总结默认保存在 `~/Documents/TapeMeet`，Keychain 服务名 `tapemeet.recorder.gateway`。
+- macOS 开发版：`com.tapemeet.app.dev`，录音保存在 `~/Documents/TapeMeet-dev`，默认关闭自动录音、不注册登录项。
 - Windows 版：录音在 `%LOCALAPPDATA%\AIMeetings\recordings`，Markdown 总结默认在 `%USERPROFILE%\Documents\TapeMeet`，Key 存入 Windows 凭据管理器。
