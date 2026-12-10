@@ -14,6 +14,9 @@ apps/recorder/dist/
 apps/windows/**/bin/
 apps/windows/**/obj/
 apps/windows/dist/
+apps/android/.gradle/
+apps/android/**/build/
+apps/android/local.properties
 *.dmg
 
 # Embedded transcription runtime development state

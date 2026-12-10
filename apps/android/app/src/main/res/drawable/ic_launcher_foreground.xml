@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <!-- Adaptive icon safe zone inset (scaled into center 68%) -->
+    <group
+        android:scaleX="0.68"
+        android:scaleY="0.68"
+        android:translateX="164"
+        android:translateY="164">
+        <!-- White cassette speech-bubble body -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M 230,165 H 794 A 118,118 0 0 1 912,283 V 592 A 118,118 0 0 1 794,710 H 416 L 208,862 L 255,710 H 230 A 118,118 0 0 1 112,592 V 283 A 118,118 0 0 1 230,165 Z" />
+        <!-- Dark tape bay capsule -->
+        <path
+            android:fillColor="#FF21124A"
+            android:pathData="M 305,244 H 719 A 105,105 0 0 1 824,349 A 105,105 0 0 1 719,454 H 305 A 105,105 0 0 1 200,349 A 105,105 0 0 1 305,244 Z" />
+        <!-- Left ivory reel -->
+        <path
+            android:fillColor="#FFF6F4E6"
+            android:pathData="M 350,277 A 72,72 0 1 0 350.1,277 Z" />
+        <path
+            android:fillColor="#FF21124A"
+            android:pathData="M 350,310 A 39,39 0 1 0 350.1,310 Z" />
+        <!-- Right ivory reel -->
+        <path
+            android:fillColor="#FFF6F4E6"
+            android:pathData="M 674,277 A 72,72 0 1 0 674.1,277 Z" />
+        <path
+            android:fillColor="#FF21124A"
+            android:pathData="M 674,310 A 39,39 0 1 0 674.1,310 Z" />
+        <!-- Segmented speaker timeline -->
+        <path
+            android:fillColor="#FFE1DDF3"
+            android:pathData="M 256,535 H 768 A 34,34 0 0 1 802,569 V 619 A 34,34 0 0 1 768,653 H 256 A 34,34 0 0 1 222,619 V 569 A 34,34 0 0 1 256,535 Z" />
+        <path android:fillColor="#FF2DD4BF" android:pathData="M 256,575 H 329 A 11,11 0 0 1 340,586 V 604 A 11,11 0 0 1 329,615 H 256 A 11,11 0 0 1 245,604 V 586 A 11,11 0 0 1 256,575 Z" />
+        <path android:fillColor="#FFC9C1E4" android:pathData="M 363,575 H 384 A 11,11 0 0 1 395,586 V 604 A 11,11 0 0 1 384,615 H 363 A 11,11 0 0 1 352,604 V 586 A 11,11 0 0 1 363,575 Z" />
+        <path android:fillColor="#FF6EACFC" android:pathData="M 417,575 H 505 A 11,11 0 0 1 516,586 V 604 A 11,11 0 0 1 505,615 H 417 A 11,11 0 0 1 406,604 V 586 A 11,11 0 0 1 417,575 Z" />
+        <path android:fillColor="#FF2DD4BF" android:pathData="M 545,575 H 594 A 11,11 0 0 1 605,586 V 604 A 11,11 0 0 1 594,615 H 545 A 11,11 0 0 1 534,604 V 586 A 11,11 0 0 1 545,575 Z" />
+        <path android:fillColor="#FF6EACFC" android:pathData="M 701,575 H 765 A 11,11 0 0 1 776,586 V 604 A 11,11 0 0 1 765,615 H 701 A 11,11 0 0 1 690,604 V 586 A 11,11 0 0 1 701,575 Z" />
+        <!-- Amber playhead -->
+        <path android:fillColor="#FFF59E0B" android:pathData="M 516,534 A 17,17 0 1 0 516.1,534 Z" />
+        <path android:fillColor="#FFF59E0B" android:pathData="M 510,568 H 522 V 638 H 510 Z" />
+    </group>
+</vector>
