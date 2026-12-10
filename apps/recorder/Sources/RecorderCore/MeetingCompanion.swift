@@ -821,11 +821,11 @@ public actor MeetingCompanion {
         let pages = screen.filter { $0.understood && !$0.isEmpty }.suffix(15).map(\.line)
         if !pages.isEmpty { bg.append("【共享屏幕的页】\n" + pages.joined(separator: "\n")) }
         if !notes.isEmpty { bg.append("【我会上记的笔记】\n" + MeetingNotes.lines(notes)) }
-        if !workBrief.isEmpty { bg.append("【WorkIQ：客户最近一周】\n" + workBrief) }
+        if !workBrief.isEmpty { bg.append("【会前背景：近期往来摘要】\n" + workBrief) }
         return bg.joined(separator: "\n")
     }
 
-    /// 会中随时问。2.42：先检索（会上相关片段 + WorkIQ + 笔记 + 最近对话），再附整场字幕，
+    /// 会中随时问。2.42：先检索（会上相关片段 + 会前背景 + 笔记 + 最近对话），再附整场字幕，
     /// 回一个我能直接在会上说的方案（say 在前，要点 / 注意 / 反问在后），不是一段分析。失败也记一条（failed）。
     @discardableResult
     public func askQuestion(_ question: String, notes: [MeetingNote] = []) async -> MeetingQA {
@@ -850,10 +850,10 @@ public actor MeetingCompanion {
 
     static let qaSystem = """
     你是我（「我」那一路是我）的会中助手。会议还在进行，我在会上随时问你，答案是给我**直接拿去在会上说**的，不是写报告。
-    给你会议背景、会议状态、共享屏幕的页、和问题相关的会上内容（检索）、WorkIQ（会前和客户的邮件 / Teams 往来、客户周报，可能没有）、我的笔记、最近的对话和整场字幕（语音识别，可能有同音错字，按上下文理解）。
+    给你会议背景、会议状态、共享屏幕的页、和问题相关的会上内容（检索）、会前背景资料（会前邮件 / 聊天往来或周报，可能没有）、我的笔记、最近的对话和整场字幕（语音识别，可能有同音错字，按上下文理解）。
     - 先看检索到的片段和最近的对话，再用整场字幕核对；「最近 / 刚才」按时间取最近几分钟。只依据这些材料，不编造；没有就直说「会上还没提到」。
     - say：一两句我能照着说出口的话（口语、先给结论），例如被问「刚才在讨论什么」时我可以说的那句总结；问的是「各方立场」就一句话点出分歧所在。
-    - points：2–5 条支撑要点，每条一行，后面注明出处〔mm:ss〕或「WorkIQ mm-dd」；各方立场写成「谁：主张」；待办写成「谁：做什么（时间）」。
+    - points：2–5 条支撑要点，每条一行，后面注明出处〔mm:ss〕或「背景 mm-dd」；各方立场写成「谁：主张」；待办写成「谁：做什么（时间）」。
     - caution：不宜当场说 / 承诺的、内部信息（没有就空）；ask_back：我接着可以问的一句（没有就空）。
     - 简短；问的是英文就用英文答，否则中文；专有名词和数字保留原文。
     只输出 JSON：{"say":"","points":[""],"caution":"","ask_back":"","refs":["mm:ss"]}
@@ -882,9 +882,9 @@ public actor MeetingCompanion {
         var u = background(notes: [])
         let hits = MeetingSearch.excerpt(q, in: docs.filter { $0.kind != .work && $0.at <= t + 1 }, limit: 10, maxChars: 5000)
         if !hits.isEmpty { u += "\n【会上和这个问题相关的内容（检索）】\n" + hits }
-        // 2.33：WorkIQ（会前的邮件 / Teams 往来和客户周报）单独检索，不和会上内容抢名额
+        // 2.33：会前背景资料（会前邮件 / 聊天往来或周报）单独检索，不和会上内容抢名额
         let w = MeetingSearch.excerpt(q, in: work, limit: 6, maxChars: 2500)
-        if !w.isEmpty { u += "\n【WorkIQ：会前和客户的往来（检索）】\n" + w }
+        if !w.isEmpty { u += "\n【会前背景：近期往来（检索）】\n" + w }
         if !notes.isEmpty { u += "\n【我会上记的笔记】\n" + MeetingNotes.lines(notes) }
         let r = lines.filter { $0.at <= t + 1 }.suffix(recent).map { "〔\(Self.clock($0.at))〕\($0.who): \($0.text)" }.joined(separator: "\n")
         u += "\n【最近的对话】\n" + (r.isEmpty ? "（还没有字幕）" : r)
@@ -970,7 +970,7 @@ public actor MeetingCompanion {
     /// 别人提问：一次快模型调用同时判断「值不值得答」并给出快稿（约 2–4 秒，onDraft 先回调）；
     /// 然后出完整版（要查外部资料走联网，否则用总结模型按整场字幕），替换同一条。不值得答返回 nil。
     /// - Parameter force: 我点了这句 / 点名问我的问题（已经确定要答）：跳过「值不值得答」，
-    ///   快稿和联网版同时开始（2.33），快稿几秒内先上，联网版（会上内容 + WorkIQ + 网上）出来后替换。
+    ///   快稿和联网版同时开始（2.33），快稿几秒内先上，联网版（会上内容 + 会前背景 + 网上）出来后替换。
     @discardableResult
     public func answerQuestion(who: String, text: String, at t: Double, notes: [MeetingNote] = [], force: Bool = false,
                                onDraft: Draft? = nil) async -> MeetingQA? {
@@ -1010,7 +1010,7 @@ public actor MeetingCompanion {
         return full
     }
 
-    /// 2.33：点了就答：快稿（快模型，会上检索 + WorkIQ）和联网版（同样的材料 + 网上）同时跑。
+    /// 2.33：点了就答：快稿（快模型，会上检索 + 会前背景）和联网版（同样的材料 + 网上）同时跑。
     /// 快稿先到先上卡片；联网版到了替换同一条（问题沿用快稿改写好的那句）。联网版失败就留快稿。
     private func answerNow(who: String, text: String, at t: Double, notes: [MeetingNote], onDraft: Draft?) async -> MeetingQA? {
         let id = newQAID()
@@ -1075,13 +1075,13 @@ public actor MeetingCompanion {
             let tr = transcript(limit: 40000)
             user = background(notes: notes) + "\n【到现在为止的实时字幕】\n" + (tr.isEmpty ? "（还没有字幕）" : tr)
             let w = MeetingSearch.excerpt(q, in: work, limit: 6, maxChars: 2500)
-            if !w.isEmpty { user += "\n【WorkIQ：会前和客户的往来（检索）】\n" + w }
+            if !w.isEmpty { user += "\n【会前背景：近期往来（检索）】\n" + w }
         }
         if let asker { user += "\n【\(asker) 在会上问】" + (quote ?? q) + "\n【要回答的问题】" + q } else { user += "\n【我的问题】" + q }
         var item: MeetingQA
         do {
             if web, let webSearch {
-                // 2.33.1：WebIQ 先拿网页摘要（约 1 秒），再一次写完。搜不到 / 搜失败也照样答（只用会上 + WorkIQ）。
+                // 2.33.1：联网检索先拿网页摘要（约 1 秒），再一次写完。搜不到 / 搜失败也照样答（只用会上 + 会前背景）。
                 let hits = (try? await withTimeout(8) { try await webSearch(q) }) ?? []
                 var u = user
                 if !hits.isEmpty { u += "\n【网上搜到的（WebIQ，编号是出处）】\n" + WebIQ.context(hits) }
@@ -1151,7 +1151,7 @@ public actor MeetingCompanion {
     }
 
     static let questionSystem = """
-    你在会议里帮「我」（「我」那一路是我）盯着别人提的问题，并马上给我一个应答方案。给你会议背景、和问题相关的会上内容（检索）、WorkIQ（会前和客户的邮件 / Teams 往来、客户周报，可能没有）、最近的对话（语音识别，可能有同音错字），最后一句是别人刚说的。
+    你在会议里帮「我」（「我」那一路是我）盯着别人提的问题，并马上给我一个应答方案。给你会议背景、和问题相关的会上内容（检索）、会前背景资料（会前邮件 / 聊天往来或周报，可能没有）、最近的对话（语音识别，可能有同音错字），最后一句是别人刚说的。
     1. 判断最后一句是不是值得帮我准备答案的实质问题：客户 / 同事在问产品、技术、价格、时间、数字、方案、事实、对比、建议、风险等。
        寒暄（「听得到吗」「能看到屏幕吗」「对吧？」）、反问、自问自答、会务安排（「谁来共享」）都不算。
     2. web：回答要不要查外部资料（产品功能、价格、政策、新闻、行业数据要查；只问会上说过的内容不用查）。
@@ -1165,7 +1165,7 @@ public actor MeetingCompanion {
     你是我（「我」那一路是我）的会中助手。会议还在进行，有人在会上提了问题（或者我自己问），给你会议背景、会议状态、共享屏幕的页、我的笔记和会上内容（语音识别，可能有同音错字）。
     给我一个可以直接在会上用的应答方案：
     - 先用会上已有的内容（说过的数字、结论、屏幕上的页），要点后注明〔mm:ss〕；
-    - 再用 WorkIQ（会前和客户的邮件 / Teams 往来、客户周报：之前答应过什么、对方关心什么），注明「WorkIQ mm-dd」；内部信息（报价底线、内部讨论）只给我参考，不要写进 say；
+    - 再用会前背景资料（会前邮件 / 聊天往来或周报：之前答应过什么、对方关心什么），注明「背景 mm-dd」；内部信息（报价底线、内部讨论）只给我参考，不要写进 say；
     - 会上没有的事实（产品功能、价格、政策、最新情况）用联网查到的（给了【网上搜到的】就用它，要点后标 [编号]），不要编；查不到就说「需要会后确认」；
     - say：一两句我能照着说的话（口语、先给结论）；points：2–5 条支撑要点；caution：要注意的坑 / 不要当场承诺的（没有就空）；ask_back：可以反问对方澄清的一句（没有就空）；
     - 简短；问的是英文就用英文答，否则中文，专有名词和数字保留原文。

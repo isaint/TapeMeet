@@ -22,8 +22,14 @@ final class SettingsModel: ObservableObject {
 // MARK: 品牌色彩与共用组件
 
 enum BrandPalette {
-    static let primary = Color(red: 0.357, green: 0.239, blue: 0.722)    // #5B3DB8 (synced with Windows BrandTheme)
-    static let secondary = Color(red: 0.176, green: 0.831, blue: 0.749)  // #2DD4BF
+    static let primary = Color(red: 0.357, green: 0.239, blue: 0.722)    // #5B3DB8 (synced with Windows & Android)
+    /// 自适应青绿强调色：浅色 #14B8A6（保证浅底对比度），深色 #2DD4BF（同步 Android/设计规范）。
+    static let secondary = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark
+            ? NSColor(red: 0.176, green: 0.831, blue: 0.749, alpha: 1.0) // #2DD4BF
+            : NSColor(red: 0.078, green: 0.722, blue: 0.651, alpha: 1.0) // #14B8A6
+    })
     static let deep = Color(red: 0.118, green: 0.067, blue: 0.271)       // #1E1145
     /// 自适应主色：浅色模式下用皇家紫 #5B3DB8，深色模式下提亮为柔和紫罗兰 #A78BFA 以保证 WCAG AA 对比度。
     static let adaptiveAccent = Color(nsColor: NSColor(name: nil) { appearance in
@@ -1906,8 +1912,8 @@ private struct AboutTab: View {
     @State private var resetDone = false
 
     private var versionText: String {
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.57.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "2570"
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.0.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "30000"
         return "v\(ver) (Build \(build))"
     }
 
@@ -2075,7 +2081,7 @@ struct SettingsView: View {
     var onRecordingsDirChanged: (URL) -> Void
 
     private var versionString: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.57.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.0.0"
     }
 
     var body: some View {

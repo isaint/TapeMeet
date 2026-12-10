@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": "3.0.0",
+  "brand": "TapeMeet",
+  "description": "Single source of truth for TapeMeet v3 visual tokens shared by macOS (SwiftUI), Windows (.NET WinForms), and Android (Jetpack Compose Material 3).",
+  "colors": {
+    "light": {
+      "brandPrimary": "#5B3DB8",
+      "brandPrimaryHover": "#4C30A3",
+      "brandDeep": "#21124A",
+      "brandIconDeep": "#1E1145",
+      "brandSoft": "#EEE9FC",
+      "accentTeal": "#14B8A6",
+      "accentTealSoft": "#E6FAF7",
+      "accentAmber": "#F59E0B",
+      "accentSky": "#6EACFC",
+      "canvas": "#F7F6FA",
+      "surface": "#FFFFFF",
+      "surfaceAlt": "#F1EEF8",
+      "border": "#E4E0EE",
+      "textPrimary": "#19142B",
+      "textSecondary": "#5B556E",
+      "textMuted": "#88829B",
+      "statusSuccess": "#10B981",
+      "statusWarning": "#D97706",
+      "statusDanger": "#DC2626"
+    },
+    "dark": {
+      "brandPrimary": "#A78BFA",
+      "brandPrimaryOnPrimary": "#1E1145",
+      "brandContainer": "#35206E",
+      "brandSoftTintHex": "#7C5CFF",
+      "brandSoftTintAlpha": 0.2,
+      "accentTeal": "#2DD4BF",
+      "accentAmber": "#FBBF24",
+      "accentSky": "#7AA8FF",
+      "canvas": "#120E21",
+      "surface": "#1B1530",
+      "surfaceAlt": "#261F40",
+      "border": "#3B3259",
+      "textPrimary": "#F4F2FA",
+      "textSecondary": "#B5AEC9",
+      "statusSuccess": "#34D399",
+      "statusWarning": "#FBBF24",
+      "statusDanger": "#F87171"
+    },
+    "speakers": [
+      { "index": 0, "name": "Teal",   "light": "#14B8A6", "dark": "#2DD4BF" },
+      { "index": 1, "name": "Sky",    "light": "#3B82F6", "dark": "#7AA8FF" },
+      { "index": 2, "name": "Amber",  "light": "#D97706", "dark": "#FFB020" },
+      { "index": 3, "name": "Violet", "light": "#7C3AED", "dark": "#A78BFA" },
+      { "index": 4, "name": "Rose",   "light": "#E11D48", "dark": "#FB7185" },
+      { "index": 5, "name": "Mint",   "light": "#059669", "dark": "#34D399" }
+    ]
+  },
+  "typography": {
+    "minBodyReadablePx": 12,
+    "tabularDigitsForTimers": true,
+    "platforms": {
+      "macos": {
+        "pageTitlePt": 17,
+        "sectionTitlePt": 13,
+        "rowTitlePt": 13,
+        "footnotePt": 11.5,
+        "badgePt": 10.5
+      },
+      "windows": {
+        "pageTitlePt": 18,
+        "heroTitlePt": 14,
+        "sectionTitlePt": 11.5,
+        "bodyPt": 10,
+        "controlPt": 9.5,
+        "captionPt": 9,
+        "overlayPt": 14
+      },
+      "android": {
+        "displaySmallSp": 36,
+        "headlineMediumSp": 24,
+        "titleLargeSp": 20,
+        "titleMediumSp": 16,
+        "bodyLargeSp": 16,
+        "bodyMediumSp": 14,
+        "labelMediumSp": 12
+      }
+    }
+  },
+  "radii": {
+    "pillPx": 999,
+    "cardPx": 12,
+    "controlPx": 8,
+    "badgePx": 6
+  },
+  "spacing": {
+    "gridUnitPx": 4,
+    "cardPaddingPx": 16,
+    "sectionGapPx": 20
+  },
+  "menuBarAndTrayStates": [
+    "idle",
+    "recording",
+    "paused",
+    "silentWarning",
+    "transcribing",
+    "disconnected",
+    "error"
+  ]
+}

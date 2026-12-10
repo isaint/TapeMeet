@@ -15,15 +15,17 @@ permissions:
 
 jobs:
   leak-scan:
-    name: Privacy & Public Source Scan
+    name: Privacy, Version & Design Token Scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Scan repository for private hosts, secrets, and personal identifiers
-        run: python3 apps/windows/scripts/scan_public_source.py .
+      - name: Scan repository and HEAD commit email for private hosts, secrets, and personal identifiers
+        run: python3 apps/windows/scripts/scan_public_source.py . --check-head-email
+      - name: Verify cross-platform VERSION and TapeMeet v3 design token parity
+        run: python3 scripts/check_release_consistency.py
 
   contracts-and-runtime:
     name: Shared Contracts & Transcription Runtime (Python)
@@ -82,3 +84,24 @@ jobs:
           dotnet test apps/windows/src/AIMeetings.Detection.Tests/AIMeetings.Detection.Tests.csproj -c Release --no-build
           dotnet test apps/windows/src/AIMeetings.Audio.Tests/AIMeetings.Audio.Tests.csproj -c Release --no-build --filter "FullyQualifiedName!~HardwareSmoke"
           dotnet test apps/windows/src/AIMeetings.App.Tests/AIMeetings.App.Tests.csproj -c Release --no-build
+
+  android:
+    name: Android App & Core Tests (Kotlin / Gradle)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Android unit tests (fresh, non-cached) and assemble Debug APK
+        working-directory: apps/android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --rerun-tasks --no-daemon
+      - name: Assert unit tests actually executed and APK was produced
+        working-directory: apps/android
+        run: |
+          test "$(find app/build/test-results/testDebugUnitTest -name 'TEST-*.xml' | wc -l)" -gt 0
+          test -f app/build/outputs/apk/debug/app-debug.apk

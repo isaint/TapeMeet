@@ -11,7 +11,28 @@ PRIVATE = re.compile(r"sant[.]ltd|" + "yuhao" + r"liu|One" + "Drive-", re.IGNORE
 MICROSOFT = re.compile(r"(?:[\w.+-]+@(?:[\w.-]+[.])?microsoft[.]com)", re.IGNORECASE)
 AUTH = re.compile(r"(?:Bearer\s+[A-Za-z0-9_.-]{24,}|(?:api[_-]?key|password|secret|token)\s*[=:]\s*[\"']([A-Za-z0-9_./+-]{24,})[\"'])", re.IGNORECASE)
 TEST_VECTOR_MARKER = "public-scan: " + "deterministic-test-vector"
-TEXT_SUFFIXES = {".py", ".cs", ".swift", ".md", ".json", ".toml", ".ps1", ".sh", ".yml", ".yaml", ".iss", ".txt", ".html", ".xml", ".lock"}
+TEXT_SUFFIXES = {
+    ".py", ".cs", ".swift", ".kt", ".kts", ".gradle", ".properties",
+    ".plist", ".pro", ".md", ".json", ".toml", ".ps1", ".sh",
+    ".yml", ".yaml", ".iss", ".txt", ".html", ".xml", ".lock",
+}
+
+
+def scan_head_commit_email(root: pathlib.Path) -> list[dict]:
+    proc = subprocess.run(
+        ["git", "log", "-1", "--format=%ae%n%ce"],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return []
+    findings: list[dict] = []
+    for idx, line in enumerate(proc.stdout.splitlines(), 1):
+        if MICROSOFT.search(line):
+            findings.append({"file": "HEAD:commit-email", "line": idx, "category": "business-email"})
+    return findings
 
 
 def scan(root: pathlib.Path, *, staged: bool = False) -> dict:
@@ -52,8 +73,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=pathlib.Path)
     parser.add_argument("--staged", action="store_true")
+    parser.add_argument("--check-head-email", action="store_true")
     args = parser.parse_args()
-    result = scan(args.root.resolve(), staged=args.staged)
+    resolved = args.root.resolve()
+    result = scan(resolved, staged=args.staged)
+    if args.check_head_email:
+        email_findings = scan_head_commit_email(resolved)
+        if email_findings:
+            result["findings"].extend(email_findings)
+            result["finding_count"] = len(result["findings"])
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 1 if result["findings"] else 0
 

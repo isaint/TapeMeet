@@ -53,6 +53,23 @@ cp Resources/AppIcon.icns "$A/Contents/Resources/"
 [ -f Resources/MenuBarIcon.png ] && cp Resources/MenuBarIcon.png "$A/Contents/Resources/"
 cp Resources/Info.plist "$A/Contents/Info.plist"
 
+REPO_VERSION=""
+if [ -f "../../VERSION" ]; then
+  REPO_VERSION="$(tr -d '[:space:]' < ../../VERSION)"
+fi
+if [ -n "$REPO_VERSION" ]; then
+  if ! [[ "$REPO_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "ERROR: root VERSION is not plain semver: $REPO_VERSION" >&2
+    exit 3
+  fi
+  IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$REPO_VERSION"
+  BUILD_NUM="$(( V_MAJ * 10000 + V_MIN * 100 + V_PAT ))"
+  /usr/libexec/PlistBuddy \
+    -c "Set :CFBundleShortVersionString $REPO_VERSION" \
+    -c "Set :CFBundleVersion $BUILD_NUM" \
+    "$A/Contents/Info.plist"
+fi
+
 /usr/libexec/PlistBuddy \
   -c "Set :CFBundleExecutable TapeMeet" \
   -c "Set :CFBundleIdentifier $ID" \

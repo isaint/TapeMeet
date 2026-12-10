@@ -234,3 +234,25 @@ G1 把 AI 纪要收进 materializer 区块时，legacy_append 路由被整个删
 git patch-id 把 23 个 PR 报成空、Android 门禁 16 秒的 Gradle 缓存命中冒充跑过测试、
 runtime CI 因为漏了 `pip install -e .` 静默跳过 87 个测试、文档比对比错了基线、
 ML 预载漏了一整个模型族。绿色本身不是证据。
+
+---
+
+## 四、TapeMeet v3 跨端并行工作流与统一治理（Mac × Cloud PC）
+
+自 `VERSION = 3.0.0` 起，仓库正式以 **TapeMeet v3** 统一品牌、统一视觉规范、统一版本号与三端（macOS / Windows / Android）自动发版流水线协作。为避免 Mac 与 Cloud PC 并行开发时发生文件冲突或风格漂移，遵循以下边界：
+
+### 4.1 并行分工与文件所有权
+
+| 工作流 | 执行端 | 负责目录（可改） | 严禁越界触碰 | 当前核心任务 |
+| --- | --- | --- | --- | --- |
+| **Track M（macOS + 品牌/发版集成）** | Mac | `apps/recorder/**`、`assets/logo/**`、`CHANGELOG.md`、`SECURITY.md`、`README*.md`、`RELEASE.md`、`VERSION`（仅发版集成 PR） | `apps/windows/**`、`apps/android/**`、`packages/transcription-runtime/**` | macOS UI/交互打磨、6 色说话人批量改名 UI、可选本地声纹客户端、`v*` Tag 发版集成 |
+| **Track W（Windows + 运行时 + 声纹插件）** | Cloud PC | `apps/windows/**`、`packages/transcription-runtime/**`、`packages/contracts/**`（仅增量新增 Schema） | `apps/recorder/**`、`apps/android/**`、根 `VERSION` | `voiceprint-provider-v1` Schema 与开源可选 ONNX CAM++ 声纹插件、>80min 长会跨段说话人对齐、Windows 看板 6 色说话人改名与深色模式 Token 对齐 |
+| **Track A（Android 客户端演进）** | Cloud PC | `apps/android/**` | `apps/recorder/**`、`apps/windows/**`、`packages/**`、根 `VERSION` | Android Phase 2（Azure Speech WS 实时字幕、CameraX 拍白板/PPT 识图、MSAL Entra ID + `azure_discovery_parity.json` 单测、6 色说话人改名） |
+
+### 4.2 跨端铁律（CI 强制校验）
+
+1. **单一版本源**：任何功能分支不得私自修改根目录 `VERSION`；版本升级由集成 PR 统一更新 `VERSION`、`apps/recorder/Resources/Info.plist`、`packages/contracts/design-tokens-v1.json` 与 `CHANGELOG.md`，并由 `scripts/check_release_consistency.py` 校验通过。
+2. **统一视觉与内容规范**：所有新增界面必须遵守 [`docs/DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) 与 [`packages/contracts/design-tokens-v1.json`](../packages/contracts/design-tokens-v1.json)（皇家紫 `#5B3DB8` / `#A78BFA`、青绿 `#14B8A6` / `#2DD4BF`、6 槽位说话人配色、最小可读字号、禁用 Emoji 充当结构图标、禁止出现私域工具名或内部路径）。
+3. **说话人分离与声纹解耦**：三端严格遵循 [`docs/SPEAKER_AND_VOICEPRINT.md`](SPEAKER_AND_VOICEPRINT.md) 与 `packages/contracts/schemas/speaker-identity-evidence-v1.schema.json`——声纹识别仅作为可选本地 sidecar，严禁向核心二进制引入重型模型权重，严禁将声纹向量上传云端或绕过人工确认写死 `confirmed_by_human: true`。
+4. **隐私与提交作者红线**：每个 PR 必须通过 `python3 apps/windows/scripts/scan_public_source.py . --check-head-email`（覆盖 Swift/C#/Kotlin/Python/Gradle/plist）且不得使用企业邮箱提交，确保公开发布零泄漏。
+5. **非缓存真测门禁**：CI 5 个作业（Privacy+Parity、Contracts+Runtime、macOS Swift、Windows .NET 9、Android Gradle `--rerun-tasks` + XML 断言）全部变绿后才允许合并到 `main`。

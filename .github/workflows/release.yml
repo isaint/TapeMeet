@@ -1,0 +1,186 @@
+name: TapeMeet Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package (e.g. v3.0.0; defaults to v<VERSION>)"
+        required: false
+        default: ""
+      draft:
+        description: "Publish as draft GitHub Release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  preflight:
+    name: Preflight (Privacy, Version & Tag Consistency)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      draft: ${{ steps.meta.outputs.draft }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run public-source privacy & HEAD commit email scan
+        run: python3 apps/windows/scripts/scan_public_source.py . --check-head-email
+      - name: Verify cross-platform VERSION & design token consistency
+        run: python3 scripts/check_release_consistency.py
+      - name: Resolve release metadata and validate tag against VERSION
+        id: meta
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            [ -z "$TAG" ] && TAG="v${VERSION}"
+            DRAFT="${{ inputs.draft }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            DRAFT="false"
+          fi
+          TAG_CORE="${TAG#v}"
+          TAG_BASE="${TAG_CORE%%-*}"
+          if [ "$TAG_BASE" != "$VERSION" ]; then
+            echo "ERROR: tag $TAG base ($TAG_BASE) does not match root VERSION ($VERSION)" >&2
+            exit 1
+          fi
+          PRERELEASE="false"
+          case "$TAG_CORE" in
+            *-*) PRERELEASE="true" ;;
+          esac
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "draft=$DRAFT" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    name: Build macOS DMG
+    needs: preflight
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run RecorderCore & parity unit tests
+        working-directory: apps/recorder
+        run: swift test
+      - name: Package TapeMeet macOS DMG
+        working-directory: apps/recorder
+        run: |
+          ./package.sh --public
+          ls -lh dist/
+      - name: Stage macOS release asset
+        run: |
+          mkdir -p release-assets/macos
+          VER="${{ needs.preflight.outputs.version }}"
+          cp "apps/recorder/dist/TapeMeet-${VER}.dmg" "release-assets/macos/TapeMeet-${VER}-macOS-arm64.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release-assets/macos/*
+
+  build-windows:
+    name: Build Windows Installer & Portable
+    needs: preflight
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Ensure FFmpeg & Inno Setup are available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --no-progress -y
+          }
+          choco install innosetup --no-progress -y
+      - name: Build Windows Installer and Portable ZIP
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps1
+      - name: Stage Windows release assets
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.preflight.outputs.version }}"
+          $dist = "apps\windows\dist\TapeMeet-$ver"
+          New-Item -ItemType Directory -Force -Path release-assets\windows | Out-Null
+          Copy-Item "$dist\Windows-x64-Installer\TapeMeet-Setup-$ver-x64.exe" release-assets\windows\
+          Copy-Item "$dist\Windows-x64-Portable\TapeMeet-$ver-x64-Portable.zip" release-assets\windows\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-assets/windows/*
+
+  build-android:
+    name: Build Android APK
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Android unit tests and build installable APK
+        working-directory: apps/android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --rerun-tasks --no-daemon
+      - name: Stage Android release asset
+        run: |
+          mkdir -p release-assets/android
+          VER="${{ needs.preflight.outputs.version }}"
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk "release-assets/android/TapeMeet-${VER}-android-preview.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-assets/android/*
+
+  publish-release:
+    name: Publish Unified GitHub Release
+    needs: [preflight, build-macos, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-assets
+          merge-multiple: true
+      - name: Generate unified SHA256SUMS.txt
+        working-directory: all-assets
+        run: |
+          sha256sum TapeMeet-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        run: |
+          VER="${{ needs.preflight.outputs.version }}"
+          python3 - "$VER" <<'PY'
+          import pathlib, re, sys
+          ver = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"(?ms)^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text)
+          body = m.group(1).strip() if m else f"TapeMeet {ver} unified multi-platform release."
+          pathlib.Path("RELEASE_NOTES.md").write_text(body + "\n", encoding="utf-8")
+          PY
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.preflight.outputs.tag }}
+          name: TapeMeet ${{ needs.preflight.outputs.tag }}
+          body_path: RELEASE_NOTES.md
+          draft: ${{ needs.preflight.outputs.draft == 'true' }}
+          prerelease: ${{ needs.preflight.outputs.prerelease == 'true' }}
+          files: |
+            all-assets/TapeMeet-*
+            all-assets/SHA256SUMS.txt

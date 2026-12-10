@@ -1,69 +1,103 @@
-# TapeMeet 发布标准与校验指南
+# TapeMeet 发布标准与三端 Release 流水线指南
 
-本文档定义了 TapeMeet 公开版（macOS + Windows，及后续 Android）的标准构建、自检、签名、校验与发布流程。
+本文档定义 TapeMeet 公开版（**macOS + Windows + Android**）的统一版本号规范、质量门禁、签名公证与 GitHub Releases 自动化发版流程。
 
-## 1. 版本号单一事实源
+---
 
-- 根目录 `VERSION`：记录当前发布版本号（例如 `2.57.0`）。
-- macOS `apps/recorder/Resources/Info.plist`：`CFBundleShortVersionString` 与 `VERSION` 对齐，`CFBundleVersion` 单调递增。
-- Windows `apps/windows/scripts/build_installer.ps1`：自动读取根目录 `VERSION`。
-- Android（规划中）：`apps/android/app/build.gradle.kts` 从根目录 `VERSION` 读取 `versionName`。
+## 1. 单一版本号源与跨端同步规则
 
-## 2. 发布前自动检查清单
+仓库根目录 [`VERSION`](VERSION) 是唯一事实源，采用纯 SemVer 格式 `MAJOR.MINOR.PATCH`（当前：`3.0.0`）。
 
-### 2.1 单元测试
-```bash
-# macOS (Swift)
-cd apps/recorder && swift test
+所有端自动推导展示版本与单调递增构建号（公式：`MAJOR * 10000 + MINOR * 100 + PATCH`，例如 `3.0.0` → `30000`）：
 
-# Python 运行时（Azure CLI AAD 发现 + 4 桶分类 + Control API）
-cd packages/transcription-runtime && python3 -m unittest discover -s tests
+| 端 | 消费方式 | 校验方式 |
+|---|---|---|
+| **macOS** | `apps/recorder/package.sh` 在签名之前读取 `../../VERSION`，自动写入 `CFBundleShortVersionString` 与 `CFBundleVersion`；`Resources/Info.plist` 与 `VERSION` 保持同步 | `scripts/check_release_consistency.py` |
+| **Windows** | `apps/windows/src/Directory.Build.props` 与 `apps/windows/scripts/build_installer.ps1` 直接读取根 `VERSION` | `scripts/check_release_consistency.py` |
+| **Android** | `apps/android/app/build.gradle.kts` 直接读取 `../../VERSION`，动态计算 `versionCode = major * 10000 + minor * 100 + patch` | `scripts/check_release_consistency.py` |
+| **设计 Token** | `packages/contracts/design-tokens-v1.json` 的 `version` 与 `VERSION` 对齐，且三端色值自动受检 | `scripts/check_release_consistency.py` |
 
-# Windows (.NET 9)
-dotnet test apps/windows/src/AIMeetings.Win.sln -c Release
-```
+### 版本号演进策略
+- `MAJOR`：破坏性数据协议变更或跨端大版本重构（如 `3.0.0` 统一三端架构）。
+- `MINOR`：向后兼容的新功能（如 `3.1.0` 本地声纹 sidecar、Android Phase 2 实时字幕与 MSAL）。
+- `PATCH`：缺陷修复、依赖安全更新与体验打磨（如 `3.0.1`）。
+- 预发布标签：`v3.1.0-beta.1` / `v3.1.0-rc.1`（`VERSION` 填 `3.1.0`，`release.yml` 自动将含 `-` 的 Tag 标记为 GitHub **Pre-release**）。
 
-### 2.2 隐私与零泄漏扫描
-`apps/recorder/package.sh` 在生成 `.dmg` 前自动执行：
-- 检查二进制与资源包中是否包含本机钥匙串里的任何 Key 片段（`tapemeet.recorder.gateway` / 历史服务名）。
-- 检查二进制中是否残留未剥离的私域模块字符串（`voice_live` 等，可通过 `AIME_LEAK_PATTERNS` 扩展）。
-- 检查 `Info.plist` 权限说明是否最小化（不包含蓝牙 / 本地网络等未使用的权限声明）。
-- 验证代码签名完整性（`codesign --verify --strict`）。
+---
 
-## 3. macOS 打包与公证
+## 2. 发布前自动检查清单（5 任务 CI）
 
-### 本地测试 / 自签名分发
+每次提交与 PR 都会触发 `.github/workflows/ci.yml` 的 5 个并行门禁：
+
+1. **Privacy, Version & Design Token Scan**：
+   ```bash
+   python3 apps/windows/scripts/scan_public_source.py . --check-head-email
+   python3 scripts/check_release_consistency.py
+   ```
+2. **Shared Contracts & Transcription Runtime (Python)**：88+ JSON Schema 契约测试 + Azure 发现一致性测试。
+3. **macOS App & RecorderCore (Swift)**：`swift test` + `swift build --product SantRecorder`（`macos-15`）。
+4. **Windows App & Capture Libraries (.NET 9)**：`dotnet build -c Release` + 4 个测试工程全跑（含 FFmpeg 音频测试）。
+5. **Android App & Core Tests (Kotlin / Gradle)**：`./gradlew testDebugUnitTest assembleDebug --rerun-tasks --no-daemon`（强制校验 XML 测试报告数 > 0，防止 Gradle 缓存假绿）。
+
+---
+
+## 3. 自动化三端发版流程（`.github/workflows/release.yml`）
+
+### 方式一：推送版本标签自动发布（推荐）
+1. 更新根 `VERSION`、`apps/recorder/Resources/Info.plist`、`packages/contracts/design-tokens-v1.json` 与 `CHANGELOG.md`。
+2. 本地运行校验：
+   ```bash
+   python3 apps/windows/scripts/scan_public_source.py . --check-head-email
+   python3 scripts/check_release_consistency.py
+   ```
+3. 合并到 `main` 且 CI 5/5 全绿后打标签并推送：
+   ```bash
+   git tag -a v3.0.0 -m "TapeMeet v3.0.0"
+   git push origin v3.0.0
+   ```
+4. GitHub Actions `release.yml` 自动并行构建并发布统一 GitHub Release，附件清单：
+   - `TapeMeet-<version>-macOS-arm64.dmg`
+   - `TapeMeet-Setup-<version>-x64.exe`
+   - `TapeMeet-<version>-x64-Portable.zip`
+   - `TapeMeet-<version>-android-preview.apk`（配置正式签名 keystore 后升级为正式签名 release APK）
+   - `SHA256SUMS.txt`（覆盖全部 4 个安装包）
+
+### 方式二：手动预演（Draft Release）
+在 GitHub Actions 页面运行 **TapeMeet Release → Run workflow**（默认 `draft: true`），可在不公开展示的前提下完整验证三端构建与校验和。
+
+---
+
+## 4. 本地手动打包与签名
+
+### macOS 本地打包 / Developer ID 公证
 ```bash
 cd apps/recorder
 ./package.sh
-# 产物：
-#   apps/recorder/dist/TapeMeet-<版本>.dmg
-#   apps/recorder/dist/TapeMeet-<版本>.dmg.sha256
-```
+# 产物：dist/TapeMeet-3.0.0.dmg + dist/TapeMeet-3.0.0.dmg.sha256
 
-### Developer ID 正式签名与 Apple Notarization 公证
-```bash
-cd apps/recorder
+# 正式 Developer ID 签名与 Apple 公证：
 DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)" \
 NOTARY_PROFILE="your-notary-profile" \
 ./package.sh
 ```
 
-验证校验和：
-```bash
-cd apps/recorder/dist
-shasum -a 256 -c TapeMeet-<版本>.dmg.sha256
-```
-
-## 4. Windows 打包
-
+### Windows 本地打包
 详见 [BUILD-WINDOWS.md](BUILD-WINDOWS.md)：
 ```powershell
 powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps1
 ```
 
-## 5. 数据目录与隔离说明
+### Android 本地打包
+```bash
+cd apps/android
+./gradlew testDebugUnitTest assembleDebug
+```
 
-- macOS 正式版：`com.tapemeet.app`，录音与总结默认保存在 `~/Documents/TapeMeet`，Keychain 服务名 `tapemeet.recorder.gateway`。
-- macOS 开发版：`com.tapemeet.app.dev`，录音保存在 `~/Documents/TapeMeet-dev`，默认关闭自动录音、不注册登录项。
-- Windows 版：录音在 `%LOCALAPPDATA%\AIMeetings\recordings`，Markdown 总结默认在 `%USERPROFILE%\Documents\TapeMeet`，Key 存入 Windows 凭据管理器。
+---
+
+## 5. 数据目录与旧版兼容保证
+
+- **macOS 正式版**：`com.tapemeet.app`，录音与总结默认 `~/Documents/TapeMeet`，Keychain 服务名 `tapemeet.recorder.gateway`（自动兼容旧版配置迁移）。
+- **macOS 开发版**：`com.tapemeet.app.dev`，录音保存在 `~/Documents/TapeMeet-dev`，默认关闭自动录音与登录项。
+- **Windows 版**：安装包保留旧版 Inno Setup `AppId`、`%LOCALAPPDATA%\AIMeetings` 内部目录与凭据兼容查找，全新安装默认输出至 `%USERPROFILE%\Documents\TapeMeet`。
+- **Android 版**：`com.tapemeet.app`，`allowBackup="false"`、`usesCleartextTraffic="false"`，凭据加密存储于 Android Keystore。

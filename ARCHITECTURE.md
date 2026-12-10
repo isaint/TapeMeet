@@ -1,6 +1,6 @@
 # TapeMeet Architecture & Multi-Platform Management
 
-TapeMeet is a local-first, cross-platform meeting recorder, live captioner, bilingual translator, screen reader, and AI meeting companion. This repository is managed as a single **multi-platform monorepo** serving macOS, Windows, and (planned) Android from shared schemas, parity fixtures, and brand assets.
+TapeMeet is a local-first, cross-platform meeting recorder, live captioner, bilingual translator, screen reader, and AI meeting companion. This repository is managed as a single **multi-platform monorepo** serving macOS, Windows, and Android from shared schemas, unified design tokens, parity fixtures, and brand assets.
 
 ---
 
@@ -8,21 +8,23 @@ TapeMeet is a local-first, cross-platform meeting recorder, live captioner, bili
 
 ```text
 .
-├── VERSION                          # Single source of truth for release version (e.g. 2.57.0)
+├── VERSION                          # Single source of truth for release version (3.0.0)
 ├── apps/
 │   ├── recorder/                    # macOS native app (Swift 6 toolchain, Swift 5 language mode / SwiftUI / ScreenCaptureKit / WebRTC AEC3)
 │   ├── windows/                     # Windows native app (.NET 9 WinForms / WASAPI / Installer scripts)
 │   └── android/                     # Android Phase 1 MVP (Kotlin 2.0 / Jetpack Compose / Material 3; UX spec in docs/ANDROID_DESIGN.md)
 ├── packages/
-│   ├── contracts/                   # Cross-platform JSON Schemas & contract test suite
+│   ├── contracts/                   # Cross-platform JSON Schemas, design-tokens-v1.json & contract test suite
 │   └── transcription-runtime/       # Shared Python 3.12 transcription, diarization & local summary engine
+├── scripts/
+│   └── check_release_consistency.py # CI gate verifying VERSION & TapeMeet v3 design-token parity
 ├── tests/
 │   └── fixtures/
 │       └── azure_discovery_parity.json  # Canonical cross-platform Azure 4-gate + 4-bucket parity suite
 ├── assets/
 │   └── logo/                        # TapeMeet v3 brand SVG, PNG, ICO, menu bar template & preview
-├── docs/                            # License audit, watchdog parity & workstream contracts
-└── .github/                         # CI workflows, PR/Issue templates & CODEOWNERS
+├── docs/                            # Design System, Diarization/Voiceprint, Android UX, License audit & Workstreams
+└── .github/                         # 5-job CI (ci.yml), 3-platform Release (release.yml), PR/Issue templates & CODEOWNERS
 ```
 
 ### Ownership Boundaries
@@ -40,15 +42,15 @@ All platforms share the same visual identity so macOS, Windows, and Android feel
 
 - **App Icon**: Deep royal-to-midnight violet squircle (`#553399` → `#1E1145`), white cassette speech-bubble body, dark tape bay (`#241446`) with warm-ivory spoked reels (`#F6F1E7`), and a 3-segment speaker timeline bar (teal `#2DD4BF`, sky `#7AA8FF`, amber `#FFB020`).
 - **Menu Bar / Tray Icon**: Monochrome cassette speech-bubble outline (`TapeMeet-mono.svg` / `MenuBarIcon.png` template image on macOS; `tapemeet.ico` on Windows).
-- **Color Tokens** (synchronized across `apps/recorder/Sources/SantRecorder/SettingsWindow.swift`, `CompanionPanel.swift`, `apps/windows/src/App/BrandTheme.cs`, and `apps/android/README.md`):
+- **Color Tokens** (canonical source: `packages/contracts/design-tokens-v1.json` & [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md), enforced in CI across `SettingsWindow.swift`, `BrandTheme.cs`, and `Theme.kt`):
 
 | Token | Light Mode | Dark Mode | Usage |
 |---|---|---|---|
-| `BrandPrimary` | `#5B3DB8` (deep `#5A38A0`) | `#A78BFA` | Active navigation, primary actions, active chapter dot, radio/checkbox tint |
-| `BrandSoftTint` | `#EEE9FC` | `#7C5CFF` @ 20% | Selected sidebar pill, subtle badges, recap card surfaces |
-| `BrandSecondary` | `#2DD4BF` | `#2DD4BF` | Positive audio/speaker bar accents |
-| `StatusSuccess` | `#16A34A` | `#34D399` | Verified models, connected status, completed decisions |
-| `StatusWarning` | `#D97706` | `#FBBF24` | Pending todos, fallback warnings |
+| `BrandPrimary` | `#5B3DB8` (hover `#4C30A3`) | `#A78BFA` | Active navigation, primary actions, active chapter dot, radio/checkbox tint |
+| `BrandSoftTint` | `#EEE9FC` | `#35206E` / `#7C5CFF` @ 20% | Selected sidebar pill, subtle badges, recap card surfaces |
+| `BrandSecondary` | `#14B8A6` | `#2DD4BF` | Positive audio/speaker bar accents, Speaker 1 slot |
+| `StatusSuccess` | `#10B981` | `#34D399` | Verified models, connected status, completed decisions |
+| `StatusWarning` | `#D97706` | `#FBBF24` | Pending todos, silence warnings, fallback alerts |
 | `StatusDanger` | `#DC2626` | `#F87171` | Recording indicator, stop action, hard failures |
 
 ---

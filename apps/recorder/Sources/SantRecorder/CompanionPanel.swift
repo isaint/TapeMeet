@@ -182,9 +182,9 @@ final class CompanionModel: ObservableObject {
     var onSearch: (String) async -> [MeetingSearch.Hit] = { _ in [] }
     var onDraftAnswer: (Mention) -> Void = { _ in }
     var onDismissCard: (Int) -> Void = { _ in }
-    /// 2.33：点字幕里的一句 / 检索结果：马上答（快稿 + 联网 + WorkIQ 同时跑）
+    /// 2.33：点字幕里的一句 / 检索结果：马上答（快稿 + 联网 + 会前背景同时跑）
     var onAnswerLine: (_ who: String, _ text: String, _ at: Double) -> Void = { _, _, _ in }
-    /// 2.33：这场会认出的客户（WorkIQ 往来已读进来），问 AI 顶上显示
+    /// 2.33：这场会关联的会前背景摘要，问 AI 顶上显示
     @Published var workInfo: String?
     /// 2.31：正在起草答案的那个问题（别人问的）
     @Published var drafting: String?
@@ -585,7 +585,7 @@ private struct TranscriptView: View {
                         Label("答", systemImage: "bolt.fill").font(.caption2.weight(.semibold))
                     }
                     .buttonStyle(.borderless).foregroundStyle(.orange)
-                    .help("马上帮我答这句：几秒出快稿，联网 + WorkIQ 版随后替换")
+                    .help("马上帮我答这句：几秒出快稿，联网与背景综合版随后替换")
                 }
             }
             Text(l.text)

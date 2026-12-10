@@ -6,7 +6,15 @@ plugins {
 }
 
 val repoVersion: String = rootProject.file("../../VERSION").takeIf { it.exists() }
-    ?.readText()?.trim()?.takeIf { it.isNotEmpty() } ?: "1.4.0"
+    ?.readText()?.trim()?.takeIf { it.isNotEmpty() } ?: "3.0.0"
+
+val computedVersionCode: Int = run {
+    val parts = repoVersion.split("-")[0].split(".")
+    val major = parts.getOrNull(0)?.toIntOrNull() ?: 3
+    val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+    major * 10000 + minor * 100 + patch
+}
 
 android {
     namespace = "com.tapemeet.app"
@@ -16,7 +24,7 @@ android {
         applicationId = "com.tapemeet.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 140
+        versionCode = computedVersionCode
         versionName = repoVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
