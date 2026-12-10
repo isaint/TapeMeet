@@ -29,14 +29,14 @@ public sealed class ConnectionPage : UserControl
     private readonly Label _cliAccount = new() { AutoEllipsis = true, ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.SurfaceAlt };
     private readonly PillButton _cliConnect;
     private readonly PillButton _cliSwitch;
-    private readonly ComboBox _subscription = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ModernComboBox _subscription = new();
     private readonly PillButton _discoverAzure;
 
-    private readonly TextBox _gatewayEndpoint = new() { PlaceholderText = "https://your-gateway.example.com" };
-    private readonly TextBox _gatewayKey = new() { UseSystemPasswordChar = true, PlaceholderText = "留空则沿用已保存的 Key" };
+    private readonly ModernTextBox _gatewayEndpoint = new() { PlaceholderText = "https://your-gateway.example.com" };
+    private readonly ModernTextBox _gatewayKey = new() { UseSystemPasswordChar = true, PlaceholderText = "留空则沿用已保存的 Key" };
     private readonly PillButton _discoverGateway;
 
-    private readonly Dictionary<string, ComboBox> _pickers = [];
+    private readonly Dictionary<string, ModernComboBox> _pickers = [];
     private readonly Dictionary<string, Label> _pickerNotes = [];
     private readonly PillButton _apply;
     private readonly Label _status = new() { Dock = DockStyle.Fill, ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface, AutoEllipsis = true };
@@ -49,8 +49,8 @@ public sealed class ConnectionPage : UserControl
 
     private static readonly (string Bucket, string Label, string Hint)[] Rows =
     [
-        (CapabilityBuckets.SpeechStreaming, "实时字幕", "Speech 实时流式（WebSocket）"),
-        (CapabilityBuckets.FastTranscription, "会后转写", "快速转录 + 说话人分离"),
+        (CapabilityBuckets.SpeechStreaming, "实时字幕", "Speech Universal v2 实时流式（WebSocket）"),
+        (CapabilityBuckets.FastTranscription, "会后转写", "首选 MAI-Transcribe-2.5（自动中英混说 + 说话人分离）"),
         (CapabilityBuckets.AiText, "AI 文本", "总结、问 AI、会中画板与看屏幕（选「可看屏幕」的模型）"),
     ];
 
@@ -102,17 +102,17 @@ public sealed class ConnectionPage : UserControl
             Margin = Pad(0, 6, 0, 2)
         }, 0, 2);
 
-        var grid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = Rows.Length * 2, BackColor = BrandTheme.Surface, Padding = Pad(0, 4, 0, 0) };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = Rows.Length * 2, BackColor = BrandTheme.Surface, Padding = Pad(0, 6, 0, 0) };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(92)));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (var i = 0; i < Rows.Length; i++)
         {
             var (bucket, label, hint) = Rows[i];
-            var combo = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = Pad(0, 4, 0, 0), Enabled = false };
+            var combo = new ModernComboBox { Dock = DockStyle.Fill, Margin = Pad(0, 4, 0, 0), Enabled = false };
             combo.Items.Add(NoChange);
             combo.SelectedIndex = 0;
             combo.SelectedIndexChanged += (_, _) => UpdatePickerNote(bucket);
-            var note = new Label { Text = hint, AutoSize = true, ForeColor = BrandTheme.TextMuted, BackColor = BrandTheme.Surface, Font = BrandTheme.UiFont(8f), Margin = Pad(0, 2, 0, 6) };
+            var note = new Label { Text = hint, AutoSize = true, ForeColor = BrandTheme.TextMuted, BackColor = BrandTheme.Surface, Font = BrandTheme.UiFont(8f), Margin = Pad(0, 3, 0, 8) };
             _pickers[bucket] = combo;
             _pickerNotes[bucket] = note;
             grid.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Font = BrandTheme.UiFont(9f, FontStyle.Bold), ForeColor = BrandTheme.TextPrimary, BackColor = BrandTheme.Surface, Margin = Pad(0, 8, 8, 0) }, 0, i * 2);
@@ -218,8 +218,10 @@ public sealed class ConnectionPage : UserControl
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(44)));
         // Every cell is vertically centred in a fixed-height row so labels, boxes and the button line up.
         Label L(string t) => new() { Text = t, AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.SurfaceAlt, Margin = Pad(0, 0, 8, 0) };
+        _gatewayEndpoint.Height = Px(32);
         _gatewayEndpoint.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _gatewayEndpoint.Margin = Pad(0, 0, 10, 0);
+        _gatewayKey.Height = Px(32);
         _gatewayKey.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _gatewayKey.Margin = Pad(0, 0, 10, 0);
         _discoverGateway.Anchor = AnchorStyles.Right;

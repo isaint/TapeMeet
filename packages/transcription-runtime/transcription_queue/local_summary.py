@@ -332,7 +332,7 @@ def markdown(*, title: str, app: str, started: str, stem: str, body: str,
     time = when.strftime("%H:%M") if when else ""
     title = title.strip() or app.strip() or "会议"
     out = ["---", f"title: {_q(title)}", f"date: {day}", f"start: {_q(time)}", f"app: {_q(app)}",
-           f"recording: {_q(stem)}", "transcript: post-transcript", "generated_by: AIME", "---", "",
+           f"recording: {_q(stem)}", "transcript: post-transcript", "generated_by: TapeMeet", "---", "",
            f"# {title}", ""]
     byline = " · ".join(part for part in (f"{day} {time}".strip(), app.strip()) if part)
     if byline:

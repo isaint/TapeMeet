@@ -1569,23 +1569,42 @@ class AzureSpeechProvider:
         diarization: dict[str, Any] = {
             "enabled": bool(self.config.get("diarization", True)),
         }
-        # `max_speakers` has shipped in both config templates since diarization
-        # was added and was never put on the wire, so a user who lowered it to
-        # stop a two-person call being split into five speakers changed nothing.
-        # Silently ignoring a knob the product offers is worse than not offering
-        # it: the user believes the problem is unfixable.
-        # Public edition: an OpenAI-compatible gateway that proxies Fast
-        # Transcription (`/v1/audio/fast-transcriptions`) routes on a `model`
-        # form field, authenticates with `Authorization: Bearer`, and rejects
-        # `maxSpeakers` with HTTP 400. Setting `model` selects that shape.
-        gateway_model = str(self.config.get("model") or "").strip()
+        # Two ways `azure_speech.model` is used:
+        # 1) Direct Azure Speech (`/speechtotext/...`) with a MAI model (e.g.
+        #    `MAI-Transcribe-2.5`): sent inside `definition.enhancedMode` with
+        #    segment timestamps + clean style + automatic language detection
+        #    (no `locales`, so code-switched meetings work cleanly), matching
+        #    the macOS `PostTranscript.azure` format.
+        # 2) OpenAI-compatible gateway (`/v1/audio/fast-transcriptions`): routes
+        #    on a top-level `model` form field, authenticates with Bearer, and
+        #    rejects `maxSpeakers` with HTTP 400.
+        configured_model = str(self.config.get("model") or "").strip()
+        is_direct_speech = api_path.startswith("/speechtotext/")
+        use_mai_enhanced = (
+            is_direct_speech
+            and configured_model.lower().startswith("mai-transcribe")
+        )
+        gateway_model = "" if is_direct_speech else configured_model
         max_speakers = _positive_int(self.config.get("max_speakers"))
-        if max_speakers is not None and not gateway_model:
+        if max_speakers is not None and not gateway_model and not use_mai_enhanced:
             diarization["maxSpeakers"] = max_speakers
-        definition: dict[str, Any] = {
-            "locales": self.config.get("locales", ["en-US"]),
-            "diarization": diarization,
-        }
+        if use_mai_enhanced:
+            definition: dict[str, Any] = {
+                "enhancedMode": {
+                    "enabled": True,
+                    "model": configured_model,
+                    "modelOptions": {
+                        "timestamps": "segment",
+                        "transcribeStyle": str(self.config.get("transcribe_style") or "clean"),
+                    },
+                },
+                "diarization": diarization,
+            }
+        else:
+            definition = {
+                "locales": self.config.get("locales", ["en-US"]),
+                "diarization": diarization,
+            }
         phrases = phrase_list(self.config)
         if phrases:
             definition["phraseList"] = phrases
@@ -5020,7 +5039,8 @@ def normalized_config(path: Path) -> dict[str, Any]:
         parsed = urllib.parse.urlparse(endpoint)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("ai_draft.endpoint must be an HTTPS URL without credentials")
-        for key in ("model", "key_service", "key_account"):
+        required_keys = ("model",) if auth_mode(ai, "ai_draft") != "api_key" else ("model", "key_service", "key_account")
+        for key in required_keys:
             if not isinstance(ai.get(key), str) or not ai[key].strip():
                 raise ValueError(f"ai_draft.{key} is required")
         try:

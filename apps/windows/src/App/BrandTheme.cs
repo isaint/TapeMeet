@@ -13,21 +13,27 @@ namespace AIMeetings.App;
 /// </summary>
 public static class BrandTheme
 {
-    public static readonly Color Canvas = Color.FromArgb(0xF6, 0xF7, 0xF9);
+    // TapeMeet Violet-Slate palette (derived directly from the cassette speech-bubble logo)
+    public static readonly Color Canvas = Color.FromArgb(0xF7, 0xF6, 0xFA);
     public static readonly Color Surface = Color.FromArgb(0xFF, 0xFF, 0xFF);
-    public static readonly Color SurfaceAlt = Color.FromArgb(0xF0, 0xF2, 0xF6);
-    public static readonly Color Sidebar = Color.FromArgb(0xF2, 0xF4, 0xF8);
-    public static readonly Color Border = Color.FromArgb(0xE2, 0xE6, 0xEE);
-    public static readonly Color BorderHover = Color.FromArgb(0xC5, 0xCE, 0xDF);
+    public static readonly Color SurfaceAlt = Color.FromArgb(0xF1, 0xEE, 0xF8);
+    public static readonly Color Sidebar = Color.FromArgb(0xF3, 0xF1, 0xF9);
+    public static readonly Color Border = Color.FromArgb(0xE4, 0xE0, 0xEE);
+    public static readonly Color BorderHover = Color.FromArgb(0xC7, 0xBD, 0xDF);
 
-    public static readonly Color TextPrimary = Color.FromArgb(0x14, 0x18, 0x1F);
-    public static readonly Color TextSecondary = Color.FromArgb(0x5C, 0x64, 0x73);
-    public static readonly Color TextMuted = Color.FromArgb(0x88, 0x91, 0xA2);
+    public static readonly Color TextPrimary = Color.FromArgb(0x19, 0x14, 0x2B);
+    public static readonly Color TextSecondary = Color.FromArgb(0x5B, 0x55, 0x6E);
+    public static readonly Color TextMuted = Color.FromArgb(0x88, 0x82, 0x9B);
 
-    public static readonly Color BrandBlue = Color.FromArgb(0x25, 0x63, 0xEB);
-    public static readonly Color BrandBlueHover = Color.FromArgb(0x1D, 0x4E, 0xD8);
-    public static readonly Color BrandBlueSoft = Color.FromArgb(0xEA, 0xF0, 0xFE);
-    public static readonly Color BrandIndigo = Color.FromArgb(0x4F, 0x46, 0xE5);
+    // Primary brand accent (royal violet matching the squircle + indigo depth)
+    public static readonly Color BrandBlue = Color.FromArgb(0x5B, 0x3D, 0xB8);
+    public static readonly Color BrandBlueHover = Color.FromArgb(0x4C, 0x30, 0xA3);
+    public static readonly Color BrandBlueSoft = Color.FromArgb(0xEE, 0xE9, 0xFC);
+    public static readonly Color BrandIndigo = Color.FromArgb(0x3B, 0x22, 0x87);
+    public static readonly Color BrandDeep = Color.FromArgb(0x21, 0x12, 0x4A);
+    public static readonly Color AccentTeal = Color.FromArgb(0x14, 0xB8, 0xA6);
+    public static readonly Color AccentTealSoft = Color.FromArgb(0xE6, 0xFA, 0xF7);
+    public static readonly Color AccentAmber = Color.FromArgb(0xF5, 0x9E, 0x0B);
 
     public static readonly Color Success = Color.FromArgb(0x10, 0xB9, 0x81);
     public static readonly Color SuccessSoft = Color.FromArgb(0xE6, 0xF9, 0xF1);
@@ -327,7 +333,7 @@ public static partial class BrandLogo
     private static partial bool DestroyIcon(nint hIcon);
 }
 
-public enum PillButtonVariant { Primary, Danger, Secondary, Ghost }
+public enum PillButtonVariant { Primary, Danger, Secondary, Ghost, HeroSolid, HeroGlass }
 
 /// <summary>Modern owner-drawn rounded button with hover/press states and HiDPI text rendering.</summary>
 public sealed class PillButton : Control
@@ -340,7 +346,9 @@ public sealed class PillButton : Control
     public PillButton()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.StandardClick, true);
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.StandardClick |
+                 ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
         Cursor = Cursors.Hand;
         TabStop = true;
     }
@@ -362,6 +370,12 @@ public sealed class PillButton : Control
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Subtitle { get; set; } = "";
 
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color? AccentBadgeColor { get; set; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string BadgeGlyph { get; set; } = "";
+
     protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hovered = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); } base.OnMouseDown(e); }
@@ -377,7 +391,6 @@ public sealed class PillButton : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Parent?.BackColor ?? BrandTheme.Canvas);
 
         var scale = DeviceDpi / 96f;
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
@@ -389,15 +402,26 @@ public sealed class PillButton : Control
                 Color.White, Color.Transparent),
             PillButtonVariant.Danger => (!Enabled ? BrandTheme.Border : _pressed ? BrandTheme.DangerHover : _hovered ? BrandTheme.DangerHover : BrandTheme.Danger,
                 Color.White, Color.Transparent),
+            PillButtonVariant.HeroSolid => (!Enabled ? Color.FromArgb(160, 255, 255, 255) : _pressed ? Color.FromArgb(0xEC, 0xE7, 0xFA) : _hovered ? Color.FromArgb(0xF8, 0xF6, 0xFE) : Color.White,
+                BrandTheme.BrandDeep, Color.Transparent),
+            PillButtonVariant.HeroGlass => (_pressed ? Color.FromArgb(72, 255, 255, 255) : _hovered ? Color.FromArgb(54, 255, 255, 255) : Color.FromArgb(32, 255, 255, 255),
+                Color.White, Color.FromArgb(_hovered ? 140 : 92, 255, 255, 255)),
             PillButtonVariant.Ghost => (_pressed ? BrandTheme.SurfaceAlt : _hovered ? BrandTheme.SurfaceAlt : Color.Transparent,
                 !Enabled ? BrandTheme.TextMuted : BrandTheme.TextSecondary, Color.Transparent),
-            _ => (_pressed ? BrandTheme.SurfaceAlt : _hovered ? Color.FromArgb(0xFA, 0xFB, 0xFD) : BrandTheme.Surface,
+            _ => (_pressed ? BrandTheme.SurfaceAlt : _hovered ? Color.FromArgb(0xFA, 0xF9, 0xFD) : BrandTheme.Surface,
                 !Enabled ? BrandTheme.TextMuted : BrandTheme.TextPrimary,
                 _hovered ? BrandTheme.BorderHover : BrandTheme.Border)
         };
 
         using var path = BrandTheme.RoundedRect(rect, radius);
-        if (bg != Color.Transparent)
+        if (_variant == PillButtonVariant.Primary && Enabled)
+        {
+            var top = _pressed ? BrandTheme.BrandIndigo : _hovered ? BrandTheme.BrandBlueHover : Color.FromArgb(0x6D, 0x4C, 0xD4);
+            var bot = _pressed ? BrandTheme.BrandDeep : _hovered ? BrandTheme.BrandIndigo : BrandTheme.BrandBlue;
+            using var grad = new LinearGradientBrush(rect, top, bot, 90f);
+            g.FillPath(grad, path);
+        }
+        else if (bg != Color.Transparent)
         {
             using var fill = new SolidBrush(bg);
             g.FillPath(fill, path);
@@ -423,12 +447,25 @@ public sealed class PillButton : Control
         else
         {
             var padX = (int)(16 * scale);
-            var titleH = (int)(26 * scale);
-            var subH = (int)(22 * scale);
+            var textLeft = padX;
+            if (AccentBadgeColor is { } badgeColor && !string.IsNullOrEmpty(BadgeGlyph))
+            {
+                var badgeSize = (int)(36 * scale);
+                var badgeRect = new RectangleF(padX, (Height - badgeSize) / 2f, badgeSize, badgeSize);
+                using var bp = BrandTheme.RoundedRect(badgeRect, 10f * scale);
+                using var bf = new SolidBrush(Color.FromArgb(26, badgeColor));
+                g.FillPath(bf, bp);
+                using var gf = BrandTheme.UiFont(12f, FontStyle.Bold);
+                TextRenderer.DrawText(g, BadgeGlyph, gf, Rectangle.Round(badgeRect), badgeColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                textLeft = padX + badgeSize + (int)(12 * scale);
+            }
+            var titleH = (int)(24 * scale);
+            var subH = (int)(20 * scale);
             var gap = (int)(2 * scale);
             var topY = Math.Max((int)(8 * scale), (Height - (titleH + subH + gap)) / 2);
-            var titleRect = new Rectangle(padX, topY, Width - padX * 2, titleH);
-            var subRect = new Rectangle(padX, topY + titleH + gap, Width - padX * 2, subH);
+            var titleRect = new Rectangle(textLeft, topY, Width - textLeft - padX, titleH);
+            var subRect = new Rectangle(textLeft, topY + titleH + gap, Width - textLeft - padX, subH);
             TextRenderer.DrawText(g, Text, Font, titleRect, fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             using var subFont = BrandTheme.UiFont(8.5f);
             var subColor = _variant is PillButtonVariant.Primary or PillButtonVariant.Danger ? Color.FromArgb(225, 255, 255, 255) : BrandTheme.TextMuted;
@@ -437,15 +474,17 @@ public sealed class PillButton : Control
     }
 }
 
-/// <summary>Clean rounded card container with 1px hairline border.</summary>
+/// <summary>Clean rounded card container with subtle elevation shadow and 1px hairline border.</summary>
 public sealed class RoundedCardPanel : Panel
 {
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public int CornerRadius { get; set; } = 12;
+    public int CornerRadius { get; set; } = 14;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color FillColor { get; set; } = BrandTheme.Surface;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color BorderColor { get; set; } = BrandTheme.Border;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color? TopGradientEnd { get; set; }
 
     public RoundedCardPanel()
     {
@@ -460,11 +499,173 @@ public sealed class RoundedCardPanel : Panel
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Parent?.BackColor ?? BrandTheme.Canvas);
         var scale = DeviceDpi / 96f;
-        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        // Subtle 2px ambient shadow below the card
+        var shadowRect = new RectangleF(1f, 2f * scale, Width - 2.5f, Height - 2.5f * scale);
+        using (var sp = BrandTheme.RoundedRect(shadowRect, CornerRadius * scale))
+        using (var sb = new SolidBrush(Color.FromArgb(14, 33, 18, 74)))
+        {
+            g.FillPath(sb, sp);
+        }
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 2.5f * scale);
         using var path = BrandTheme.RoundedRect(rect, CornerRadius * scale);
-        using var fill = new SolidBrush(FillColor);
+        if (TopGradientEnd is { } endColor)
+        {
+            using var grad = new LinearGradientBrush(rect, FillColor, endColor, 135f);
+            g.FillPath(grad, path);
+        }
+        else
+        {
+            using var fill = new SolidBrush(FillColor);
+            g.FillPath(fill, path);
+        }
         using var pen = new Pen(BorderColor, Math.Max(1f, scale));
+        g.DrawPath(pen, path);
+    }
+}
+
+/// <summary>Modern owner-drawn dropdown with rounded border, clear padding, and violet focus ring (replaces dated WinForms 3D ComboBox).</summary>
+public sealed class ModernComboBox : ComboBox
+{
+    private const int WmPaint = 0x000F;
+    private bool _hovered;
+
+    public ModernComboBox()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        DrawMode = DrawMode.OwnerDrawFixed;
+        FlatStyle = FlatStyle.Flat;
+        BackColor = BrandTheme.Surface;
+        ForeColor = BrandTheme.TextPrimary;
+    }
+
+    protected override void OnCreateControl()
+    {
+        base.OnCreateControl();
+        var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+        ItemHeight = (int)MathF.Round(24 * s);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        if (e.Index < 0) return;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        var selected = (e.State & DrawItemState.Selected) != 0;
+        var comboEdit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+        var bg = !Enabled ? BrandTheme.SurfaceAlt : (selected && !comboEdit) ? BrandTheme.BrandBlueSoft : BrandTheme.Surface;
+        var fg = !Enabled ? BrandTheme.TextMuted : (selected && !comboEdit) ? BrandTheme.BrandBlue : BrandTheme.TextPrimary;
+        using (var b = new SolidBrush(bg)) g.FillRectangle(b, e.Bounds);
+        var text = GetItemText(Items[e.Index]) ?? "";
+        var pad = (int)MathF.Round(8 * (DeviceDpi > 0 ? DeviceDpi / 96f : 1f));
+        var tr = new Rectangle(e.Bounds.X + pad, e.Bounds.Y, Math.Max(10, e.Bounds.Width - pad * 2), e.Bounds.Height);
+        TextRenderer.DrawText(g, text, Font, tr, fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg != WmPaint) return;
+        using var g = Graphics.FromHwnd(Handle);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+        var border = Focused ? BrandTheme.BrandBlue : _hovered ? BrandTheme.BorderHover : BrandTheme.Border;
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        // Paint over Win32 sunken frame cleanly
+        using var mask = new Pen(Parent?.BackColor ?? BrandTheme.Surface, 2f * s);
+        g.DrawRectangle(mask, 0, 0, Width - 1, Height - 1);
+        using var path = BrandTheme.RoundedRect(rect, 7f * s);
+        using var pen = new Pen(border, Math.Max(1f, (Focused ? 1.5f : 1f) * s));
+        g.DrawPath(pen, path);
+        // Clean chevron over the native Win32 button
+        var btnW = (int)MathF.Round(24 * s);
+        var btnRect = new Rectangle(Width - btnW - (int)(2 * s), (int)(2 * s), btnW, Height - (int)(4 * s));
+        using var bg = new SolidBrush(Enabled ? BrandTheme.Surface : BrandTheme.SurfaceAlt);
+        g.FillRectangle(bg, btnRect);
+        var cx = btnRect.X + btnRect.Width / 2f;
+        var cy = btnRect.Y + btnRect.Height / 2f;
+        var r = 3.5f * s;
+        using var chev = new Pen(Enabled ? BrandTheme.TextSecondary : BrandTheme.TextMuted, Math.Max(1.3f, 1.4f * s))
+        { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(chev, [new PointF(cx - r, cy - r * 0.45f), new PointF(cx, cy + r * 0.55f), new PointF(cx + r, cy - r * 0.45f)]);
+    }
+}
+
+/// <summary>Modern rounded text input container wrapping a borderless TextBox.</summary>
+public sealed class ModernTextBox : Control
+{
+    private readonly TextBox _inner = new()
+    {
+        BorderStyle = BorderStyle.None,
+        BackColor = BrandTheme.Surface,
+        ForeColor = BrandTheme.TextPrimary
+    };
+    private bool _hovered;
+
+    public ModernTextBox()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = BrandTheme.Surface;
+        Controls.Add(_inner);
+        _inner.GotFocus += (_, _) => Invalidate();
+        _inner.LostFocus += (_, _) => Invalidate();
+        _inner.MouseEnter += (_, _) => { _hovered = true; Invalidate(); };
+        _inner.MouseLeave += (_, _) => { _hovered = false; Invalidate(); };
+        _inner.TextChanged += (_, e) => OnTextChanged(e);
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public override string Text
+    {
+        get => _inner.Text;
+        set => _inner.Text = value ?? "";
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string PlaceholderText
+    {
+        get => _inner.PlaceholderText;
+        set => _inner.PlaceholderText = value ?? "";
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool UseSystemPasswordChar
+    {
+        get => _inner.UseSystemPasswordChar;
+        set => _inner.UseSystemPasswordChar = value;
+    }
+
+    protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); _inner.Font = Font; PositionInner(); }
+    protected override void OnResize(EventArgs e) { base.OnResize(e); PositionInner(); }
+    protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnClick(EventArgs e) { _inner.Focus(); base.OnClick(e); }
+
+    private void PositionInner()
+    {
+        var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+        var padX = (int)MathF.Round(10 * s);
+        var h = _inner.PreferredHeight;
+        _inner.SetBounds(padX, Math.Max(2, (Height - h) / 2), Math.Max(20, Width - padX * 2), h);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Parent?.BackColor ?? BrandTheme.Surface);
+        var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using var path = BrandTheme.RoundedRect(rect, 7f * s);
+        using var fill = new SolidBrush(Enabled ? BrandTheme.Surface : BrandTheme.SurfaceAlt);
         g.FillPath(fill, path);
+        var border = _inner.Focused ? BrandTheme.BrandBlue : _hovered ? BrandTheme.BorderHover : BrandTheme.Border;
+        using var pen = new Pen(border, Math.Max(1f, (_inner.Focused ? 1.5f : 1f) * s));
         g.DrawPath(pen, path);
     }
 }

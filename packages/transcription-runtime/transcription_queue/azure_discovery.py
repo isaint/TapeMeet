@@ -711,17 +711,16 @@ def classify_azure(
                     "reason": "未开启自定义域名（Entra ID / AAD 鉴权需要自定义域名）",
                 })
             continue
-
         private_only = bool(account.get("privateOnly"))
         priv_penalty = 100 if private_only else 0
-        tag = f"{account['name']} · {account['location']}" if account.get("location") else account["name"]
+        loc = account.get("location") or ""
+        tag = account["name"] if (not loc or loc.lower() in account["name"].lower()) else f"{account['name']} · {loc}"
         if private_only:
             tag += " · 仅内网"
 
         if _supports_translator(account):
             t_prio = (0 if account["kind"].lower() == "texttranslation" else 10) + priv_penalty
             translator_candidates.append((t_prio, endpoint))
-
         if _supports_speech(account):
             speech_prio = (28 if account["kind"].lower() == "speechservices" else 30) + priv_penalty
             buckets["speechStreaming"].append(_option(
@@ -739,9 +738,9 @@ def classify_azure(
             f_prio = (10 if account["kind"].lower() == "aiservices" else 12) + priv_penalty
             buckets["fastTranscription"].append(_option(
                 "fastTranscription", "fastTranscription", f_prio,
-                display=f"Azure Speech 快速转录 · 增强 2025-10-15（{tag}）",
-                detail=f"{account['kind']} · Fast Transcription 2025-10-15（MAI-Transcribe-2.5）+ 说话人分离",
-                endpoint=endpoint, model="", model_name="MAI-Transcribe-2.5",
+                display=f"MAI-Transcribe-2.5 · 增强 2025-10-15（{tag}）",
+                detail=f"{account['kind']} · Fast Transcription 2025-10-15（MAI-Transcribe-2.5）+ 自动语言识别 + 说话人分离",
+                endpoint=endpoint, model="MAI-Transcribe-2.5", model_name="MAI-Transcribe-2.5",
                 account=account, group="Azure Speech 增强（2025-10-15）",
                 supports_diarization=True, private_only=private_only,
                 tags=["说话人分离"] + (["仅内网"] if private_only else []),
@@ -757,7 +756,6 @@ def classify_azure(
                 supports_diarization=True, private_only=private_only,
                 tags=["说话人分离"] + (["仅内网"] if private_only else []),
             ))
-
         deps = deployments_by_account.get(account["id"], [])
         # Count same modelName occurrences in this account to surface SKU differentiator
         model_counts: dict[str, int] = {}
@@ -991,9 +989,20 @@ def selection_update(scope: str, selections: Mapping[str, Any]) -> tuple[dict[st
         if fast["wire"] in ("fastTranscription", "fastTranscriptionStandard"):
             section = {"endpoint": fast["endpoint"], **auth}
             if azure:
-                section.update(api_path="/speechtotext/transcriptions:transcribe", model="")
+                # Direct Azure Speech supports MAI-Transcribe-2.5 via enhancedMode
+                # when model is set to "MAI-Transcribe-2.5" on /speechtotext/transcriptions:transcribe.
                 if fast["wire"] == "fastTranscriptionStandard":
-                    section["api_version"] = "2024-11-15"
+                    section.update(
+                        api_path="/speechtotext/transcriptions:transcribe",
+                        model="",
+                        api_version="2024-11-15",
+                    )
+                else:
+                    section.update(
+                        api_path="/speechtotext/transcriptions:transcribe",
+                        model=fast["model"] if fast["model"].lower().startswith("mai-transcribe") else "",
+                        api_version="2025-10-15",
+                    )
                 if fast["region"]:
                     section["region"] = fast["region"]
             else:

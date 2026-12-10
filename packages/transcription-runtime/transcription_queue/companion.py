@@ -346,7 +346,7 @@ def document(*, title: str, app: str, started: str, stem: str, state: Mapping[st
         "stem": stem,
         "live": bool(live),
         "state": dict(state),
-        "generated_by": "AIME",
+        "generated_by": "TapeMeet",
     }
     if speakers:
         value["speakers"] = [dict(item) for item in speakers]

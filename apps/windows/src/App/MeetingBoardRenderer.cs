@@ -16,8 +16,8 @@ public sealed class MeetingBoardRenderer : IDisposable
     public static readonly Color Ink = Color.FromArgb(0x1f, 0x23, 0x29);
     public static readonly Color SecondaryInk = Color.FromArgb(0x64, 0x6a, 0x73);
     public static readonly Color Hairline = Color.FromArgb(0xde, 0xe0, 0xe3);
-    public static readonly Color Accent = Color.FromArgb(0x24, 0x5b, 0xdb);
-    public static readonly Color HeaderFill = Color.FromArgb(0x24, 0x5b, 0xdb);
+    public static readonly Color Accent = Color.FromArgb(0x4C, 0x30, 0xA3);
+    public static readonly Color HeaderFill = Color.FromArgb(0x4C, 0x30, 0xA3);
     public static readonly Color HeaderInk = Color.FromArgb(0xff, 0xff, 0xff);
     public static readonly Color HeaderSubtleInk = Color.FromArgb(0xdb, 0xe7, 0xff);
     public static readonly Color MindLine = Color.FromArgb(0xa6, 0xbc, 0xf5);
@@ -26,7 +26,7 @@ public sealed class MeetingBoardRenderer : IDisposable
     public static readonly Color Spine = Color.FromArgb(0xc9, 0xcd, 0xd4);
     private static readonly (Color Bar, Color Ink, Color Card)[] TopicPalette =
     [
-        (Color.FromArgb(0xe1, 0xea, 0xff), Color.FromArgb(0x24, 0x5b, 0xdb), Color.FromArgb(0xf2, 0xf5, 0xff)),
+        (Color.FromArgb(0xe1, 0xea, 0xff), Color.FromArgb(0x4C, 0x30, 0xA3), Color.FromArgb(0xf2, 0xf5, 0xff)),
         (Color.FromArgb(0xd9, 0xf5, 0xee), Color.FromArgb(0x0b, 0x7a, 0x61), Color.FromArgb(0xee, 0xf8, 0xf5)),
         (Color.FromArgb(0xfe, 0xea, 0xd2), Color.FromArgb(0xb3, 0x5a, 0x00), Color.FromArgb(0xfe, 0xf6, 0xee)),
         (Color.FromArgb(0xfb, 0xe1, 0xec), Color.FromArgb(0xb3, 0x21, 0x5d), Color.FromArgb(0xfd, 0xf2, 0xf6)),
@@ -47,7 +47,7 @@ public sealed class MeetingBoardRenderer : IDisposable
         -1 => HeaderInk,
         -2 => Color.FromArgb(0x0b, 0x7a, 0x61),
         -3 => Color.FromArgb(0xb3, 0x5a, 0x00),
-        -4 => Color.FromArgb(0x24, 0x5b, 0xdb),
+        -4 => Color.FromArgb(0x4C, 0x30, 0xA3),
         -5 => Color.FromArgb(0x3b, 0x42, 0x4d),
         _ => TopicPalette[Math.Abs(tone) % TopicPalette.Length].Ink
     };
