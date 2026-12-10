@@ -57,6 +57,28 @@ public static class BrandTheme
         return font;
     }
 
+    /// <summary>
+    /// Semantic typography scale (6 deliberate tiers, replacing ad-hoc 8 / 8.5 / 9 / 9.5 / 10 / 13 / 15pt sizes).
+    /// Sized for crisp readability on both 100% and 200% Windows HiDPI screens.
+    /// </summary>
+    public static class Typography
+    {
+        /// <summary>Page header title (18pt Bold).</summary>
+        public static Font PageTitle() => UiFont(18f, FontStyle.Bold);
+        /// <summary>Hero card primary state / brand title (14pt Bold).</summary>
+        public static Font HeroTitle() => UiFont(14f, FontStyle.Bold);
+        /// <summary>Section headings inside pages (11.5pt Bold).</summary>
+        public static Font SectionTitle() => UiFont(11.5f, FontStyle.Bold);
+        /// <summary>Standard body copy, form inputs, primary controls (10pt).</summary>
+        public static Font Body(bool bold = false) => UiFont(10f, bold ? FontStyle.Bold : FontStyle.Regular);
+        /// <summary>Buttons, nav items, secondary descriptions (9.5pt).</summary>
+        public static Font Control(bool bold = false) => UiFont(9.5f, bold ? FontStyle.Bold : FontStyle.Regular);
+        /// <summary>Helper text, status pills, metadata captions (9pt — never sub-12px).</summary>
+        public static Font Caption(bool bold = false) => UiFont(9f, bold ? FontStyle.Bold : FontStyle.Regular);
+        /// <summary>Floating live captions overlay (14pt).</summary>
+        public static Font Overlay() => UiFont(14f, FontStyle.Regular);
+    }
+
     public static float ScaleFactor(Control control)
     {
         var dpi = control.DeviceDpi;
@@ -460,14 +482,14 @@ public sealed class PillButton : Control
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 textLeft = padX + badgeSize + (int)(12 * scale);
             }
-            var titleH = (int)(24 * scale);
-            var subH = (int)(20 * scale);
+            var titleH = (int)(26 * scale);
+            var subH = (int)(22 * scale);
             var gap = (int)(2 * scale);
             var topY = Math.Max((int)(8 * scale), (Height - (titleH + subH + gap)) / 2);
             var titleRect = new Rectangle(textLeft, topY, Width - textLeft - padX, titleH);
             var subRect = new Rectangle(textLeft, topY + titleH + gap, Width - textLeft - padX, subH);
             TextRenderer.DrawText(g, Text, Font, titleRect, fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            using var subFont = BrandTheme.UiFont(8.5f);
+            using var subFont = BrandTheme.Typography.Caption();
             var subColor = _variant is PillButtonVariant.Primary or PillButtonVariant.Danger ? Color.FromArgb(225, 255, 255, 255) : BrandTheme.TextMuted;
             TextRenderer.DrawText(g, Subtitle, subFont, subRect, subColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
@@ -542,7 +564,7 @@ public sealed class ModernComboBox : ComboBox
     {
         base.OnCreateControl();
         var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
-        ItemHeight = (int)MathF.Round(24 * s);
+        ItemHeight = (int)MathF.Round(28 * s);
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
@@ -697,14 +719,97 @@ public sealed class StatusPill : Control
         using var fill = new SolidBrush(PillBackColor);
         g.FillPath(fill, path);
 
-        var dotSize = 6.5f * scale;
-        var dotX = 10f * scale;
+        var dotSize = 7f * scale;
+        var dotX = 11f * scale;
         var dotY = (Height - dotSize) / 2f;
         using var dotBrush = new SolidBrush(DotColor);
         g.FillEllipse(dotBrush, dotX, dotY, dotSize, dotSize);
 
-        var textRect = new Rectangle((int)(dotX + dotSize + 5 * scale), 0, Width - (int)(dotX + dotSize + 10 * scale), Height);
+        var textRect = new Rectangle((int)(dotX + dotSize + 6 * scale), 0, Width - (int)(dotX + dotSize + 12 * scale), Height);
         TextRenderer.DrawText(g, Text, Font, textRect, PillForeColor,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+}
+
+/// <summary>Modern Fluent toggle switch control (replaces dated Win32 CheckBox in Settings).</summary>
+public sealed class ModernToggle : Control
+{
+    private bool _checked;
+    private bool _hovered;
+
+    public event EventHandler? CheckedChanged;
+
+    public ModernToggle()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.StandardClick, true);
+        Cursor = Cursors.Hand;
+        TabStop = true;
+        BackColor = BrandTheme.Surface;
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Checked
+    {
+        get => _checked;
+        set
+        {
+            if (_checked == value) return;
+            _checked = value;
+            Invalidate();
+            CheckedChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        if (Enabled) Checked = !Checked;
+        base.OnClick(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (Enabled && e.KeyCode is Keys.Space or Keys.Enter) { Checked = !Checked; e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        g.Clear(Parent?.BackColor ?? BrandTheme.Surface);
+
+        var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+        var trackW = 40f * s;
+        var trackH = 22f * s;
+        var trackY = (Height - trackH) / 2f;
+        var trackRect = new RectangleF(1f, trackY, trackW, trackH);
+
+        var trackColor = !Enabled
+            ? BrandTheme.Border
+            : _checked
+                ? (_hovered ? BrandTheme.BrandBlueHover : BrandTheme.BrandBlue)
+                : (_hovered ? BrandTheme.BorderHover : Color.FromArgb(0xD2, 0xCC, 0xE2));
+
+        using (var tp = BrandTheme.RoundedRect(trackRect, trackH / 2f))
+        using (var tb = new SolidBrush(trackColor))
+            g.FillPath(tb, tp);
+
+        var knobD = 16f * s;
+        var knobMargin = 3f * s;
+        var knobX = _checked ? (trackRect.Right - knobD - knobMargin) : (trackRect.Left + knobMargin);
+        var knobY = trackY + knobMargin;
+        using (var kb = new SolidBrush(Color.White))
+            g.FillEllipse(kb, knobX, knobY, knobD, knobD);
+
+        var textLeft = (int)(trackW + 12f * s);
+        var textRect = new Rectangle(textLeft, 0, Math.Max(10, Width - textLeft), Height);
+        var fg = Enabled ? BrandTheme.TextPrimary : BrandTheme.TextMuted;
+        TextRenderer.DrawText(g, Text, Font, textRect, fg,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 }

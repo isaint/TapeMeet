@@ -51,7 +51,7 @@ public sealed class MeetingBoardForm : Form
         _companionPath = companionPath;
         AutoScaleMode = AutoScaleMode.None;
         var s = BrandTheme.ScaleFactor(this);
-        Font = BrandTheme.UiFont(9.5f);
+        Font = BrandTheme.Typography.Body();
         Text = $"{Brand.ProductName} · 会议画板";
         ClientSize = BrandTheme.Sz(s, 1140, 780);
         MinimumSize = BrandTheme.Sz(s, 620, 460);

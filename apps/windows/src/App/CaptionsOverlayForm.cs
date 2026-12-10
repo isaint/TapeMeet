@@ -36,7 +36,7 @@ public sealed class CaptionsOverlayForm : Form
             Dock = DockStyle.Fill,
             BackColor = Color.Transparent,
             ForeColor = Color.White,
-            Font = BrandTheme.UiFont(13f, FontStyle.Regular),
+            Font = BrandTheme.Typography.Overlay(),
             TextAlign = ContentAlignment.MiddleLeft,
             Padding = BrandTheme.Pad(s, 20, 12, 20, 12),
             UseMnemonic = false
