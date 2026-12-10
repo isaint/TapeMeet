@@ -86,7 +86,7 @@ public extension AppAudioCapture {
     /// Pause gate: while true the app track is written as silence (same length,
     /// so the timeline stays aligned) and nothing reaches the live sink.
     /// Safe to flip from any thread.
-    public var gated: Bool {
+    var gated: Bool {
         get { gateLock.withLock { $0 } }
         set { gateLock.withLock { $0 = newValue } }
     }

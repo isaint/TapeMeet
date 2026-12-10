@@ -12,7 +12,7 @@ See [docs/ANDROID_DESIGN.md](../../docs/ANDROID_DESIGN.md) for the full architec
 | Application ID | `com.tapemeet.app` |
 | Min / Target SDK | Android 10 (API 29, required for `AudioPlaybackCapture`) / Android 15 (API 35) |
 | Language & UI | Kotlin 2.0 + Jetpack Compose (Material 3) |
-| Icon Source | `assets/logo/tapemeet-logo.svg` (Adaptive Icon foreground + Royal Violet `#553399` → `#1E1145` background) |
+| Icon Source | `assets/logo/TapeMeet-full.svg` (Adaptive Icon foreground + Royal Violet `#553399` → `#1E1145` background) |
 | Accent Palette | Light `#5B3DB8` (`primary`) / `#EEE9FC` (`primaryContainer`); Dark `#A78BFA` (`primary`) / `#35206E` (`primaryContainer`) |
 
 ## What's in Phase 1 MVP (Implemented)
@@ -43,7 +43,7 @@ Every Android phase stays contract-compatible with macOS (`apps/recorder`) and W
 
 | Capability | macOS (`apps/recorder`) | Windows (`apps/windows`) | Android (`apps/android`) |
 |---|---|---|---|
-| Audio Capture | CoreAudio Process Tap + WebRTC AEC3 | WASAPI Loopback + Capture | Mic `MediaRecorder` / `AudioRecord` (MVP); optional `MediaProjection` + `AudioPlaybackCapture` (Phase 3) |
+| Audio Capture | CoreAudio Process Tap + WebRTC AEC3 | WASAPI Loopback + Capture | Mic `MediaRecorder` / `AudioRecord` + audio import (MVP); optional `MediaProjection` + `AudioPlaybackCapture` for eligible media only in Phase 3 (Android 10+ OS blocks VoIP `USAGE_VOICE_COMMUNICATION`) |
 | Background Execution | `NSStatusItem` menu bar | System Tray + Supervisor | `RecordingForegroundService` (`microphone`) + WorkManager |
 | Secret Storage | macOS Keychain | Windows Credential Manager | Android Keystore (`EncryptedSharedPreferences`) |
 | Post-Transcription | Fast Transcription (`MAI-Transcribe-2.5`) / AOAI Whisper | Python `transcription-runtime` | Direct Fast Transcription (`MAI-Transcribe-2.5`) / Gateway |

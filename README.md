@@ -16,7 +16,7 @@
 |---|---|---|---|
 | `apps/recorder` | **macOS 菜单栏应用**（Swift 6 工具链 / Swift 5 语言模式 / SwiftUI / ScreenCaptureKit / WebRTC AEC3） | 正式发布 | macOS（Xcode 16+ / Swift 6） |
 | `apps/windows` | **Windows 桌面应用**（.NET 9 WinForms，主窗口 + 托盘）+ 安装包 / 便携版脚本 | 正式发布 | Windows（.NET 9 SDK + Python 3.12） |
-| `apps/android` | **Android 客户端架构与契约规范**（规划文档，尚未包含 Kotlin/Gradle 源码） | 架构规范 | 计划 Android SDK 29–35 / Gradle |
+| `apps/android` | **Android 客户端（Phase 1 MVP）**（Kotlin 2.0 / Jetpack Compose / Material 3，详见 [UX 设计](docs/ANDROID_DESIGN.md)） | Phase 1 MVP | Android SDK 29–35 / Gradle (JDK 17) |
 | `packages/transcription-runtime` | 跨平台转写、说话人分离与本地纪要运行时（Python 3.12） | 正式发布 | 随 Windows 安装包打包 |
 | `packages/contracts` | 跨端共享的数据协议（JSON Schema）与契约测试 | 正式发布 | 通用 |
 | `tests/fixtures` | 跨端 Azure 资源发现 4 闸门 + 4 能力桶一致性测试基线 | 正式发布 | Swift / Python / Kotlin 共享 |

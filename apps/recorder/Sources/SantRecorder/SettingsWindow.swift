@@ -253,6 +253,7 @@ private struct ConnectionTab: View {
     @State private var gatewayReport = AzureResourceDiscovery.LiveVerificationReport()
     @State private var discoveryTask: Task<Void, Never>?
     @State private var verifyTask: Task<Void, Never>?
+    @State private var bucketVerifyTasks: [CapabilityBucket: Task<Void, Never>] = [:]
 
     private var isDemoPreview: Bool {
         BuildFlavor.current.isDev && UserDefaults.standard.bool(forKey: "settingsshotDemo")
@@ -353,6 +354,14 @@ private struct ConnectionTab: View {
             if activeMode == .azure && cliStatus == nil {
                 Task { await checkCLI(autoDiscoverIfEmpty: true) }
             }
+        }
+        .onDisappear {
+            discoveryTask?.cancel()
+            verifyTask?.cancel()
+            for task in bucketVerifyTasks.values { task.cancel() }
+            bucketVerifyTasks.removeAll()
+            verifying = false
+            verifyingBuckets.removeAll()
         }
     }
 
@@ -809,7 +818,10 @@ private struct ConnectionTab: View {
                         Spacer(minLength: 4)
                         Button {
                             guard !isDemoPreview else { return }
-                            Task { await verifySingleBucket(bucket, scope: scope) }
+                            bucketVerifyTasks[bucket]?.cancel()
+                            bucketVerifyTasks[bucket] = Task {
+                                await verifySingleBucket(bucket, scope: scope)
+                            }
                         } label: {
                             if isTestingThis {
                                 ProgressView().controlSize(.mini).frame(width: 12, height: 12)
@@ -974,7 +986,10 @@ private struct ConnectionTab: View {
     private func triggerAzureDiscovery() {
         discoveryTask?.cancel()
         verifyTask?.cancel()
+        for task in bucketVerifyTasks.values { task.cancel() }
+        bucketVerifyTasks.removeAll()
         verifying = false
+        verifyingBuckets.removeAll()
         discoveryTask = Task { await discoverAzureResources() }
     }
 

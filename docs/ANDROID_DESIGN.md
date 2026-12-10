@@ -36,7 +36,7 @@
 
 ## 3. 品牌视觉与 Material 3 设计系统（与桌面端同源）
 
-沿用 TapeMeet 磁带气泡 Logo（`assets/logo/tapemeet-logo.svg`）与紫色视觉基因，全面遵循 **Material 3** 与 `ui-ux-pro-max` 移动端设计规范（支持浅色/深色双主题，且录音沉浸态支持 OLED 友好深紫暗色）：
+沿用 TapeMeet v3 磁带气泡 Logo（`assets/logo/TapeMeet-full.svg`，小尺寸版 `TapeMeet-small.svg`，单色通知栏 `TapeMeet-mono.svg`；模块与跨端契约规范见 `apps/android/README.md`）与紫色视觉基因，全面遵循 **Material 3** 与 `ui-ux-pro-max` 移动端设计规范（支持浅色/深色双主题，且录音沉浸态支持 OLED 友好深紫暗色）：
 
 ### 3.1 色彩 Token（Material 3 `ColorScheme`）
 | 语义角色 | Light Mode | Dark Mode（OLED 友好，避免纯 `#000000` 拖影） | 用途 |

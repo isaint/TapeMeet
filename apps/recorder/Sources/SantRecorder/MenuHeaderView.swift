@@ -21,6 +21,7 @@ final class MenuHeaderView: NSView {
     private let remoteLabel = NSTextField(labelWithString: "对方")
     private let meLabel = NSTextField(labelWithString: "我")
     private let dev = NSTextField(labelWithString: "DEV")
+    private var dotColor: NSColor = .secondaryLabelColor
     private var levelsRow: NSStackView!
     private var noteRow: NSStackView!
 
@@ -100,9 +101,21 @@ final class MenuHeaderView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    private func updateDotColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            dot.layer?.backgroundColor = dotColor.cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateDotColor()
+    }
+
     func apply(_ m: Model) {
         title.stringValue = m.title
-        dot.layer?.backgroundColor = m.color.cgColor
+        dotColor = m.color
+        updateDotColor()
         clock.stringValue = m.clock ?? ""
         clock.isHidden = m.clock == nil
         detail.stringValue = m.detail ?? ""

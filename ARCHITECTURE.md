@@ -12,7 +12,7 @@ TapeMeet is a local-first, cross-platform meeting recorder, live captioner, bili
 ├── apps/
 │   ├── recorder/                    # macOS native app (Swift 6 toolchain, Swift 5 language mode / SwiftUI / ScreenCaptureKit / WebRTC AEC3)
 │   ├── windows/                     # Windows native app (.NET 9 WinForms / WASAPI / Installer scripts)
-│   └── android/                     # Android planning & contract spec only (no Kotlin/Gradle source yet)
+│   └── android/                     # Android Phase 1 MVP (Kotlin 2.0 / Jetpack Compose / Material 3; UX spec in docs/ANDROID_DESIGN.md)
 ├── packages/
 │   ├── contracts/                   # Cross-platform JSON Schemas & contract test suite
 │   └── transcription-runtime/       # Shared Python 3.12 transcription, diarization & local summary engine

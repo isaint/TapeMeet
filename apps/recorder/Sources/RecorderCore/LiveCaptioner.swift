@@ -48,6 +48,7 @@ public struct Caption: Sendable, Equatable {
 public final class LiveCaptioner: @unchecked Sendable {
     public typealias Handler = @Sendable (Caption) -> Void
 
+    #if compiler(>=6.2)
     private final class Lane: @unchecked Sendable {
         let source: Caption.Source
         let continuation: AsyncStream<AnalyzerInput>.Continuation
@@ -135,6 +136,25 @@ public final class LiveCaptioner: @unchecked Sendable {
         lane.continuation.yield(AnalyzerInput(buffer: pcm))
     }
 
+    public func stop() async {
+        for lane in lanes.values {
+            lane.continuation.finish()
+            try? await lane.analyzer.finalizeAndFinishThroughEndOfInput()
+        }
+        for lane in lanes.values { for t in lane.tasks { t.cancel() } }
+        lanes.removeAll()
+    }
+    #else
+    // Xcode 16 / macOS 15 SDK 兼容桩：保留公共 API 与 PCM 转换逻辑，避免在 macOS 15 CI 上因缺少 SpeechAnalyzer SDK 符号而编译失败。
+    public init(locale _: Locale = Locale(identifier: "zh-CN"), handler _: @escaping Handler) {}
+    public static func prepare(locale _: Locale = Locale(identifier: "zh-CN")) async -> Bool { false }
+    public func start() async throws {
+        throw CaptionError.connect("本机 Apple SpeechAnalyzer 字幕需要使用 Xcode 26 / macOS 26 SDK 编译")
+    }
+    public func sink(for _: Caption.Source) -> LiveAudioSink { { _ in } }
+    public func stop() async {}
+    #endif
+
     static func pcm(_ samples: [Float], format: AVAudioFormat) -> AVAudioPCMBuffer? {
         guard let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return nil }
         b.frameLength = AVAudioFrameCount(samples.count)
@@ -149,14 +169,5 @@ public final class LiveCaptioner: @unchecked Sendable {
             return nil
         }
         return b
-    }
-
-    public func stop() async {
-        for lane in lanes.values {
-            lane.continuation.finish()
-            try? await lane.analyzer.finalizeAndFinishThroughEndOfInput()
-        }
-        for lane in lanes.values { for t in lane.tasks { t.cancel() } }
-        lanes.removeAll()
     }
 }
