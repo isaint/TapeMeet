@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TapeMeet</string>
+    <string name="notif_channel_recording">会议录音</string>
+    <string name="notif_channel_recording_desc">会议录音期间常驻通知，防止系统回收后台录音</string>
+</resources>

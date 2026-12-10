@@ -1,0 +1,124 @@
+package com.tapemeet.app
+
+import com.tapemeet.app.data.model.CapabilityBucket
+import com.tapemeet.app.data.model.ChapterItem
+import com.tapemeet.app.data.model.MeetingBoardState
+import com.tapemeet.app.data.model.MeetingCompanionDocument
+import com.tapemeet.app.data.model.MeetingHighlight
+import com.tapemeet.app.data.model.TodoItem
+import com.tapemeet.app.data.model.TranscriptSegment
+import com.tapemeet.app.data.network.ModelClassifier
+import com.tapemeet.app.data.network.TapeMeetApiClient
+import com.tapemeet.app.data.storage.MarkdownSummaryFormatter
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TapeMeetCoreTests {
+
+    @Test
+    fun gateway_base_normalizes_pasted_urls() {
+        assertEquals("https://gw.contoso.example", ModelClassifier.normalizeGatewayBase("gw.contoso.example/v1/chat/completions"))
+        assertEquals("https://gw.contoso.example", ModelClassifier.normalizeGatewayBase("https://gw.contoso.example/openai/v1/"))
+        assertEquals("", ModelClassifier.normalizeGatewayBase("   "))
+    }
+
+    @Test
+    fun model_classifier_matches_desktop_four_buckets() {
+        val buckets = ModelClassifier.classifyGatewayModels(
+            listOf(
+                "mai-transcribe-2.5",
+                "mai-transcribe-2.5-streaming",
+                "whisper-1",
+                "claude-sonnet-5",
+                "gpt-6-luna",
+                "gpt-5.4-mini-batch",
+                "text-embedding-3-large",
+                "mai-image-2.6",
+            )
+        )
+        assertEquals("mai-transcribe-2.5-streaming", buckets[CapabilityBucket.SPEECH_STREAMING]?.first()?.id)
+        assertEquals("mai-transcribe-2.5", buckets[CapabilityBucket.FAST_TRANSCRIPTION]?.first()?.id)
+        assertEquals("claude-sonnet-5", buckets[CapabilityBucket.AI_TEXT]?.first()?.id)
+        assertTrue(buckets[CapabilityBucket.AI_VISION]?.any { it.id == "gpt-6-luna" } == true)
+        assertFalse(buckets.values.flatten().any { it.id.contains("batch") || it.id.contains("embed") || it.id.contains("image") })
+    }
+
+    @Test
+    fun reasoning_models_omit_temperature() {
+        assertFalse(ModelClassifier.supportsTemperature("gpt-6-luna"))
+        assertFalse(ModelClassifier.supportsTemperature("gpt-5.4"))
+        assertFalse(ModelClassifier.supportsTemperature("o4-mini"))
+        assertTrue(ModelClassifier.supportsTemperature("claude-sonnet-5"))
+        assertTrue(ModelClassifier.supportsTemperature("gpt-4.1"))
+    }
+
+    @Test
+    fun api_client_parses_azure_fast_transcription_and_openai_segments() {
+        val client = TapeMeetApiClient()
+        val azure = client.parseTranscriptResponse(
+            """
+            {"phrases":[
+              {"speaker":0,"offsetMilliseconds":1000,"durationMilliseconds":4000,"text":"大家好，今天评审发布计划。"},
+              {"speaker":1,"offsetMilliseconds":5500,"durationMilliseconds":3000,"text":"收到，周五前完成测试。"}
+            ]}
+            """.trimIndent()
+        )
+        assertEquals(2, azure.size)
+        assertEquals("说话人1", azure[0].speaker)
+        assertEquals("说话人2", azure[1].speaker)
+        assertEquals(1.0, azure[0].offsetSeconds, 0.01)
+
+        val openai = client.parseTranscriptResponse(
+            """{"segments":[{"start":0.5,"end":2.5,"speaker":"A","text":"Hello TapeMeet"}]}"""
+        )
+        assertEquals(1, openai.size)
+        assertEquals("Hello TapeMeet", openai[0].text)
+    }
+
+    @Test
+    fun api_client_extracts_anthropic_and_openai_board_json() {
+        val client = TapeMeetApiClient()
+        val raw = """
+            {"content":[{"type":"text","text":"```json\n{\"topic\":\"发布评审\",\"brief\":\"周五上线\",\"decisions\":[\"采用 MAI-Transcribe-2.5\"],\"todos\":[{\"text\":\"完成测试\",\"owner\":\"我\",\"due\":\"周四\"}]}\n```"}]}
+        """.trimIndent()
+        val state = client.parseBoardState(client.extractCompletionText(raw))
+        assertEquals("发布评审", state.topic)
+        assertEquals("周五上线", state.brief)
+        assertEquals(listOf("采用 MAI-Transcribe-2.5"), state.decisions)
+        assertEquals(1, state.todos.size)
+        assertEquals("我", state.todos[0].owner)
+    }
+
+    @Test
+    fun markdown_summary_matches_desktop_frontmatter_and_sections() {
+        val segments = listOf(
+            TranscriptSegment(0.0, 5.0, "说话人1", "今天同步 TapeMeet 进度"),
+            TranscriptSegment(6.0, 4.0, "说话人2", "收到，周四前完成回归"),
+        )
+        val doc = MeetingCompanionDocument(
+            title = "TapeMeet 同步会",
+            started = "2026-12-10T09:00:00Z",
+            stem = "20261210_090000",
+            state = MeetingBoardState(
+                topic = "TapeMeet 同步会",
+                brief = "同步发布进度并确认周四回归。",
+                keywords = listOf("TapeMeet", "Android"),
+                decisions = listOf("首版聚焦线下录音"),
+                todos = listOf(TodoItem("完成 Android MVP", "我", "本周")),
+                chapters = listOf(ChapterItem("00:00", "进度同步", "确认里程碑")),
+            ),
+            speakers = MarkdownSummaryFormatter.computeSpeakerShares(segments),
+            highlights = listOf(MeetingHighlight(5.0, "关键结论")),
+            segments = segments,
+        )
+        val md = MarkdownSummaryFormatter.render(doc)
+        assertTrue(md.contains("generated_by: TapeMeet"))
+        assertTrue(md.contains("## 谁说了多少"))
+        assertTrue(md.contains("### 已定"))
+        assertTrue(md.contains("- [ ] 完成 Android MVP（我），截止：本周"))
+        assertTrue(md.contains("## 会中重点标记"))
+        assertTrue(md.contains("## 全文"))
+    }
+}
