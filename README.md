@@ -41,7 +41,7 @@ Most AI meeting assistants lock your recordings behind $15–$30/month subscript
 | **Live Captions & Translation** | Azure Speech Universal v2, MAI-Transcribe Streaming, OpenAI Realtime, local fallback + LLM refine + Visual Caption Design Bar | Azure Speech Universal v2 + bilingual translation overlay | Phase 2 (Azure Speech WS + CameraX whiteboard/slide vision) |
 | **In-Meeting Companion & Screen Reader** | Floating Companion Panel (Rolling Recap, Screen Reader, Mermaid Whiteboard, Timestamped Q&A) | Meeting Board + Screen Watch + Local Summary | Overview (interactive todos), Timeline, Transcript + Haptic Highlights |
 | **Post-Meeting Diarization & Summary** | `MAI-Transcribe-2.5` Enhanced / Azure Speech Fast / AOAI Whisper + Markdown summary | Embedded `transcription-runtime` + `MAI-Transcribe-2.5` + Markdown summary | Direct `MAI-Transcribe-2.5` / Gateway + compatible `_companion.json` & `_summary.md` |
-| **Connection Modes** | Azure CLI (Entra ID) + API Gateway (Keychain) + **Local AI (Whisper / Qwen / Ollama)** | Azure CLI (Entra ID) + API Gateway (Credential Manager); Local AI UI on roadmap | API Gateway + Azure Speech Key (Android Keystore); MSAL in Phase 2 |
+| **Connection Modes** | Azure CLI (Entra ID) + API Gateway (Keychain) + **Local AI (Whisper / Qwen / Ollama)** | Azure CLI (Entra ID) + API Gateway (Credential Manager); Local AI UI on roadmap | API Gateway + Azure Speech + **Local AI (LAN Whisper / Ollama)** (Android Keystore); MSAL in Phase 2 |
 
 > Honest platform note: Android 10+ blocks `AudioPlaybackCapture` for VoIP/telephony (`USAGE_VOICE_COMMUNICATION`) at the OS level, so Android focuses on in-person meetings, classroom/interview recording, whiteboard capture, and importing external audio.
 

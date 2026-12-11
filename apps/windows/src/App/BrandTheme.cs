@@ -103,6 +103,114 @@ public static class BrandTheme
         new(S(scale, left), S(scale, top), S(scale, right), S(scale, bottom));
     public static Padding Pad(float scale, int all) => new(S(scale, all));
 
+    /// <summary>Draws crisp geometric GDI+ vector glyphs (replacing legacy Unicode symbols like ◉/◷/▤/♪).</summary>
+    public static void DrawVectorIcon(Graphics g, string kind, RectangleF box, Color color, float strokePx)
+    {
+        using var pen = new Pen(color, strokePx)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
+        using var brush = new SolidBrush(color);
+        var pad = box.Width * 0.16f;
+        var r = new RectangleF(box.X + pad, box.Y + pad, box.Width - pad * 2f, box.Height - pad * 2f);
+        var cx = r.X + r.Width / 2f;
+        var cy = r.Y + r.Height / 2f;
+
+        switch (kind)
+        {
+            case "home":
+            {
+                // 2x2 rounded grid (workspace dashboard)
+                var cell = r.Width * 0.42f;
+                var gap = r.Width - cell * 2f;
+                var rad = Math.Max(1.5f, cell * 0.24f);
+                foreach (var (ox, oy) in new[] { (0f, 0f), (cell + gap, 0f), (0f, cell + gap), (cell + gap, cell + gap) })
+                {
+                    using var p = RoundedRect(new RectangleF(r.X + ox, r.Y + oy, cell, cell), rad);
+                    g.DrawPath(pen, p);
+                }
+                break;
+            }
+            case "history":
+            {
+                g.DrawEllipse(pen, r);
+                g.DrawLine(pen, cx, cy, cx, r.Y + r.Height * 0.28f);
+                g.DrawLine(pen, cx, cy, r.X + r.Width * 0.72f, cy + r.Height * 0.10f);
+                break;
+            }
+            case "cloud":
+            {
+                // Clean node/link glyph representing Azure / Gateway connection
+                var d = r.Width * 0.30f;
+                g.DrawEllipse(pen, r.X, cy - d / 2f, d, d);
+                g.DrawEllipse(pen, r.Right - d, r.Y, d, d);
+                g.DrawEllipse(pen, r.Right - d, r.Bottom - d, d, d);
+                g.DrawLine(pen, r.X + d, cy - d * 0.15f, r.Right - d, r.Y + d * 0.55f);
+                g.DrawLine(pen, r.X + d, cy + d * 0.15f, r.Right - d, r.Bottom - d * 0.55f);
+                break;
+            }
+            case "settings":
+            {
+                // 3-line sliders icon (clean Fluent settings glyph)
+                var y1 = r.Y + r.Height * 0.20f;
+                var y2 = cy;
+                var y3 = r.Bottom - r.Height * 0.20f;
+                g.DrawLine(pen, r.X, y1, r.Right, y1);
+                g.DrawLine(pen, r.X, y2, r.Right, y2);
+                g.DrawLine(pen, r.X, y3, r.Right, y3);
+                var k = Math.Max(3f, r.Width * 0.22f);
+                g.FillEllipse(brush, r.X + r.Width * 0.25f - k / 2f, y1 - k / 2f, k, k);
+                g.FillEllipse(brush, r.X + r.Width * 0.70f - k / 2f, y2 - k / 2f, k, k);
+                g.FillEllipse(brush, r.X + r.Width * 0.42f - k / 2f, y3 - k / 2f, k, k);
+                break;
+            }
+            case "external":
+            {
+                // Box with north-east arrow
+                var inset = r.Width * 0.18f;
+                g.DrawLine(pen, r.X, r.Y + inset, r.X, r.Bottom);
+                g.DrawLine(pen, r.X, r.Bottom, r.Right - inset, r.Bottom);
+                g.DrawLine(pen, r.X, r.Y + inset, r.X + r.Width * 0.42f, r.Y + inset);
+                g.DrawLine(pen, r.Right - inset, r.Bottom, r.Right - inset, r.Y + r.Height * 0.58f);
+                g.DrawLine(pen, cx - r.Width * 0.05f, cy + r.Height * 0.05f, r.Right, r.Y);
+                g.DrawLine(pen, r.Right - r.Width * 0.34f, r.Y, r.Right, r.Y);
+                g.DrawLine(pen, r.Right, r.Y, r.Right, r.Y + r.Height * 0.34f);
+                break;
+            }
+            case "doc":
+            {
+                using var p = RoundedRect(new RectangleF(r.X + r.Width * 0.08f, r.Y, r.Width * 0.84f, r.Height), Math.Max(2f, r.Width * 0.14f));
+                g.DrawPath(pen, p);
+                var lx = r.X + r.Width * 0.26f;
+                var rx = r.Right - r.Width * 0.26f;
+                g.DrawLine(pen, lx, r.Y + r.Height * 0.32f, rx, r.Y + r.Height * 0.32f);
+                g.DrawLine(pen, lx, cy, rx, cy);
+                g.DrawLine(pen, lx, r.Y + r.Height * 0.68f, cx + r.Width * 0.08f, r.Y + r.Height * 0.68f);
+                break;
+            }
+            case "audio":
+            {
+                // 4-bar waveform glyph
+                float[] heights = [0.38f, 0.85f, 0.58f, 0.72f];
+                var step = r.Width / (heights.Length - 1);
+                for (var i = 0; i < heights.Length; i++)
+                {
+                    var x = r.X + i * step;
+                    var half = (r.Height * heights[i]) / 2f;
+                    g.DrawLine(pen, x, cy - half, x, cy + half);
+                }
+                break;
+            }
+            default:
+            {
+                g.DrawEllipse(pen, r);
+                break;
+            }
+        }
+    }
+
     public static GraphicsPath RoundedRect(RectangleF r, float radius)
     {
         var path = new GraphicsPath();
@@ -488,9 +596,9 @@ public sealed class PillButton : Control
                 using var bp = BrandTheme.RoundedRect(badgeRect, 10f * scale);
                 using var bf = new SolidBrush(Color.FromArgb(26, badgeColor));
                 g.FillPath(bf, bp);
-                using var gf = BrandTheme.UiFont(12f, FontStyle.Bold);
-                TextRenderer.DrawText(g, BadgeGlyph, gf, Rectangle.Round(badgeRect), badgeColor,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                var iconInset = 6f * scale;
+                var iconBox = RectangleF.Inflate(badgeRect, -iconInset, -iconInset);
+                BrandTheme.DrawVectorIcon(g, BadgeGlyph, iconBox, badgeColor, Math.Max(1.6f, 1.7f * scale));
                 textLeft = padX + badgeSize + (int)(12 * scale);
             }
             var titleH = (int)(26 * scale);

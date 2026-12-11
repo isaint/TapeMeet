@@ -326,6 +326,7 @@ public sealed class RuntimeSupervisorStateTests
         Assert.Equal(TimeSpan.FromSeconds(1), delay.Delays.Single());
         delay.ReleaseNext();
         await fixture.Launcher.WaitForProcessCountAsync(2);
+        await EventuallyAsync(() => fixture.Supervisor.Current.Kind == RuntimeSupervisorStateKind.Running);
         Assert.Equal(RuntimeSupervisorStateKind.Running, fixture.Supervisor.Current.Kind);
     }
 
