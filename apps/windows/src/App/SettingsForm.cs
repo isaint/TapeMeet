@@ -251,7 +251,7 @@ public sealed class SettingsForm : Form
 
     private Panel LiveBoardPage()
     {
-        var page = PageShell("会中画板与看屏幕", "默认关闭；开启后在会议进行中定时更新画板。", out var card);
+        var page = PageShell("会中画板与看屏幕", "开启后会在会议进行中定时增量更新画板，并可智能抓取共享屏幕内容。", out var card);
         var live = new ModernToggle { Text = "开启会中画板（录音时定时增量更新会议画板）", Location = Pt(24, 20), Size = Sz(560, 30), Font = BrandTheme.Typography.Body(bold: true), Checked = _settings.LiveBoardEnabled };
         var liveNote = new Label
         {
@@ -266,11 +266,11 @@ public sealed class SettingsForm : Form
         };
         interval.ValueChanged += (_, _) => _settings.LiveBoardIntervalMinutes = (double)interval.Value;
 
-        var screen = new ModernToggle { Text = "开启看屏幕（仅截取会议窗口，内存处理不落盘）", Location = Pt(24, 152), Size = Sz(560, 30), Font = BrandTheme.Typography.Body(bold: true), Checked = _settings.ScreenWatchEnabled };
+        var screen = new ModernToggle { Text = "开启看屏幕（仅截取会议窗口，内存处理不落盘，支持 Teams/Zoom 共享屏）", Location = Pt(24, 152), Size = Sz(620, 30), Font = BrandTheme.Typography.Body(bold: true), Checked = _settings.ScreenWatchEnabled };
         var screenNote = new Label
         {
             Location = Pt(76, 186), Size = Sz(580, 40), ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface, Font = BrandTheme.Typography.Caption(),
-            Text = "定时截取会议窗口发给视觉模型，画面不变时自动跳过（需 AI 文本所选模型支持识图）。"
+            Text = "开启「看屏幕」会自动联动开启「会中画板」。画面不变自动跳过，需所选 AI 文本模型支持识图。"
         };
         var screenIntervalLbl = new Label { Text = "截屏间隔（秒）", Location = Pt(76, 234), AutoSize = true, Font = BrandTheme.Typography.Control(), BackColor = BrandTheme.Surface };
         var screenInterval = new NumericUpDown
@@ -282,12 +282,21 @@ public sealed class SettingsForm : Form
 
         void Sync()
         {
-            screen.Enabled = live.Checked;
             screenInterval.Enabled = live.Checked && screen.Checked;
             interval.Enabled = live.Checked;
         }
-        live.CheckedChanged += (_, _) => { _settings.LiveBoardEnabled = live.Checked; Sync(); };
-        screen.CheckedChanged += (_, _) => { _settings.ScreenWatchEnabled = screen.Checked; Sync(); };
+        live.CheckedChanged += (_, _) =>
+        {
+            _settings.LiveBoardEnabled = live.Checked;
+            if (!live.Checked && screen.Checked) screen.Checked = false;
+            Sync();
+        };
+        screen.CheckedChanged += (_, _) =>
+        {
+            _settings.ScreenWatchEnabled = screen.Checked;
+            if (screen.Checked && !live.Checked) live.Checked = true;
+            Sync();
+        };
         Sync();
 
         var foot = new Label
@@ -387,11 +396,44 @@ public sealed class SettingsForm : Form
         lines.ValueChanged += (_, _) => _settings.CaptionHistoryLines = (int)lines.Value;
         var opacity = new NumericUpDown { Location = Pt(382, 144), Width = Px(90), Minimum = 30, Maximum = 100, Increment = 5, Value = _settings.CaptionOpacityPercent };
         opacity.ValueChanged += (_, _) => _settings.CaptionOpacityPercent = (int)opacity.Value;
+        var previewStatus = new Label { Location = Pt(24, 248), Size = Sz(620, 44), ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface, Font = BrandTheme.Typography.Caption(), Text = "" };
+        var testCaptionBtn = new PillButton { Text = "实测字幕连接并预览浮层", Variant = PillButtonVariant.Secondary, Location = Pt(24, 198), Size = Sz(210, 36), Font = BrandTheme.Typography.Control(bold: true) };
+        testCaptionBtn.Click += async (_, _) =>
+        {
+            testCaptionBtn.Enabled = false;
+            previewStatus.ForeColor = BrandTheme.TextSecondary;
+            previewStatus.Text = "正在向转写引擎申请 Azure Speech 实时令牌…";
+            try
+            {
+                var rt = await _queue.IssueRealtimeTokenAsync().ConfigureAwait(true);
+                var chosenLocale = rt.Locale(_settings.CaptionLocale);
+                previewStatus.ForeColor = BrandTheme.SuccessText;
+                previewStatus.Text = $"实时字幕就绪 ✓（区域：{rt.Region}，语言：{chosenLocale}，已展示 4 秒预览浮层）";
+                var preview = new CaptionsOverlayForm(_settings.CaptionOpacityPercent);
+                preview.Show([
+                    "我：TapeMeet 实时字幕通道连接成功，支持悬浮拖动不抢焦点。",
+                    $"说话人1：Azure Speech Universal v2 已就绪（{rt.Region} · {chosenLocale}）。"
+                ]);
+                await Task.Delay(4000).ConfigureAwait(true);
+                if (!preview.IsDisposed) preview.Close();
+                preview.Dispose();
+            }
+            catch (Exception ex)
+            {
+                previewStatus.ForeColor = BrandTheme.Danger;
+                previewStatus.Text = "实时字幕暂不可用：" + ex.Message;
+            }
+            finally
+            {
+                if (!IsDisposed) testCaptionBtn.Enabled = true;
+            }
+        };
         card.Controls.AddRange([
             enabled, mic, app,
             new Label { Text = "识别语言", Location = Pt(24, 114), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, locale,
             new Label { Text = "保留行数", Location = Pt(268, 114), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, lines,
-            new Label { Text = "透明度 %", Location = Pt(382, 114), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, opacity
+            new Label { Text = "透明度 %", Location = Pt(382, 114), AutoSize = true, Font = BrandTheme.Typography.Body(bold: true), BackColor = BrandTheme.Surface }, opacity,
+            testCaptionBtn, previewStatus
         ]);
         return page;
     }

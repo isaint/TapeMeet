@@ -10,25 +10,27 @@ namespace AIMeetings.App;
 public sealed class CaptionsOverlayForm : Form
 {
     private readonly Label _text;
+    private readonly float _s;
     private Point _dragOrigin;
     private bool _dragging;
 
     public CaptionsOverlayForm(int opacityPercent)
     {
         AutoScaleMode = AutoScaleMode.None;
-        var s = BrandTheme.ScaleFactor(this);
+        _s = BrandTheme.ScaleFactor(this);
+        var s = _s;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
         BackColor = BrandTheme.BrandDeep;
         Opacity = Math.Clamp(opacityPercent, 30, 100) / 100.0;
-        Width = Math.Min(BrandTheme.S(s, 860), (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - BrandTheme.S(s, 64));
-        Height = BrandTheme.S(s, 108);
+        Width = Math.Min(BrandTheme.S(s, 880), (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - BrandTheme.S(s, 64));
+        Height = BrandTheme.S(s, 116);
         HandleCreated += (_, _) => BrandTheme.ApplyWindowChrome(this, BrandTheme.BrandDeep);
         Paint += (_, e) =>
         {
-            using var pen = new Pen(Color.FromArgb(110, 0xA7, 0x8B, 0xFA), Math.Max(1f, s));
+            using var pen = new Pen(Color.FromArgb(130, 0xA7, 0x8B, 0xFA), Math.Max(1f, s));
             e.Graphics.DrawRectangle(pen, 0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         };
         _text = new Label
@@ -38,7 +40,7 @@ public sealed class CaptionsOverlayForm : Form
             ForeColor = Color.White,
             Font = BrandTheme.Typography.Overlay(),
             TextAlign = ContentAlignment.MiddleLeft,
-            Padding = BrandTheme.Pad(s, 20, 12, 20, 12),
+            Padding = BrandTheme.Pad(s, 22, 14, 22, 14),
             UseMnemonic = false
         };
         Controls.Add(_text);
@@ -58,7 +60,25 @@ public sealed class CaptionsOverlayForm : Form
 
     public void Show(IReadOnlyList<string> lines)
     {
-        _text.Text = lines.Count == 0 ? "正在聆听实时字幕…" : string.Join(Environment.NewLine, lines);
+        var content = lines.Count == 0 ? "正在聆听实时字幕…" : string.Join(Environment.NewLine, lines);
+        _text.Text = content;
+        // Dynamically size height to fit configured history lines (1-8) cleanly without clipping.
+        var maxWidth = Math.Max(BrandTheme.S(_s, 320), Width - BrandTheme.S(_s, 44));
+        var measured = TextRenderer.MeasureText(content, _text.Font, new Size(maxWidth, int.MaxValue),
+            TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        var desiredHeight = Math.Clamp(measured.Height + BrandTheme.S(_s, 32), BrandTheme.S(_s, 92), BrandTheme.S(_s, 360));
+        if (Math.Abs(Height - desiredHeight) > BrandTheme.S(_s, 8))
+        {
+            var bottom = Bottom;
+            Height = desiredHeight;
+            Top = Math.Max(Screen.PrimaryScreen?.WorkingArea.Top ?? 0, bottom - Height);
+        }
+        if (!Visible) Show();
+    }
+
+    public void ShowStatus(string message)
+    {
+        _text.Text = message;
         if (!Visible) Show();
     }
 

@@ -2147,6 +2147,7 @@ public enum AzureResourceDiscovery {
         }
 
         // MAI Realtime / OpenAI Realtime 部署：走与 RealtimeCaptioner 完全一致的真实地址与 session.update 握手
+        // 注意：发一帧 120ms 静音 + commit 以便服务端真正校验部署是否存在（捕获 DeploymentNotFound）。
         let rtHost = binding.realtimeHost
         let rtPath = binding.wireFormat == .maiRealtime
             ? "/mai/v1/realtime?intent=transcription"
@@ -2191,16 +2192,46 @@ public enum AzureResourceDiscovery {
             @unknown default: replyData = Data()
             }
             let ev = (try? JSONSerialization.jsonObject(with: replyData) as? [String: Any]) ?? [:]
-            let secs = Date().timeIntervalSince(t0)
             if (ev["type"] as? String) == "error" {
+                let secs = Date().timeIntervalSince(t0)
                 let errMsg = ((ev["error"] as? [String: Any])?["message"] as? String) ?? "session.update 失败"
                 return LiveProbeResult(ok: false, seconds: secs, summary: "会话拒绝", detail: errMsg)
             }
+            // Append 120ms silent PCM16 + commit so Azure actually resolves the deployment (catches DeploymentNotFound).
+            let silenceB64 = Data(count: rtRate * 2 * 12 / 100).base64EncodedString()
+            let appendData = try JSONSerialization.data(withJSONObject: ["type": "input_audio_buffer.append", "audio": silenceB64])
+            try await ws.send(.string(String(decoding: appendData, as: UTF8.self)))
+            let commitData = try JSONSerialization.data(withJSONObject: ["type": "input_audio_buffer.commit"])
+            try await ws.send(.string(String(decoding: commitData, as: UTF8.self)))
+            for _ in 0..<8 {
+                let nextMsg = try await ws.receive()
+                let nextData: Data
+                switch nextMsg {
+                case let .string(s): nextData = Data(s.utf8)
+                case let .data(d): nextData = d
+                @unknown default: nextData = Data()
+                }
+                let nextEv = (try? JSONSerialization.jsonObject(with: nextData) as? [String: Any]) ?? [:]
+                let nextType = nextEv["type"] as? String ?? ""
+                if nextType == "error" || nextType == "conversation.item.input_audio_transcription.failed" {
+                    let secs = Date().timeIntervalSince(t0)
+                    let errObj = nextEv["error"] as? [String: Any]
+                    let code = errObj?["code"] as? String ?? ""
+                    let msg = errObj?["message"] as? String ?? "实时转写部署不可用"
+                    return LiveProbeResult(ok: false, seconds: secs,
+                                           summary: code.isEmpty ? "转写失败" : code,
+                                           detail: msg)
+                }
+                if nextType == "conversation.item.input_audio_transcription.completed" {
+                    break
+                }
+            }
+            let secs = Date().timeIntervalSince(t0)
             return LiveProbeResult(ok: true, statusCode: 101, seconds: secs,
                                    summary: String(format: "%.1fs", secs),
                                    detail: binding.wireFormat == .maiRealtime
-                                       ? "MAI Realtime WebSocket (\(rtRate / 1000)kHz) 握手通过"
-                                       : "OpenAI Realtime WebSocket (\(rtRate / 1000)kHz) 握手通过")
+                                       ? "MAI Realtime WebSocket (\(rtRate / 1000)kHz) 音频实测通过"
+                                       : "OpenAI Realtime WebSocket (\(rtRate / 1000)kHz) 音频实测通过")
         } catch {
             let secs = Date().timeIntervalSince(t0)
             let http = (ws.response as? HTTPURLResponse)?.statusCode

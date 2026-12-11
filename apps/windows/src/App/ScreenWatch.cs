@@ -36,14 +36,45 @@ public sealed class Win32MeetingWindowLocator(IWindowEnumerator windows) : IMeet
     public static nint Choose(IReadOnlyList<WindowInfo> windows, DetectedMeeting meeting)
     {
         if (meeting.ProcessId <= 0 || NeverCaptured.Contains(meeting.AppName)) return nint.Zero;
-        var candidates = windows
+        var pattern = MeetingPatterns.All.FirstOrDefault(p => string.Equals(p.AppName, meeting.AppName, StringComparison.OrdinalIgnoreCase));
+
+        // 1. Collect all windows of the meeting process AND (for multi-process meeting apps like
+        //    Microsoft Teams WebView2 / Zoom / Feishu / TencentMeeting) sibling processes of the
+        //    same app, because the shared-screen stage is frequently hosted in a sibling PID.
+        var pidCandidates = windows
             .Where(w => w.ProcessId == meeting.ProcessId && w.Handle != nint.Zero && w.Width >= MinWidth && w.Height >= MinHeight)
             .ToList();
-        var exact = candidates.Where(w => string.Equals(w.Title, meeting.Title, StringComparison.Ordinal))
+        var exact = pidCandidates.Where(w => string.Equals(w.Title, meeting.Title, StringComparison.Ordinal))
             .OrderByDescending(w => (long)w.Width * w.Height).FirstOrDefault();
         if (exact is not null) return exact.Handle;
         if (TitleOnlyApps.Contains(meeting.AppName)) return nint.Zero;
-        return candidates.OrderByDescending(w => (long)w.Width * w.Height).FirstOrDefault()?.Handle ?? nint.Zero;
+
+        var siblingCandidates = pattern is not null
+            ? windows
+                .Where(w => w.ProcessId != meeting.ProcessId && w.Handle != nint.Zero && w.Width >= MinWidth && w.Height >= MinHeight
+                            && pattern.ProcessNames.Contains(w.ProcessName, StringComparer.OrdinalIgnoreCase))
+                .ToList()
+            : [];
+        var siblingExact = !string.IsNullOrWhiteSpace(meeting.Title)
+            ? siblingCandidates.Where(w => string.Equals(w.Title, meeting.Title, StringComparison.Ordinal))
+                .OrderByDescending(w => (long)w.Width * w.Height).FirstOrDefault()
+            : null;
+        if (siblingExact is not null) return siblingExact.Handle;
+
+        // Pick the best window across PID + sibling processes: prefer dedicated screen-share / presentation
+        // windows (matching macOS MeetingWindowPicker tier 3), then largest area.
+        var combined = pidCandidates.Concat(siblingCandidates).ToList();
+        static bool IsShareStage(string title) =>
+            !string.IsNullOrWhiteSpace(title) && (
+                title.Contains("sharing", StringComparison.OrdinalIgnoreCase)
+                || title.Contains("screen share", StringComparison.OrdinalIgnoreCase)
+                || title.Contains("共享", StringComparison.Ordinal)
+                || title.Contains("投屏", StringComparison.Ordinal)
+                || title.Contains("演示", StringComparison.Ordinal));
+        return combined
+            .OrderByDescending(w => IsShareStage(w.Title) ? 1 : 0)
+            .ThenByDescending(w => (long)w.Width * w.Height)
+            .FirstOrDefault()?.Handle ?? nint.Zero;
     }
 }
 
@@ -83,6 +114,16 @@ public sealed partial class Win32WindowImageSource : IWindowImageSource
                     }
                 }
                 finally { graphics.ReleaseHdc(target); }
+
+                // Hardware-accelerated WebView2 / Electron / DirectComposition stages (Teams, Zoom,
+                // TencentMeeting screen share) sometimes return true from PrintWindow with an all-black
+                // buffer. When the captured frame is blank and the window is currently visible on the
+                // desktop, fall back to CopyFromScreen of that window's exact bounds.
+                if (ok && ScreenImageMath.IsBlank(ScreenImageMath.GrayThumbnail(bitmap)) && IsWindowVisible(window))
+                {
+                    try { graphics.CopyFromScreen(rect.Left, rect.Top, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy); }
+                    catch (Exception) { }
+                }
             }
             return ok ? bitmap : null;
         }
@@ -102,6 +143,10 @@ public sealed partial class Win32WindowImageSource : IWindowImageSource
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsIconic(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindowVisible(nint hWnd);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -280,9 +325,12 @@ public sealed class ScreenWatcher : IDisposable
 
     private async Task LoopAsync(Session session)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Clamp(_settings.ScreenWatchIntervalSeconds, 15, 600)));
         try
         {
+            // Capture an initial slide shortly after recording starts instead of waiting a full interval.
+            await Task.Delay(TimeSpan.FromSeconds(5), session.Cts.Token).ConfigureAwait(false);
+            _ = TickAsync();
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Clamp(_settings.ScreenWatchIntervalSeconds, 15, 600)));
             while (await timer.WaitForNextTickAsync(session.Cts.Token).ConfigureAwait(false))
                 _ = TickAsync();
         }

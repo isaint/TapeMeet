@@ -75,7 +75,7 @@ public enum MeetingWindowPicker {
         guard !title.isEmpty else { return false }
         let low = title.lowercased()
         let hints = ["screen sharing", "screen share", "sharing screen", "content sharing",
-                     "共享屏幕", "屏幕共享", "正在共享", "共享内容"]
+                     "共享屏幕", "屏幕共享", "正在共享", "共享内容", "投屏", "演示"]
         return hints.contains { low.contains($0) }
     }
 

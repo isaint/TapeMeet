@@ -201,7 +201,18 @@ public sealed class TrayApplicationContext : ApplicationContext
         _captions.CaptionReceived += (_, caption) => { _board.Apply(caption); OnUi(RefreshOverlay); };
         // Captions failing must not read as a quiet meeting: recording carries on, but the
         // overlay would otherwise sit empty with nothing saying why.
-        _captions.Unavailable += (_, message) => Balloon("Live captions", message);
+        _captions.Unavailable += (_, message) =>
+        {
+            Balloon("实时字幕", message);
+            OnUi(() =>
+            {
+                if (_settings.LiveCaptions && _coordinator.State == RecordingCoordinatorState.Recording)
+                {
+                    _overlay ??= new CaptionsOverlayForm(_settings.CaptionOpacityPercent);
+                    _overlay.ShowStatus("⚠ 实时字幕不可用：" + message);
+                }
+            });
+        };
         _queue.StatusChanged += (_, s) =>
         {
             OnUi(UpdateIcon);
