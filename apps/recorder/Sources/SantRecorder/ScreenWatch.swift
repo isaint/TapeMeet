@@ -21,6 +21,8 @@ final class ScreenWatch: NSObject, SCContentSharingPickerObserver, SCStreamOutpu
     var onEnded: () -> Void = {}
     /// 2.20.2：会议窗口看不到了（主线程），给系统通知用。
     var onBlind: (ScreenBlindReason) -> Void = { _ in }
+    /// 录屏 TCC 权限被拒绝（主线程），供会中助手展示「打开录屏权限设置」入口。
+    var onPermissionDenied: () -> Void = {}
 
     let session: ScreenSession
     private let started: Date
@@ -31,6 +33,7 @@ final class ScreenWatch: NSObject, SCContentSharingPickerObserver, SCStreamOutpu
     private var lastFrame = Date.distantPast      // 最近一帧有画面（complete / idle）的时间
     private var lastStatus: SCFrameStatus = .complete
     private var paused = false
+    private var permissionDenied = false
     private var source = ""
     private var watchdog: Timer?
     private var stopped = false
@@ -58,6 +61,7 @@ final class ScreenWatch: NSObject, SCContentSharingPickerObserver, SCStreamOutpu
     }
 
     var isWatching: Bool { lock.lock(); defer { lock.unlock() }; return stream != nil }
+    var isPermissionDenied: Bool { lock.lock(); defer { lock.unlock() }; return permissionDenied }
 
     // MARK: 选择窗
 
@@ -105,13 +109,17 @@ final class ScreenWatch: NSObject, SCContentSharingPickerObserver, SCStreamOutpu
     /// 开始自动看 target 这个 App 的会议窗口。马上找一次，找不到就每 5 秒再找（会议窗口可能还没开）。
     /// found：第一次找的结果（主线程），给手动点「看屏幕」时决定要不要退回选择窗。
     func watchApp(_ t: MeetingWindowPicker.Target, found: @escaping @MainActor (Bool) -> Void = { _ in }) {
-        locked { target = t }
+        locked { target = t; permissionDenied = false }
+        if !CGPreflightScreenCaptureAccess() {
+            // 首次触发时向系统登记录屏权限条目，并让后续 SCShareableContent 明确返回权限状态
+            _ = CGRequestScreenCaptureAccess()
+        }
         status("在找 \(t.appName) 的会议窗口…", false)
         Task { [weak self] in
             let ok = await self?.retarget() ?? false
             await MainActor.run { [weak self] in
                 found(ok)
-                guard let self, !ok, self.locked({ self.target != nil && !self.stopped }) else { return }
+                guard let self, !ok, self.locked({ self.target != nil && !self.stopped && !self.permissionDenied }) else { return }
                 self.status("还没看到 \(t.appName) 的会议窗口，开了会会自动接上", false)
                 self.searchTimer?.invalidate()
                 self.searchTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -122,6 +130,20 @@ final class ScreenWatch: NSObject, SCContentSharingPickerObserver, SCStreamOutpu
                 }
             }
         }
+    }
+
+    private func markPermissionDenied() {
+        locked { permissionDenied = true }
+        DispatchQueue.main.async {
+            self.searchTimer?.invalidate()
+            self.searchTimer = nil
+            self.onPermissionDenied()
+            if Date().timeIntervalSince(self.noticed[.permissionDenied] ?? .distantPast) > 180 {
+                self.noticed[.permissionDenied] = Date()
+                self.onBlind(.permissionDenied)
+            }
+        }
+        status(ScreenBlindReason.permissionDenied.status, false)
     }
 
     private func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
@@ -139,6 +161,9 @@ final class ScreenWatch: NSObject, SCContentSharingPickerObserver, SCStreamOutpu
         let content: SCShareableContent
         do { content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) } catch {
             logger.error("shareable content: \(error.localizedDescription, privacy: .public)")
+            if ScreenCaptureErrorClassifier.isPermissionDenied(error) || !CGPreflightScreenCaptureAccess() {
+                markPermissionDenied()
+            }
             return isWatching
         }
         let me = ProcessInfo.processInfo.processIdentifier
@@ -188,7 +213,11 @@ final class ScreenWatch: NSObject, SCContentSharingPickerObserver, SCStreamOutpu
             if let err {
                 logger.error("start capture: \(err.localizedDescription, privacy: .public)")
                 self.lock.lock(); self.stream = nil; self.lock.unlock()
-                self.status("截不了屏幕：\(err.localizedDescription)", false)
+                if ScreenCaptureErrorClassifier.isPermissionDenied(err) || !CGPreflightScreenCaptureAccess() {
+                    self.markPermissionDenied()
+                } else {
+                    self.status("截不了屏幕：\(err.localizedDescription)", false)
+                }
                 DispatchQueue.main.async { self.onEnded() }
                 return
             }
@@ -373,6 +402,11 @@ final class ScreenWatch: NSObject, SCContentSharingPickerObserver, SCStreamOutpu
         let code = (error as NSError).code
         logger.info("stream stopped: \(code) \(error.localizedDescription, privacy: .public)")
         lock.lock(); self.stream = nil; let t = target; current = nil; let done = stopped; lock.unlock()
+        if ScreenCaptureErrorClassifier.isPermissionDenied(error) || !CGPreflightScreenCaptureAccess() {
+            markPermissionDenied()
+            DispatchQueue.main.async { self.stop(); self.onEnded() }
+            return
+        }
         // 2.20 自动模式：会议窗口关了（比如从大厅进了会议、会议结束）不算停，接着找。
         if let t, code != -3817, !done {
             DispatchQueue.main.async { self.watchApp(t) }

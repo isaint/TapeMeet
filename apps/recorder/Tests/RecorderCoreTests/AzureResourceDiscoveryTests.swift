@@ -502,7 +502,7 @@ final class AzureResourceDiscoveryTests: XCTestCase {
         let rt = RealtimeSettings.load(d)
         XCTAssertEqual(rt.host, "demo-speech-c.services.ai.azure.com")
         XCTAssertEqual(rt.model, "mai-transcribe-2-streaming")
-        XCTAssertEqual(rt.rate, 16000)
+        XCTAssertEqual(rt.rate, 24000)
         XCTAssertEqual(rt.subscription, demoSub1)
 
         let post = try XCTUnwrap(PostTranscript.AzureOptions.load(d))

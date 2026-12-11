@@ -45,7 +45,7 @@ public struct RealtimeSettings: Sendable {
                     host: role.realtimeHost,
                     path: "/mai/v1/realtime?intent=transcription",
                     model: role.model,
-                    language: languageHint(d), delay: nil, rate: 16000,
+                    language: languageHint(d), delay: nil, rate: 24000,
                     commitSeconds: commit, subscription: sub)
             case .openaiRealtime:
                 let isLive = role.model.lowercased().contains("live")
@@ -74,7 +74,7 @@ public struct RealtimeSettings: Sendable {
                 host: d.string(forKey: "captionMaiHost") ?? Personal.swcServices,
                 path: "/mai/v1/realtime?intent=transcription",
                 model: d.string(forKey: "captionMaiDeployment") ?? "mai-transcribe-2-streaming",
-                language: languageHint(d), delay: nil, rate: 16000,
+                language: languageHint(d), delay: nil, rate: 24000,
                 commitSeconds: commit, subscription: sub)
         }
         return RealtimeSettings(
@@ -192,7 +192,7 @@ final class RealtimeLane: @unchecked Sendable {
             } catch {
                 failures += 1
                 logger.error("\(self.source.rawValue, privacy: .public) connect: \(error.localizedDescription, privacy: .public)")
-                if failures >= 4 || (error is CaptionError && failures >= 2) { onGiveUp(error); return }
+                if CaptionError.isPermanentNetworkError(error) || failures >= 4 || (error is CaptionError && failures >= 2) { onGiveUp(error); return }
                 try? await Task.sleep(nanoseconds: UInt64(min(20, 0.5 * pow(2, Double(failures))) * 1e9))
                 continue
             }
@@ -244,7 +244,12 @@ final class RealtimeLane: @unchecked Sendable {
             } catch {
                 failures += 1
                 logger.error("\(self.source.rawValue, privacy: .public) send: \(error.localizedDescription, privacy: .public)")
-                if failures >= 4 { onGiveUp(CaptionError.connect(error.localizedDescription)); return }
+                if CaptionError.isPermanentNetworkError(error) || failures >= 4 {
+                    ws.cancel(with: .normalClosure, reason: nil)
+                    receiver.cancel()
+                    onGiveUp(CaptionError.connect(error.localizedDescription))
+                    return
+                }
             }
             ws.cancel(with: .normalClosure, reason: nil)
             receiver.cancel()

@@ -52,7 +52,9 @@ final class CompanionModel: ObservableObject {
     @Published var screenPages: [ScreenPage] = []
     @Published var screenStatus = ""
     @Published var screenOn = false
+    @Published var screenPermissionDenied = false
     var onScreen: () -> Void = {}
+    var onOpenScreenPrivacy: () -> Void = {}
     /// 屏幕上的页（不含没共享内容的画面），最新的在后。
     var pagesShown: [ScreenPage] { screenPages.filter { !$0.isEmpty && !$0.brief } }
 
@@ -1699,10 +1701,22 @@ private struct RecapView: View {
         let pages = m.pagesShown
         section("屏幕" + (pages.isEmpty ? "" : "（\(Set(pages.map(\.no)).count) 页）")) {
             HStack(spacing: 8) {
-                Image(systemName: m.screenOn ? "eye" : "eye.slash").foregroundStyle(m.screenOn ? .green : .secondary).font(.caption)
-                Text(m.screenStatus.isEmpty ? "没在看共享屏幕" : m.screenStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Image(systemName: m.screenPermissionDenied ? "lock.shield.fill" : (m.screenOn ? "eye" : "eye.slash"))
+                    .foregroundStyle(m.screenPermissionDenied ? .orange : (m.screenOn ? .green : .secondary))
+                    .font(.caption)
+                Text(m.screenStatus.isEmpty ? "没在看共享屏幕" : m.screenStatus)
+                    .font(.caption)
+                    .foregroundStyle(m.screenPermissionDenied ? .primary : .secondary)
+                    .lineLimit(2)
                 Spacer()
-                Button(m.screenOn ? "停止" : "看屏幕…") { m.onScreen() }.controlSize(.small).disabled(!m.active && !m.screenOn)
+                if m.screenPermissionDenied {
+                    Button("打开录屏权限") { m.onOpenScreenPrivacy() }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                }
+                Button(m.screenOn ? "停止" : (m.screenPermissionDenied ? "重试" : "看屏幕…")) { m.onScreen() }
+                    .controlSize(.small)
+                    .disabled(!m.active && !m.screenOn)
             }
             if !m.state.screen.isEmpty { Text(m.state.screen).fixedSize(horizontal: false, vertical: true) }
             if let cur = pages.last {

@@ -153,6 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.companionUI.showOverview()
         }
         companionUI.model.onScreen = { [weak self] in self?.toggleScreen() }
+        companionUI.model.onOpenScreenPrivacy = {
+            NSWorkspace.shared.open(ScreenCaptureErrorClassifier.privacySettingsURL)
+        }
         companionUI.model.onAddNote = { [weak self] in self?.addNote($0) }
         companionUI.model.onDeleteNote = { [weak self] in self?.deleteNote($0) }
         companionUI.model.onAsk = { [weak self] in self?.ask($0) }
@@ -663,9 +666,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var settings = CaptionSettings.load()
         settings.phrases = meetingPhrases
         let backend = defaults.string(forKey: "captionRealtimeBackend") ?? "mai"
-        // 本机离线模型模式：实时字幕直接走 Apple 本机离线语音（零联网、$0），会后转写再走本机 Whisper/Qwen ASR
+        // 本机离线模型模式（或在云端模式下显式选中 Apple 本机离线语音兜底）：实时字幕直接走 Apple 本机离线语音
         let conn = Connection.current()
-        if conn.usesLocal {
+        if conn.usesLocal || RoleSelectionStore.load(.speechStreaming, scope: conn.activeScope)?.wireFormat == .localSpeech {
             fallbackToLocal(router: router, handler: handler, reason: nil)
             return
         }
@@ -774,6 +777,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var ws = RealtimeSettings.load()
         ws.phrases = meetingPhrases
         ws.host = defaults.string(forKey: "captionWhisperHost") ?? Personal.swcOpenAI
+        if ws.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            fallbackToLocal(router: router, handler: handler, reason: reason)
+            return
+        }
         ws.path = "/openai/v1/realtime?intent=transcription"
         ws.model = defaults.string(forKey: "captionWhisperDeployment") ?? "gpt-realtime-whisper"
         ws.delay = defaults.string(forKey: "captionDelay") ?? "low"
@@ -1162,10 +1169,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 开着字幕（录音或只听）时才能看：页要和字幕对上时间，也要进「到哪了」。
     private var canWatchScreen: Bool { recorder.isRecording || listen != nil }
 
-    /// 2.20：录会议软件时，字幕一开就自动看它的会议窗口（设置里可关）。现场录音、只听不录不自动看。
+    /// 解析当前应自动捕获的会议窗口目标：
+    /// 1) 正在录制的会议/出声软件（排除 Mail/Finder 等典型无声软件）；
+    /// 2) 否则实时检测活跃会议窗口（Zoom / Teams / 飞书 / 腾讯会议 / Webex / 钉钉）；
+    /// 3) 再按当前日历标题与正在运行的会议软件兜底。
+    private func resolveScreenWatchTarget() -> MeetingWindowPicker.Target? {
+        if recorder.isRecording, appTrackExpected, let t = recTarget {
+            let cand = RunningAppCandidate(pid: t.pid, name: t.appName, bundleID: t.bundleID)
+            if !MeetingAppRanking.isLikelySilentApp(cand) {
+                return t
+            }
+        }
+        if let m = watcher.detectNow() {
+            let bid = m.bundleURL.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? ""
+            return MeetingWindowPicker.Target(appName: m.appName, pid: m.pid, bundleID: bid)
+        }
+        let running = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.bundleURL != nil && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
+            .map { RunningAppCandidate(pid: $0.processIdentifier, name: $0.localizedName ?? "", bundleID: $0.bundleIdentifier ?? "", bundleURL: $0.bundleURL) }
+        if let meet = MeetingAppRanking.preferredMeetingApp(from: running, calendarTitle: recTitle) {
+            return MeetingWindowPicker.Target(appName: meet.name, pid: meet.pid, bundleID: meet.bundleID)
+        }
+        return nil
+    }
+
+    /// 2.20：录会议软件（或检测到正在开会）时，字幕一开就自动看它的会议窗口（设置里可关）。
     private func autoWatchScreen() {
         guard recorder.isRecording, screenWatch == nil, defaults.object(forKey: "screenAuto") as? Bool ?? true,
-              let t = recTarget, appTrackExpected else { return }
+              let t = resolveScreenWatchTarget() else { return }
         let w = newScreenWatch()
         w.watchApp(t)
     }
@@ -1174,10 +1205,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let w = screenWatch { w.stop(); screenWatch = nil; screenStopped("已停止看屏幕"); return }
         guard canWatchScreen else { notify("先开始录音或打开实时字幕", "屏幕上的页要和字幕对上时间"); return }
         let w = newScreenWatch()
-        // 录会议软件：先自动找它的会议窗口；找不到（或现场 / 只听）再弹系统选择窗。
-        if recorder.isRecording, appTrackExpected, let t = recTarget {
+        // 优先自动捕捉正在录制的会议软件或当前活跃会议窗口；仅在找不到窗口且非权限被拒时才弹系统选择窗。
+        if let t = resolveScreenWatchTarget() {
             w.watchApp(t) { [weak self, weak w] ok in
-                guard !ok, let self, let w, self.screenWatch === w else { return }
+                guard !ok, let self, let w, self.screenWatch === w, !w.isPermissionDenied else { return }
                 w.pick()
             }
         } else {
@@ -1203,6 +1234,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, self.screenWatch === w else { return }
             self.companionUI.model.screenStatus = text
             self.companionUI.model.screenOn = on
+            if on { self.companionUI.model.screenPermissionDenied = false }
+            self.refresh()
+        }
+        w.onPermissionDenied = { [weak self] in
+            guard let self, self.screenWatch === w else { return }
+            self.companionUI.model.screenPermissionDenied = true
+            self.companionUI.model.screenOn = false
             self.refresh()
         }
         w.onBlind = { [weak self] r in
@@ -1217,6 +1255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         screenWatch = w
         companionUI.model.screenOn = false
+        companionUI.model.screenPermissionDenied = false
         return w
     }
 
@@ -1260,6 +1299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let s = screenSession
         screenSession = nil
         companionUI.model.screenOn = false
+        companionUI.model.screenPermissionDenied = false
         companionUI.model.screenStatus = ""
         companionUI.model.screenPages = []
         return s
@@ -1509,11 +1549,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(row("一键录音  ⌃⌥R", #selector(quickRecord), symbol: "record.circle"))
             menu.addItem(row("开始现场录音", #selector(startLive), key: "r", symbol: "mic"))
             let sub = NSMenu()
-            let apps = NSWorkspace.shared.runningApplications
+            let runningApps = NSWorkspace.shared.runningApplications
                 .filter { $0.activationPolicy == .regular && $0.bundleURL != nil && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
-                .sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
-            for app in apps {
-                let mi = NSMenuItem(title: app.localizedName ?? "?", action: #selector(startApp(_:)), keyEquivalent: "")
+            var byPID: [pid_t: NSRunningApplication] = [:]
+            for app in runningApps { byPID[app.processIdentifier] = app }
+            let candidates = runningApps.map {
+                RunningAppCandidate(
+                    pid: $0.processIdentifier,
+                    name: $0.localizedName ?? "?",
+                    bundleID: $0.bundleIdentifier ?? "",
+                    bundleURL: $0.bundleURL
+                )
+            }
+            let sortedCandidates = MeetingAppRanking.sortForPicker(candidates)
+            var addedMeetingHeader = false
+            var addedOtherDivider = false
+            for cand in sortedCandidates {
+                guard let app = byPID[cand.pid] else { continue }
+                let isMeet = MeetingAppRanking.isKnownMeetingApp(cand)
+                if isMeet && !addedMeetingHeader {
+                    let hdr = NSMenuItem(title: "正在运行的会议软件", action: nil, keyEquivalent: "")
+                    hdr.isEnabled = false
+                    sub.addItem(hdr)
+                    addedMeetingHeader = true
+                } else if !isMeet && addedMeetingHeader && !addedOtherDivider {
+                    sub.addItem(.separator())
+                    addedOtherDivider = true
+                }
+                let mi = NSMenuItem(title: cand.name, action: #selector(startApp(_:)), keyEquivalent: "")
                 mi.representedObject = app
                 mi.target = self
                 if let ic = app.icon?.copy() as? NSImage { ic.size = NSSize(width: 16, height: 16); mi.image = ic }
@@ -1797,6 +1860,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func startApp(_ sender: NSMenuItem) {
         guard let app = sender.representedObject as? NSRunningApplication else { return }
+        let picked = RunningAppCandidate(
+            pid: app.processIdentifier,
+            name: app.localizedName ?? "录音",
+            bundleID: app.bundleIdentifier ?? "",
+            bundleURL: app.bundleURL
+        )
+        if MeetingAppRanking.isLikelySilentApp(picked) {
+            let others = NSWorkspace.shared.runningApplications
+                .filter { $0.activationPolicy == .regular && $0.bundleURL != nil && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
+                .map { RunningAppCandidate(pid: $0.processIdentifier, name: $0.localizedName ?? "", bundleID: $0.bundleIdentifier ?? "", bundleURL: $0.bundleURL) }
+            if let meet = MeetingAppRanking.preferredMeetingApp(from: others) {
+                notify("提示：\(picked.name) 通常没有会议声音", "检测到 \(meet.name) 正在运行，若对方无声请改选 \(meet.name)")
+            }
+        }
         start(app: app.localizedName, bundle: app.bundleURL, title: app.localizedName ?? "录音", meeting: nil)
     }
 
@@ -1823,7 +1900,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let m = watcher.detectNow() {
             start(app: m.appName, bundle: m.bundleURL, title: m.title, meeting: m)
         } else {
-            startLive()
+            let running = NSWorkspace.shared.runningApplications
+                .filter { $0.activationPolicy == .regular && $0.bundleURL != nil && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
+                .map { RunningAppCandidate(pid: $0.processIdentifier, name: $0.localizedName ?? "", bundleID: $0.bundleIdentifier ?? "", bundleURL: $0.bundleURL) }
+            let calTitle = CalendarContext.current(appTitle: "")?["title"] as? String
+            if let meet = MeetingAppRanking.preferredMeetingApp(from: running, calendarTitle: calTitle) {
+                start(app: meet.name, bundle: meet.bundleURL, title: meet.name, meeting: nil)
+            } else {
+                startLive()
+            }
         }
         if recorder.isRecording { notify("开始录音：\(recApp)", "\(recTitle)  ·  再按 ⌃⌥R 停止") }
         refresh()

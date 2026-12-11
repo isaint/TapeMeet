@@ -339,6 +339,18 @@ def _fast_transcription_tier(account: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _supports_mai_realtime(account: Mapping[str, Any]) -> bool:
+    """True when an AIServices account exposes resource-native MAI Realtime + Speech STT."""
+    if not canonical_endpoint(account):
+        return False
+    if account["kind"].lower() != "aiservices":
+        return False
+    keys = _lower_endpoint_keys(account)
+    if not keys:
+        return False
+    return _supports_speech(account) and any("mai realtime" in k for k in keys)
+
+
 def _supports_translator(account: Mapping[str, Any]) -> bool:
     if not canonical_endpoint(account):
         return False
@@ -346,6 +358,35 @@ def _supports_translator(account: Mapping[str, Any]) -> bool:
     if kind == "texttranslation":
         return True
     return any("texttranslation" in k or "translator" in k for k in _lower_endpoint_keys(account))
+
+
+def _next_arm_link(payload: Any) -> str | None:
+    if not isinstance(payload, Mapping):
+        return None
+    raw = payload.get("nextLink")
+    if isinstance(raw, str) and raw.startswith(ARM_BASE + "/"):
+        return raw
+    return None
+
+
+def _fetch_arm_pages(initial_url: str, token: str, fetcher: Fetcher, max_pages: int = 50) -> tuple[int, list[dict[str, Any]]]:
+    """Follow ARM ``nextLink`` pagination and return ``(first_non200_or_200, merged_values)``."""
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    url: str | None = initial_url
+    for _ in range(max_pages):
+        if not url or url in seen:
+            break
+        seen.add(url)
+        code, payload = fetcher(url, token)
+        if code != 200:
+            return code, merged
+        if isinstance(payload, Mapping):
+            vals = payload.get("value")
+            if isinstance(vals, list):
+                merged.extend(v for v in vals if isinstance(v, dict))
+        url = _next_arm_link(payload)
+    return 200, merged
 
 
 def discover_azure(subscription_id: str | None = None, runner: Runner | None = None,
@@ -362,14 +403,14 @@ def discover_azure(subscription_id: str | None = None, runner: Runner | None = N
         raise PermanentError("订阅 ID 无效")
     token = arm_token(subscription_id, runner)
     sub = urllib.parse.quote(subscription_id, safe="")
-    code, payload = fetcher(
+    code, raw_accounts = _fetch_arm_pages(
         f"{ARM_BASE}/subscriptions/{sub}/providers/Microsoft.CognitiveServices/accounts"
-        f"?api-version={ARM_API_VERSION}", token)
+        f"?api-version={ARM_API_VERSION}", token, fetcher)
     if code in (401, 403):
         raise PermanentError(f"没有权限列出资源（HTTP {code}）：需要订阅或资源组的 Reader 角色")
     if code != 200:
         raise RetryableError(f"查询 Cognitive Services 资源失败（HTTP {code or '网络错误'}）")
-    accounts = parse_accounts(payload)
+    accounts = parse_accounts({"value": raw_accounts})
 
     def deployments_of(account: Mapping[str, Any]) -> tuple[str, list[dict[str, Any]], str | None]:
         rg = resource_group(account["id"])
@@ -378,9 +419,9 @@ def discover_azure(subscription_id: str | None = None, runner: Runner | None = N
         url = (f"{ARM_BASE}/subscriptions/{sub}/resourceGroups/{urllib.parse.quote(rg, safe='')}"
                f"/providers/Microsoft.CognitiveServices/accounts/"
                f"{urllib.parse.quote(account['name'], safe='')}/deployments?api-version={ARM_API_VERSION}")
-        status, body = fetcher(url, token)
+        status, raw_deps = _fetch_arm_pages(url, token, fetcher)
         if status == 200:
-            return account["id"], _parse_deployments_raw(body), None
+            return account["id"], _parse_deployments_raw({"value": raw_deps}), None
         if status in (401, 403):
             return account["id"], [], f"{account['name']}：无权读取部署列表（HTTP {status}，需 Reader 角色）"
         return account["id"], [], None
@@ -489,6 +530,8 @@ def _text_priority(n: str, anthropic: bool) -> int:
         return 20
     if "claude-haiku" in n:
         return 22
+    if "mai-thinking" in n or "mai-ds" in n:
+        return 23
     if anthropic:
         return 24
     if any(k in n for k in ("deepseek", "kimi", "gemini", "grok")):
@@ -547,15 +590,13 @@ def _evaluate_model(
 
     # Gate 3: Speech & Audio separation
     mai = "mai-transcribe" in n or "mai_transcribe" in n
-    if mai and "stream" in n:
+    rt_stt_cap = _cap_flag(capabilities, "realtimeTranscription") is True
+    if (mai and "stream" in n) or (rt_stt_cap and "mai" in n):
         return [("speechStreaming", "maiRealtime", 5 if ("2.5" in n or "2-5" in n) else 8, None)], None
 
-    if "gpt-live-transcribe" in n or ("realtime" in n and any(k in n for k in ("whisper", "transcribe"))):
+    if rt_stt_cap or "gpt-live-transcribe" in n or ("realtime" in n and any(k in n for k in ("whisper", "transcribe"))):
         prio = 18 if "whisper" in n else 22 if "live-transcribe" in n else 25
         return [("speechStreaming", "openaiRealtime", prio, None)], None
-
-    if "realtime" in n or _cap_flag(capabilities, "realtime") is True:
-        return [], ("conversationalRealtime", "Conversational realtime model (not pure STT)")
 
     is_qwen_asr = "qwen" in n and ("asr" in n or "audio" in n)
     is_batch_audio = (
@@ -581,6 +622,14 @@ def _evaluate_model(
         else:
             prio = 28
         return [("fastTranscription", "fastTranscription" if mai else "openaiAudio", prio, diarize)], None
+
+    if (
+        "realtime" in n
+        or _cap_flag(capabilities, "realtime") is True
+        or _cap_flag(capabilities, "realtimeLive") is True
+        or _cap_flag(capabilities, "realtimeTranslation") is True
+    ):
+        return [], ("conversationalRealtime", "Conversational realtime model (not pure STT)")
 
     # Gate 4: ARM capabilities gate + chat model admission
     chat_cap = _cap_flag(capabilities, "chatCompletion")
@@ -848,7 +897,7 @@ def _finish(
     for bucket in BUCKETS:
         seen: set[str] = set()
         unique = [o for o in buckets[bucket] if not (o["id"] in seen or seen.add(o["id"]))]
-        unique.sort(key=lambda o: (not o["supportedOnWindows"], o["priority"], o["displayName"].lower()))
+        unique.sort(key=lambda o: (not o["supportedOnWindows"], bool(o.get("privateOnly")), o["priority"], o["displayName"].lower()))
         out[bucket] = unique
     out["recommended"] = {
         bucket: next((o["id"] for o in out[bucket] if o["supportedOnWindows"]), None) for bucket in BUCKETS
@@ -889,6 +938,34 @@ def classify_azure(
         if _supports_translator(account):
             t_prio = (0 if account["kind"].lower() == "texttranslation" else 10) + priv_penalty
             translator_candidates.append((t_prio, endpoint))
+        deps = deployments_by_account.get(account["id"], [])
+        has_deployed_mai_streaming = any(
+            str(d.get("provisioningState") or "Succeeded").lower() in ("", "succeeded", "accepted", "updating")
+            and "batch" not in str(d.get("skuName") or "").lower()
+            and (
+                (
+                    ("mai-transcribe" in f"{d.get('name', '')} {d.get('modelName', '')}".lower()
+                     or "mai_transcribe" in f"{d.get('name', '')} {d.get('modelName', '')}".lower())
+                    and "stream" in f"{d.get('name', '')} {d.get('modelName', '')}".lower()
+                )
+                or (
+                    _cap_flag(d.get("capabilities"), "realtimeTranscription") is True
+                    and "mai" in f"{d.get('name', '')} {d.get('modelName', '')}".lower()
+                )
+            )
+            for d in deps
+        )
+        if _supports_mai_realtime(account) and not has_deployed_mai_streaming:
+            buckets["speechStreaming"].append(_option(
+                "speechStreaming", "maiRealtime", 12 + priv_penalty,
+                display=f"MAI-Transcribe-2-Streaming（{tag}）",
+                detail=f"{account['kind']} · MAI Realtime WebSocket · 免部署",
+                endpoint=_ai_foundry_endpoint(account), model="mai-transcribe-2-streaming",
+                model_name="mai-transcribe-2-streaming",
+                account=account, group="MAI 流式转写（免部署）",
+                private_only=private_only,
+                tags=["免部署"] + (["仅内网"] if private_only else []),
+            ))
         if _supports_speech(account):
             speech_prio = (28 if account["kind"].lower() == "speechservices" else 30) + priv_penalty
             buckets["speechStreaming"].append(_option(

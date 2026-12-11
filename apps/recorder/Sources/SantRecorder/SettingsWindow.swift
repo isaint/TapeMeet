@@ -918,11 +918,34 @@ private struct ConnectionTab: View {
         }
     }
 
+    private static let appleLocalSpeechFallbackOption = DiscoveredOption(
+        bucket: .speechStreaming,
+        displayName: "Apple 本机离线语音（$0 兜底）",
+        detail: "macOS 本机离线语音识别 · 零网络依赖 · 成本 $0",
+        endpoint: "local://apple-speech",
+        model: "apple-speech-local",
+        modelName: "apple-speech-local",
+        wireFormat: .localSpeech,
+        accountName: "macOS 本机",
+        accountKind: "AppleSpeech",
+        location: "local",
+        priority: 900,
+        group: "本机离线兜底（免网络 · $0）",
+        tags: ["本机离线", "成本 $0"],
+        supportsDiarization: false
+    )
+
     @ViewBuilder
     private func bucketPickerRow(bucket: CapabilityBucket, scope: RoleSelectionStore.Scope,
                                  catalog: DiscoveryCatalog, bindings: Binding<[CapabilityBucket: RoleBinding]>,
                                  report: Binding<AzureResourceDiscovery.LiveVerificationReport>) -> some View {
-        let options = catalog.options(for: bucket)
+        let rawOptions = catalog.options(for: bucket)
+        let options: [DiscoveredOption] = {
+            if bucket == .speechStreaming, !rawOptions.isEmpty, !rawOptions.contains(where: { $0.wireFormat == .localSpeech }) {
+                return rawOptions + [Self.appleLocalSpeechFallbackOption]
+            }
+            return rawOptions
+        }()
         let current = bindings.wrappedValue[bucket]
         let isReady = current?.isConfigured == true
         let probe = report.wrappedValue.buckets[bucket]
@@ -965,20 +988,19 @@ private struct ConnectionTab: View {
                     }
                 )
                 let grouped = groupedOptions(options)
-                Picker(selection: selectionId) {
-                    if grouped.count > 1 {
-                        ForEach(grouped, id: \.title) { section in
-                            Section(header: Text(section.title)) {
-                                ForEach(section.items) { opt in
-                                    Text(opt.displayName).tag(opt.id)
-                                }
+                LabeledContent {
+                    // macOS grouped Form 下显式使用 .menu + 扁平分隔线（避免嵌套 Section 在部分系统版本导致下拉菜单无法点选）
+                    Picker("", selection: selectionId) {
+                        ForEach(Array(grouped.enumerated()), id: \.element.title) { idx, section in
+                            if idx > 0 { Divider() }
+                            ForEach(section.items) { opt in
+                                Text(opt.displayName).tag(opt.id)
                             }
                         }
-                    } else {
-                        ForEach(options) { opt in
-                            Text(opt.displayName).tag(opt.id)
-                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 380, alignment: .trailing)
                 } label: {
                     HStack(spacing: 7) {
                         bucketStatusIcon(isReady: true, isTesting: verifying || verifyingBuckets.contains(bucket), probe: probe)
@@ -1041,7 +1063,7 @@ private struct ConnectionTab: View {
                     .padding(.leading, 22)
                 }
                 if let probe, !probe.ok, !probe.detail.isEmpty {
-                    HStack(alignment: .top, spacing: 5) {
+                    HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.caption2)
                             .foregroundStyle(.red)
@@ -1049,6 +1071,20 @@ private struct ConnectionTab: View {
                             .font(.caption2)
                             .foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        if bucket == .speechStreaming, current?.wireFormat != .localSpeech {
+                            Button("改用本机离线") {
+                                let b = Self.appleLocalSpeechFallbackOption.toBinding()
+                                bindings.wrappedValue[bucket] = b
+                                report.wrappedValue.buckets.removeValue(forKey: bucket)
+                                if !isDemoPreview {
+                                    RoleSelectionStore.save(b, for: bucket, scope: scope)
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(BrandPalette.adaptiveAccent)
+                        }
                     }
                     .padding(.leading, 22)
                 }
@@ -2305,7 +2341,7 @@ struct SettingsView: View {
         }
         var subtitle: String {
             switch self {
-            case .connection: return "Azure CLI · 网关"
+            case .connection: return "Azure · 网关 · 本机"
             case .captions: return "引擎 · 提醒 · 看屏"
             case .translate: return "快译 · 上下文精译"
             case .general: return "自动录 · 分屏 · 存储"

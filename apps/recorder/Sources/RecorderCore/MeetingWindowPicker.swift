@@ -56,16 +56,27 @@ public enum MeetingWindowPicker {
         return !t.isEmpty && !m.isIdleTitle(t) && m.isMeetingTitle(t)
     }
 
-    /// 档位（会议标题 > 普通 > 空闲页签）× 在不在屏幕上 × 面积。
+    /// 档位（共享屏幕专窗 > 会议标题 > 普通 > 空闲页签）× 在不在屏幕上 × 面积。
     static func score(_ w: Candidate, _ m: MeetingTitleMatcher?) -> Double {
         let t = w.title.trimmingCharacters(in: .whitespaces)
         var tier = 1.0
-        if let m {
+        if isScreenShareTitle(t) {
+            tier = 3
+        } else if let m {
             if !t.isEmpty, m.isIdleTitle(t) { tier = 0 }
             else if !t.isEmpty, m.isMeetingTitle(t) { tier = 2 }
         }
         let area = min(w.width * w.height, 99_000_000) / 100_000_000      // < 1
         return tier * 10 + (w.onScreen ? 5 : 0) + area
+    }
+
+    /// 识别会议软件独立弹出的共享屏幕/演示窗口（优先级高于普通会议主窗）。
+    static func isScreenShareTitle(_ title: String) -> Bool {
+        guard !title.isEmpty else { return false }
+        let low = title.lowercased()
+        let hints = ["screen sharing", "screen share", "sharing screen", "content sharing",
+                     "共享屏幕", "屏幕共享", "正在共享", "共享内容"]
+        return hints.contains { low.contains($0) }
     }
 
     static func belongs(_ w: Candidate, to t: Target, pattern: AppMeetingPattern?) -> Bool {
@@ -82,8 +93,8 @@ public enum MeetingWindowPicker {
         if let p = AppMeetingPattern.all.first(where: { $0.ownerNames.contains(t.appName) }) { return p }
         let b = t.bundleID.lowercased()
         let byBundle: [(String, String)] = [("com.microsoft.teams", "Microsoft Teams"), ("us.zoom", "Zoom"), ("com.cisco.webex", "Webex"),
-                                            ("com.electron.lark", "Feishu"), ("com.bytedance", "Feishu"), ("com.alibaba.dingtalk", "DingTalk"),
-                                            ("com.tencent.xinwechat", "WeChat"), ("com.tencent.meeting", "TencentMeeting")]
+                                            ("com.electron.lark", "Feishu"), ("com.bytedance", "Feishu"), ("com.larksuite.larkapp", "Feishu"),
+                                            ("com.alibaba.dingtalk", "DingTalk"), ("com.tencent.xinwechat", "WeChat"), ("com.tencent.meeting", "TencentMeeting")]
         return byBundle.first { b.hasPrefix($0.0) }.flatMap { AppMeetingPattern.forAppName($0.1) }
     }
 

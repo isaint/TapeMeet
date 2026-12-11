@@ -472,12 +472,20 @@ public enum RoleSelectionStore {
                     d.set(binding.model, forKey: isLive ? "captionLiveDeployment" : "captionWhisperDeployment")
                     d.set(isLive ? "live" : "whisper", forKey: "captionRealtimeBackend")
                     d.set("realtime", forKey: "captionEngine")
+                case .localSpeech:
+                    d.set("local", forKey: "captionRealtimeBackend")
+                    d.set("local", forKey: "captionEngine")
                 default: break
                 }
             } else if scope == .local {
                 d.set("local", forKey: "captionRealtimeBackend")
                 d.set("local", forKey: "captionEngine")
             } else {
+                if binding.wireFormat == .localSpeech {
+                    d.set("local", forKey: "captionRealtimeBackend")
+                    d.set("local", forKey: "captionEngine")
+                    return
+                }
                 let low = binding.model.lowercased()
                 if low.contains("mai") {
                     d.set("mai", forKey: "captionRealtimeBackend")
@@ -632,6 +640,15 @@ public struct AzureCognitiveAccount: Sendable, Codable, Equatable {
         endpoints.keys.map { $0.lowercased() }
     }
 
+    /// 能否作为资源原生 MAI Realtime 流式转写使用（ARM `properties.endpoints` 含 `Azure MAI Realtime API v1.0` 且具备 Speech STT 能力，免部署）。
+    /// 实测部分区域虽列出 `Azure MAI Realtime API v1.0` 但不含 Speech Services STT，调用 `/mai/v1/realtime?intent=transcription` 会返回 404。
+    public var supportsMAIRealtime: Bool {
+        guard hasCustomSubdomain, !canonicalEndpoint.isEmpty else { return false }
+        guard kind.lowercased() == "aiservices" else { return false }
+        guard !endpoints.isEmpty else { return false }
+        return supportsSpeechUniversalV2 && lowerEndpointKeys.contains { $0.contains("mai realtime") }
+    }
+
     /// 能否作为 Azure Speech Universal v2 实时流式资源使用（精确检查 `properties.endpoints`）。
     public var supportsSpeechUniversalV2: Bool {
         guard hasCustomSubdomain, !canonicalEndpoint.isEmpty else { return false }
@@ -753,6 +770,28 @@ public enum AzureEndpointHelper {
     public static func servicesAIHost(from endpoint: String) -> String {
         if let sub = customSubdomain(of: endpoint) { return "\(sub).services.ai.azure.com" }
         return host(of: endpoint)
+    }
+
+    /// Azure Speech Universal v2 实时流式 WebSocket 地址。
+    /// 当已知合法 Azure 区域（如 `swedencentral`）时直连 `<region>.stt.speech.microsoft.com/speech/universal/v2`，
+    /// 避免自定义域名的 301 重定向在某些 DNS/代理环境下被 `URLSessionWebSocketTask` 报无法解析主机。
+    public static func speechUniversalWSURL(endpoint: String, location: String = "", locale: String = "zh-CN") -> URL? {
+        let loc = location.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let validRegion = !loc.isEmpty && loc.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        if validRegion {
+            var comps = URLComponents()
+            comps.scheme = "wss"
+            comps.host = "\(loc).stt.speech.microsoft.com"
+            comps.path = "/speech/universal/v2"
+            comps.queryItems = [URLQueryItem(name: "language", value: locale)]
+            if let u = comps.url { return u }
+        }
+        let base = resourceBase(endpoint)
+        guard !base.isEmpty, var comps = URLComponents(string: base) else { return nil }
+        comps.scheme = "wss"
+        comps.path = "/stt/speech/universal/v2"
+        comps.queryItems = [URLQueryItem(name: "language", value: locale)]
+        return comps.url
     }
 
     /// 去掉尾部 `/`、`/openai/v1`、`/v1`、`/anthropic/v1/messages`，得到资源根地址。
@@ -899,24 +938,44 @@ public enum AzureResourceDiscovery {
         return classifyAzure(accounts: accounts, deploymentsByAccount: deploymentsByAccount, rbacWarnings: rbacWarnings)
     }
 
+    /// 提取 ARM 分页响应中的 `nextLink`（仅允许继续请求同一 ARM 管理主机，防止把令牌发往外部域名）。
+    private static func nextLinkURL(from data: Data) -> URL? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = obj["nextLink"] as? String, !raw.isEmpty,
+              let url = URL(string: raw),
+              url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "management.azure.com" else {
+            return nil
+        }
+        return url
+    }
+
     public static func listAccounts(subscriptionId: String, armToken: String,
                                     fetcher: HTTPFetcher = defaultFetcher) async throws -> [AzureCognitiveAccount] {
         guard let encodedSub = subscriptionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "\(armBaseURL)/subscriptions/\(encodedSub)/providers/Microsoft.CognitiveServices/accounts?api-version=\(armAPIVersion)") else {
+              var nextURL = URL(string: "\(armBaseURL)/subscriptions/\(encodedSub)/providers/Microsoft.CognitiveServices/accounts?api-version=\(armAPIVersion)") else {
             throw CaptionError.connect("订阅 ID 无效")
         }
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        req.timeoutInterval = 20
-        req.setValue("Bearer \(armToken)", forHTTPHeaderField: "Authorization")
-        let (data, code) = try await fetcher(req)
-        if code == 403 {
-            throw CaptionError.connect("无权限列出该订阅的 Cognitive Services 资源（HTTP 403），请确认当前 Entra ID 账号具备订阅或资源组的 Reader 权限")
+        var all: [AzureCognitiveAccount] = []
+        var visited = Set<String>()
+        for _ in 0 ..< 50 {
+            guard visited.insert(nextURL.absoluteString).inserted else { break }
+            var req = URLRequest(url: nextURL)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 20
+            req.setValue("Bearer \(armToken)", forHTTPHeaderField: "Authorization")
+            let (data, code) = try await fetcher(req)
+            if code == 403 {
+                throw CaptionError.connect("无权限列出该订阅的 Cognitive Services 资源（HTTP 403），请确认当前 Entra ID 账号具备订阅或资源组的 Reader 权限")
+            }
+            guard code == 200 else {
+                throw CaptionError.connect("查询 Cognitive Services 资源失败（HTTP \(code)）")
+            }
+            all.append(contentsOf: parseAccounts(data))
+            guard let more = nextLinkURL(from: data) else { break }
+            nextURL = more
         }
-        guard code == 200 else {
-            throw CaptionError.connect("查询 Cognitive Services 资源失败（HTTP \(code)）")
-        }
-        return parseAccounts(data)
+        return all
     }
 
     public static func listDeployments(subscriptionId: String, account: AzureCognitiveAccount, armToken: String,
@@ -924,19 +983,27 @@ public enum AzureResourceDiscovery {
         guard let sub = subscriptionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let rg = account.resourceGroup.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let name = account.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "\(armBaseURL)/subscriptions/\(sub)/resourceGroups/\(rg)/providers/Microsoft.CognitiveServices/accounts/\(name)/deployments?api-version=\(armAPIVersion)") else {
+              var nextURL = URL(string: "\(armBaseURL)/subscriptions/\(sub)/resourceGroups/\(rg)/providers/Microsoft.CognitiveServices/accounts/\(name)/deployments?api-version=\(armAPIVersion)") else {
             return []
         }
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        req.timeoutInterval = 20
-        req.setValue("Bearer \(armToken)", forHTTPHeaderField: "Authorization")
-        let (data, code) = try await fetcher(req)
-        guard code == 200 else {
-            if code == 400 || code == 404 { return [] }
-            throw CaptionError.connect("查询部署失败（HTTP \(code)）")
+        var all: [AzureDeployment] = []
+        var visited = Set<String>()
+        for _ in 0 ..< 50 {
+            guard visited.insert(nextURL.absoluteString).inserted else { break }
+            var req = URLRequest(url: nextURL)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 20
+            req.setValue("Bearer \(armToken)", forHTTPHeaderField: "Authorization")
+            let (data, code) = try await fetcher(req)
+            guard code == 200 else {
+                if code == 400 || code == 404 { return all }
+                throw CaptionError.connect("查询部署失败（HTTP \(code)）")
+            }
+            all.append(contentsOf: parseDeployments(data))
+            guard let more = nextLinkURL(from: data) else { break }
+            nextURL = more
         }
-        return parseDeployments(data)
+        return all
     }
 
     // MARK: JSON Parsers
@@ -1047,12 +1114,44 @@ public enum AzureResourceDiscovery {
                 translatorCandidates.append((ep, prio))
             }
 
-            // 1) 资源原生 Speech Universal v2（严格依据 endpoints 能力）
+            // 1a) 资源原生 MAI-Transcribe-2-Streaming（AI Foundry 含 Azure MAI Realtime API v1.0，Entra ID 免部署直连）
+            // 若该资源下已显式部署 MAI-Transcribe-*-Streaming，则以真实部署为准，避免同资源出现两条重复选项。
+            let accountDeps = deploymentsByAccount[acc.id] ?? []
+            let hasDeployedMAIStreaming = accountDeps.contains { dep in
+                guard dep.isReady, !dep.skuName.lowercased().contains("batch") else { return false }
+                let low = "\(dep.modelName) \(dep.name)".lowercased()
+                return isMAIStreaming(low) || (dep.capFlag("realtimeTranscription") == true && low.contains("mai"))
+            }
+            if acc.supportsMAIRealtime && !hasDeployedMAIStreaming {
+                let privateNote = acc.isPrivateOnly ? " · 仅内网" : ""
+                let tags = ["免部署", "低延迟", "中间临时字幕"] + privateTags
+                speech.append(DiscoveredOption(
+                    bucket: .speechStreaming,
+                    displayName: "MAI-Transcribe-2-Streaming（\(regionTag)\(privateNote)）",
+                    detail: ([acc.kind, "MAI Realtime WebSocket", "免部署 · 低延迟"] + privateTags).joined(separator: " · "),
+                    endpoint: ep,
+                    model: "mai-transcribe-2-streaming",
+                    modelName: "mai-transcribe-2-streaming",
+                    wireFormat: .maiRealtime,
+                    accountName: acc.name,
+                    accountKind: acc.kind,
+                    location: acc.location,
+                    priority: 12 + privatePenalty,
+                    group: "MAI 流式转写（免部署）",
+                    skuName: acc.skuName,
+                    tags: tags,
+                    supportsDiarization: false,
+                    privateOnly: acc.isPrivateOnly
+                ))
+            }
+
+            // 1b) 资源原生 Speech Universal v2（严格依据 endpoints 能力）
             if acc.supportsSpeechUniversalV2 {
+                let privateNote = acc.isPrivateOnly ? " · 仅内网" : ""
                 let tags = ["免部署", "实时说话人分离", "热词表"] + privateTags
                 speech.append(DiscoveredOption(
                     bucket: .speechStreaming,
-                    displayName: "Azure Speech 实时转写（\(regionTag)）",
+                    displayName: "Azure Speech 实时转写（\(regionTag)\(privateNote)）",
                     detail: ([acc.kind, "Universal v2 WebSocket", "免部署 · 说话人分离"] + privateTags).joined(separator: " · "),
                     endpoint: ep,
                     model: "azure-speech-v2",
@@ -1453,33 +1552,33 @@ public enum AzureResourceDiscovery {
             return .filtered(.excludedTask, taskReason)
         }
 
-        // Gate 3: 语音与转写部署（严格区分纯流式转写 vs 对话型 Realtime vs 批量转写）
-        if isMAIStreaming(combined) {
+        // Gate 3: 语音与转写部署（严格区分纯流式转写 vs 批量转写 vs 对话型 Realtime）
+        let isRealtimeTranscriptionCap = dep.capFlag("realtimeTranscription") == true
+        if isMAIStreaming(combined) || (isRealtimeTranscriptionCap && combined.contains("mai")) {
             let prio = combined.contains("2.5") || combined.contains("2-5") ? 5 : 8
             return .matched([ModelMatch(
                 bucket: .speechStreaming,
                 wireFormat: .maiRealtime,
                 priority: prio,
-                group: "模型部署（MAI / OpenAI）",
-                tags: ["低延迟", "中间临时字幕", "自动语言"],
+                group: "MAI 流式转写（已部署 · 推荐）",
+                tags: ["已部署", "低延迟", "中间临时字幕", "自动语言"],
                 supportsDiarization: false
             )])
         }
-        if isPureOpenAIRealtimeSTT(combined) {
+        if isPureOpenAIRealtimeSTT(combined) || isRealtimeTranscriptionCap {
             let prio = combined.contains("whisper") ? 18 : 22
             return .matched([ModelMatch(
                 bucket: .speechStreaming,
                 wireFormat: .openaiRealtime,
                 priority: prio,
-                group: "模型部署（MAI / OpenAI）",
+                group: "OpenAI 流式转写（已部署）",
                 tags: ["低延迟", "支持热词 Prompt"],
                 supportsDiarization: false
             )])
         }
-        if dep.capFlag("realtime") == true || combined.contains("realtime") {
-            return .filtered(.conversationalRealtime, "全双工语音对话模型（非纯字幕转写）")
-        }
 
+        // 先判定批量音频转写（如 gpt-4o-transcribe / gpt-transcribe 在 ARM 上同时标了 audioTranscriptions=true 与 realtime=true，
+        // 不能误当作对话型 Realtime 丢弃）。
         if dep.capFlag("audioTranscriptions") == true || isFastTranscriptionModel(combined) {
             let isMAI = combined.contains("mai-transcribe") || combined.contains("mai_transcribe")
             let hasDiarize = isMAI || combined.contains("diarize")
@@ -1507,6 +1606,13 @@ public enum AzureResourceDiscovery {
             )])
         }
 
+        if dep.capFlag("realtime") == true
+            || dep.capFlag("realtimeLive") == true
+            || dep.capFlag("realtimeTranslation") == true
+            || combined.contains("realtime") {
+            return .filtered(.conversationalRealtime, "全双工语音对话 / 实时同传模型（非纯字幕转写）")
+        }
+
         // Gate 4: ARM capabilities 权威闸门 + 协议与多模态判定
         if dep.capFlag("embeddings") == true {
             return .filtered(.excludedTask, "向量嵌入模型")
@@ -1529,8 +1635,10 @@ public enum AzureResourceDiscovery {
 
         let wire: WireFormat = (fmt.contains("anthropic") || modelLow.contains("claude") || dep.name.lowercased().contains("claude"))
             ? .anthropic : .openai
-        let group = wire == .anthropic ? "Anthropic（Claude）" : "OpenAI / AI Foundry"
-        let textTags = wire == .anthropic ? ["Anthropic Messages"] : ["Chat Completions"]
+        let group = wire == .anthropic ? "Anthropic（Claude）"
+            : (modelLow.contains("mai-") || combined.contains("mai-thinking") ? "Microsoft MAI" : "OpenAI / AI Foundry")
+        let textTags = wire == .anthropic ? ["Anthropic Messages"]
+            : (modelLow.contains("mai-") ? ["MAI 推理", "Chat Completions"] : ["Chat Completions"])
         var matches = [ModelMatch(
             bucket: .aiText,
             wireFormat: wire,
@@ -1646,6 +1754,7 @@ public enum AzureResourceDiscovery {
         if n.contains("gpt-5") { return 18 }
         if n.contains("gpt-4.1") || n.contains("gpt-4-1") || n.contains("gpt-4o") { return 20 }
         if n.contains("claude-haiku") { return 22 }
+        if n.contains("mai-thinking") || n.contains("mai-ds") { return 23 }
         if wire == .anthropic { return 24 }
         if n.contains("deepseek") || n.contains("kimi") || n.contains("gemini") || n.contains("grok") { return 28 }
         return 35
@@ -1681,6 +1790,8 @@ public enum AzureResourceDiscovery {
         var seen = Set<String>()
         let unique = items.filter { seen.insert($0.id).inserted }
         return unique.sorted {
+            // 始终把公网可达资源排在仅内网（privateOnly）资源之前，避免自动选到公网不可达节点
+            if $0.privateOnly != $1.privateOnly { return !$0.privateOnly }
             if $0.priority != $1.priority { return $0.priority < $1.priority }
             return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
         }
@@ -1868,7 +1979,7 @@ public enum AzureResourceDiscovery {
                                      accessToken: String? = nil,
                                      gatewayKey: String? = nil) async -> LiveProbeResult {
         let t0 = Date()
-        if scope == .local, (bucket == .speechStreaming || binding.wireFormat == .localSpeech) {
+        if binding.wireFormat == .localSpeech || (scope == .local && bucket == .speechStreaming) {
             return await probeSpeechStreaming(base: binding.endpoint, binding: binding, scope: scope, bearer: "", startedAt: t0)
         }
         let base = scope == .local ? Connection.normalize(binding.endpoint) : AzureEndpointHelper.resourceBase(binding.endpoint)
@@ -1987,36 +2098,52 @@ public enum AzureResourceDiscovery {
             stsReq.httpMethod = "POST"
             stsReq.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
             stsReq.httpBody = Data()
+            let sts: String
             do {
                 let (data, resp) = try await probeSession.data(for: stsReq)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                guard code == 200, let sts = String(data: data, encoding: .utf8), sts.hasPrefix("ey") else {
+                guard code == 200, let token = String(data: data, encoding: .utf8), token.hasPrefix("ey") else {
                     let secs = Date().timeIntervalSince(t0)
                     let (short, detail) = parseHTTPError(status: code, data: data)
                     return LiveProbeResult(ok: false, statusCode: code, seconds: secs, summary: short, detail: detail)
                 }
-                // 2) 真实 WebSocket 握手测试（wss://<host>/stt/speech/universal/v2，含 301 重定向跟随）
-                guard var comps = URLComponents(string: base) else {
-                    return LiveProbeResult(ok: false, seconds: Date().timeIntervalSince(t0), summary: "地址无效", detail: "无法构造 WebSocket 地址")
-                }
-                comps.scheme = "wss"
-                comps.path = "/stt/speech/universal/v2"
-                comps.queryItems = [URLQueryItem(name: "language", value: "zh-CN")]
-                var wsReq = URLRequest(url: comps.url!)
+                sts = token
+            } catch {
+                let secs = Date().timeIntervalSince(t0)
+                return LiveProbeResult(ok: false, seconds: secs, summary: "STS 失败",
+                                       detail: "无法连接 Speech STS 端点（请检查网络/私网配置）：\(error.localizedDescription)")
+            }
+
+            // 2) 真实 WebSocket 握手测试：优先直连区域端点 wss://<region>.stt.speech.microsoft.com/speech/universal/v2，
+            //    避免自定义域名 301 重定向在某些 DNS/代理下失败；必要时回退自定义域名。
+            let primaryURL = AzureEndpointHelper.speechUniversalWSURL(endpoint: base, location: binding.location, locale: "zh-CN")
+            let fallbackURL = binding.location.isEmpty ? nil : AzureEndpointHelper.speechUniversalWSURL(endpoint: base, location: "", locale: "zh-CN")
+            let candidates = [primaryURL, fallbackURL].compactMap { $0 }
+            guard !candidates.isEmpty else {
+                return LiveProbeResult(ok: false, seconds: Date().timeIntervalSince(t0), summary: "地址无效", detail: "无法构造 WebSocket 地址")
+            }
+            var lastError: Error?
+            for wsURL in candidates {
+                var wsReq = URLRequest(url: wsURL)
                 wsReq.setValue("Bearer \(sts)", forHTTPHeaderField: "Authorization")
                 wsReq.setValue(AzureSpeechUSP.requestID(), forHTTPHeaderField: "X-ConnectionId")
                 let ws = probeSession.webSocketTask(with: wsReq)
                 ws.resume()
                 defer { ws.cancel(with: .normalClosure, reason: nil) }
-                try await ws.send(.data(AzureSpeechUSP.speechConfigFrame(requestID: AzureSpeechUSP.requestID())))
-                let secs = Date().timeIntervalSince(t0)
-                return LiveProbeResult(ok: true, statusCode: 101, seconds: secs,
-                                       summary: String(format: "%.1fs", secs),
-                                       detail: "STS 令牌 + Universal v2 WebSocket 握手通过")
-            } catch {
-                let secs = Date().timeIntervalSince(t0)
-                return LiveProbeResult(ok: false, seconds: secs, summary: "WS 握手失败", detail: error.localizedDescription)
+                do {
+                    try await ws.send(.data(AzureSpeechUSP.speechConfigFrame(requestID: AzureSpeechUSP.requestID())))
+                    let secs = Date().timeIntervalSince(t0)
+                    return LiveProbeResult(ok: true, statusCode: 101, seconds: secs,
+                                           summary: String(format: "%.1fs", secs),
+                                           detail: "STS 令牌 + Universal v2 WebSocket 握手通过")
+                } catch {
+                    lastError = error
+                }
             }
+            let secs = Date().timeIntervalSince(t0)
+            let errText = lastError?.localizedDescription ?? "未知 WebSocket 握手错误"
+            return LiveProbeResult(ok: false, seconds: secs, summary: "WS 握手失败",
+                                   detail: "\(errText)（可改选 MAI-Transcribe-2-Streaming 或切到本机离线语音）")
         }
 
         // MAI Realtime / OpenAI Realtime 部署：走与 RealtimeCaptioner 完全一致的真实地址与 session.update 握手
@@ -2024,7 +2151,6 @@ public enum AzureResourceDiscovery {
         let rtPath = binding.wireFormat == .maiRealtime
             ? "/mai/v1/realtime?intent=transcription"
             : "/openai/v1/realtime?intent=transcription"
-        let rtRate = binding.wireFormat == .maiRealtime ? 16000 : 24000
         guard !rtHost.isEmpty, let wsURL = URL(string: "wss://\(rtHost)\(rtPath)") else {
             return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "Realtime Endpoint 无效")
         }
@@ -2034,7 +2160,16 @@ public enum AzureResourceDiscovery {
         ws.resume()
         defer { ws.cancel(with: .normalClosure, reason: nil) }
         do {
-            _ = try await ws.receive() // session.created
+            // 读取 session.created 服务端通告的默认采样率（Azure AI Foundry MAI 当前默认 24000Hz）
+            let createdMsg = try await ws.receive()
+            let createdData: Data = switch createdMsg {
+            case let .string(s): Data(s.utf8)
+            case let .data(d): d
+            @unknown default: Data()
+            }
+            let createdObj = (try? JSONSerialization.jsonObject(with: createdData) as? [String: Any]) ?? [:]
+            let negotiatedRate = ((((createdObj["session"] as? [String: Any])?["audio"] as? [String: Any])?["input"] as? [String: Any])?["format"] as? [String: Any])?["rate"] as? Int
+            let rtRate = negotiatedRate ?? 24000
             let upd: [String: Any] = [
                 "type": "session.update",
                 "session": [
@@ -2064,8 +2199,8 @@ public enum AzureResourceDiscovery {
             return LiveProbeResult(ok: true, statusCode: 101, seconds: secs,
                                    summary: String(format: "%.1fs", secs),
                                    detail: binding.wireFormat == .maiRealtime
-                                       ? "MAI Realtime WebSocket (16kHz) 握手通过"
-                                       : "OpenAI Realtime WebSocket (24kHz) 握手通过")
+                                       ? "MAI Realtime WebSocket (\(rtRate / 1000)kHz) 握手通过"
+                                       : "OpenAI Realtime WebSocket (\(rtRate / 1000)kHz) 握手通过")
         } catch {
             let secs = Date().timeIntervalSince(t0)
             let http = (ws.response as? HTTPURLResponse)?.statusCode
@@ -2113,7 +2248,7 @@ public enum AzureResourceDiscovery {
             }
         } else if binding.wireFormat == .openaiAudio {
             targetURL = PostTranscript.azureOpenAIAudioURL(endpoint: base, deployment: binding.model)
-            appendField("response_format", binding.model.lowercased().contains("diarize") ? "diarized_json" : "verbose_json")
+            appendField("response_format", PostTranscript.openAIAudioResponseFormat(for: binding.model))
             appendFile("file", filename: "probe.wav", mime: "audio/wav", content: wav)
             okLabel = "Azure OpenAI Audio 部署转录正常"
         } else if binding.wireFormat == .fastTranscriptionStandard {

@@ -142,4 +142,155 @@ final class LocalModelConnectionTests: XCTestCase {
         XCTAssertEqual(catalog.aiText.map(\.model), ["qwen3:8b", "gemma3:12b"])
         XCTAssertEqual(catalog.aiVision.map(\.model), ["gemma3:12b"])
     }
+
+    /// 真实回环 HTTP 端到端集成测试：在 127.0.0.1 启动零依赖测试 ASR(/v1/models + /v1/audio/transcriptions)
+    /// 与 Ollama 兼容 LLM(/api/tags + /v1/chat/completions)，验证探测、4 桶归类、实测验证、聊天与会后转写全链路零 Key 通畅。
+    func testLiveLoopbackServerEndToEnd() async throws {
+        let serverScript = """
+        import http.server, json, socketserver, sys, threading
+
+        trace_path = sys.argv[1]
+        trace = []
+        lock = threading.Lock()
+        def record(item):
+            with lock:
+                trace.append(item)
+                with open(trace_path, "w", encoding="utf-8") as f:
+                    json.dump(trace, f, ensure_ascii=False)
+
+        class ASRHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+            def do_GET(self):
+                record({"srv": "asr", "method": "GET", "path": self.path, "auth": self.headers.get("Authorization")})
+                if self.path == "/v1/models":
+                    body = json.dumps({"data": [
+                        {"id": "Qwen/Qwen3-ASR-1.7B"},
+                        {"id": "mlx-community/whisper-large-v3-turbo"},
+                        {"id": "FunAudioLLM/SenseVoiceSmall"}
+                    ]}).encode()
+                    self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+                else:
+                    self.send_response(404); self.end_headers()
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                record({"srv": "asr", "method": "POST", "path": self.path, "auth": self.headers.get("Authorization"), "has_wav": b"RIFF" in raw})
+                body = json.dumps({
+                    "text": "TapeMeet 本机离线转写测试通过。",
+                    "segments": [{"start": 0.0, "end": 1.8, "text": "TapeMeet 本机离线转写测试通过。"}]
+                }).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+
+        class OllamaHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+            def do_GET(self):
+                record({"srv": "llm", "method": "GET", "path": self.path, "auth": self.headers.get("Authorization")})
+                if self.path == "/v1/models":
+                    self.send_response(404); self.end_headers()
+                elif self.path == "/api/tags":
+                    body = json.dumps({"models": [
+                        {"name": "qwen3:14b"},
+                        {"name": "qwen2.5vl:7b"},
+                        {"name": "nomic-embed-text:latest"}
+                    ]}).encode()
+                    self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+                else:
+                    self.send_response(404); self.end_headers()
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                req = json.loads(raw.decode())
+                record({
+                    "srv": "llm", "method": "POST", "path": self.path,
+                    "auth": self.headers.get("Authorization"),
+                    "model": req.get("model"),
+                    "has_max_tokens": "max_tokens" in req,
+                    "has_max_completion_tokens": "max_completion_tokens" in req,
+                    "has_img": "image_url" in raw.decode()
+                })
+                body = json.dumps({"choices": [{"message": {"role": "assistant", "content": "OK"}}]}).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+
+        asr_srv = socketserver.TCPServer(("127.0.0.1", 0), ASRHandler)
+        llm_srv = socketserver.TCPServer(("127.0.0.1", 0), OllamaHandler)
+        print(json.dumps({"asr": asr_srv.server_address[1], "llm": llm_srv.server_address[1]}), flush=True)
+        threading.Thread(target=asr_srv.serve_forever, daemon=True).start()
+        llm_srv.serve_forever()
+        """
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("tapemeet-loopback-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let traceURL = tmpDir.appendingPathComponent("trace.json")
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = ["-c", serverScript, traceURL.path]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = Pipe()
+        try proc.run()
+        defer { if proc.isRunning { proc.terminate() }; proc.waitUntilExit() }
+
+        // Read single JSON line containing bound ephemeral ports
+        var portLine = Data()
+        let fh = outPipe.fileHandleForReading
+        while let ch = try fh.read(upToCount: 1), !ch.isEmpty {
+            if ch[0] == 0x0A { break }
+            portLine.append(ch)
+        }
+        let ports = try XCTUnwrap(JSONSerialization.jsonObject(with: portLine) as? [String: Int])
+        let asrEP = "http://127.0.0.1:\(try XCTUnwrap(ports["asr"]))"
+        let llmEP = "http://127.0.0.1:\(try XCTUnwrap(ports["llm"]))"
+
+        // 1) Probe both local services (/v1/models + Ollama /api/tags fallback)
+        let asrTest = await Connection.testLocal(endpoint: asrEP, kind: .asr, timeout: 5)
+        let llmTest = await Connection.testLocal(endpoint: llmEP, kind: .llm, timeout: 5)
+        XCTAssertTrue(asrTest.ok, asrTest.message)
+        XCTAssertEqual(asrTest.models.count, 3)
+        XCTAssertTrue(llmTest.ok, llmTest.message)
+        XCTAssertEqual(llmTest.models.count, 3)
+
+        // 2) Classify into 4 capability buckets and live-verify all 4 buckets end-to-end
+        let catalog = AzureResourceDiscovery.classifyLocal(
+            asrEndpoint: asrEP, asrModels: asrTest.models,
+            llmEndpoint: llmEP, llmModels: llmTest.models
+        )
+        var bindings: [CapabilityBucket: RoleBinding] = [:]
+        for b in CapabilityBucket.allCases {
+            if let top = catalog.options(for: b).first { bindings[b] = top.toBinding() }
+        }
+        XCTAssertEqual(bindings.count, 4)
+
+        let report = await AzureResourceDiscovery.verifyAll(bindings: bindings, scope: .local)
+        XCTAssertEqual(report.passedCount, 4)
+        XCTAssertEqual(report.failedCount, 0)
+
+        // 3) Verify PostTranscript.best sends real WAV to local ASR without Authorization header
+        let wavURL = tmpDir.appendingPathComponent("sample.wav")
+        try Self.makeMinimalWAV().write(to: wavURL)
+        let conn = Connection(mode: .local, endpoint: "", key: nil, azAvailable: false,
+                              localLLMEndpoint: llmEP, localASREndpoint: asrEP)
+        let transcribe = try XCTUnwrap(PostTranscript.best(phrases: [], connection: conn))
+        let heard = try await transcribe(wavURL)
+        XCTAssertEqual(heard.text, "TapeMeet 本机离线转写测试通过。")
+
+        // 4) Inspect HTTP trace: zero Authorization headers on loopback, vision PNG & WAV both received
+        let traceData = try Data(contentsOf: traceURL)
+        let events = try XCTUnwrap(JSONSerialization.jsonObject(with: traceData) as? [[String: Any]])
+        XCTAssertTrue(events.allSatisfy { ($0["auth"] as? String) == nil }, "回环请求不应携带 Authorization 头")
+        XCTAssertTrue(events.contains { ($0["srv"] as? String) == "asr" && ($0["has_wav"] as? Bool) == true })
+        XCTAssertTrue(events.contains { ($0["srv"] as? String) == "llm" && ($0["has_img"] as? Bool) == true })
+        XCTAssertTrue(events.contains { ($0["srv"] as? String) == "llm" && ($0["path"] as? String) == "/api/tags" })
+    }
+
+    private static func makeMinimalWAV() -> Data {
+        var d = Data()
+        let sampleCount = 1600
+        let dataSize = UInt32(sampleCount * 2)
+        func le32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+        func le16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+        d.append(contentsOf: "RIFF".utf8); le32(36 + dataSize); d.append(contentsOf: "WAVE".utf8)
+        d.append(contentsOf: "fmt ".utf8); le32(16); le16(1); le16(1); le32(16000); le32(32000); le16(2); le16(16)
+        d.append(contentsOf: "data".utf8); le32(dataSize); d.append(Data(count: Int(dataSize)))
+        return d
+    }
 }

@@ -161,6 +161,94 @@ class AzureDiscoveryTests(unittest.TestCase):
             ad.discover_azure(SUB, fake_runner(), lambda u, t: (403, None))
         self.assertIn("Reader", str(ctx.exception))
 
+    def test_discover_follows_arm_nextlink_and_classifies_deployed_mai_models(self):
+        page2_acc = f"{ad.ARM_BASE}/subscriptions/{SUB}/providers/Microsoft.CognitiveServices/accounts?api-version={ad.ARM_API_VERSION}&$skiptoken=p2"
+        page2_dep = f"{ad.ARM_BASE}/subscriptions/{SUB}/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/demo-east/deployments?api-version={ad.ARM_API_VERSION}&$skiptoken=d2"
+
+        def paged_fetcher(url, token):
+            self.assertTrue(url.startswith(ad.ARM_BASE + "/"))
+            if url == page2_acc:
+                return 200, {
+                    "value": [{
+                        "id": f"/subscriptions/{SUB}/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/demo-east",
+                        "name": "demo-east", "kind": "AIServices", "location": "eastus2",
+                        "properties": {
+                            "endpoint": "https://demo-east.cognitiveservices.azure.com/",
+                            "customSubDomainName": "demo-east",
+                            "endpoints": {
+                                "Azure MAI Realtime API v1.0": "https://demo-east.services.ai.azure.com/",
+                                "Speech Services Speech to Text": "https://demo-east.cognitiveservices.azure.com/",
+                                "Token": "https://demo-east.cognitiveservices.azure.com/",
+                            },
+                        },
+                    }],
+                    "nextLink": "https://evil.example/hijack",
+                }
+            if "/providers/Microsoft.CognitiveServices/accounts?" in url:
+                return 200, {
+                    "value": [{
+                        "id": f"/subscriptions/{SUB}/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/demo-sweden",
+                        "name": "demo-sweden", "kind": "AIServices", "location": "swedencentral",
+                        "properties": {
+                            "endpoint": "https://demo-sweden.cognitiveservices.azure.com/",
+                            "customSubDomainName": "demo-sweden",
+                            "endpoints": {
+                                "Azure MAI Realtime API v1.0": "https://demo-sweden.services.ai.azure.com/",
+                                "Speech Services Speech to Text": "https://demo-sweden.cognitiveservices.azure.com/",
+                                "Token": "https://demo-sweden.cognitiveservices.azure.com/",
+                            },
+                        },
+                    }],
+                    "nextLink": page2_acc,
+                }
+            if url == page2_dep:
+                return 200, {
+                    "value": [
+                        {
+                            "name": "MAI-Transcribe-2-Streaming",
+                            "sku": {"name": "GlobalStandard"},
+                            "properties": {
+                                "provisioningState": "Succeeded",
+                                "model": {"name": "MAI-Transcribe-2-Streaming", "format": "Microsoft"},
+                                "capabilities": {"audio": "true", "chatCompletion": "false", "realtimeTranscription": "true"},
+                            },
+                        },
+                        {
+                            "name": "gpt-4o-transcribe",
+                            "sku": {"name": "GlobalStandard"},
+                            "properties": {
+                                "provisioningState": "Succeeded",
+                                "model": {"name": "gpt-4o-transcribe", "format": "OpenAI"},
+                                "capabilities": {"audio": "true", "audioTranscriptions": "true", "realtime": "true", "chatCompletion": "false"},
+                            },
+                        },
+                    ],
+                }
+            if "/accounts/demo-east/deployments" in url:
+                return 200, {
+                    "value": [{
+                        "name": "MAI-Thinking-1",
+                        "sku": {"name": "GlobalStandard"},
+                        "properties": {
+                            "provisioningState": "Succeeded",
+                            "model": {"name": "MAI-Thinking-1", "format": "Microsoft"},
+                            "capabilities": {"chatCompletion": "true"},
+                        },
+                    }],
+                    "nextLink": page2_dep,
+                }
+            return 200, {"value": []}
+
+        cat = ad.discover_azure(SUB, fake_runner(), paged_fetcher)
+        self.assertEqual(cat["accountCount"], 2)
+        mai_east = [o for o in cat["speechStreaming"] if o["accountName"] == "demo-east" and o["wireFormat"] == "maiRealtime"]
+        self.assertEqual(len(mai_east), 1)
+        self.assertEqual(mai_east[0]["model"], "MAI-Transcribe-2-Streaming")
+        mai_sweden = [o for o in cat["speechStreaming"] if o["accountName"] == "demo-sweden" and o["wireFormat"] == "maiRealtime"]
+        self.assertEqual(len(mai_sweden), 1)
+        self.assertIn("MAI-Thinking-1", [o["model"] for o in cat["aiText"]])
+        self.assertIn("gpt-4o-transcribe", [o["model"] for o in cat["fastTranscription"]])
+
 
 class SelectionUpdateTests(unittest.TestCase):
     def setUp(self):

@@ -102,3 +102,120 @@ final class CompositeDetector: MeetingDetecting {
     func isMeetingActive(_ meeting: DetectedMeeting) -> Bool { children.contains { $0.isMeetingActive(meeting) } }
     func reset(appName: String?) { children.forEach { $0.reset(appName: appName) } }
 }
+
+/// 正在运行的桌面 App 候选（纯数据，便于单测排序与智能选目标）。
+public struct RunningAppCandidate: Equatable, Sendable {
+    public let pid: pid_t
+    public let name: String
+    public let bundleID: String
+    public let bundleURL: URL?
+
+    public init(pid: pid_t, name: String, bundleID: String, bundleURL: URL? = nil) {
+        self.pid = pid
+        self.name = name
+        self.bundleID = bundleID
+        self.bundleURL = bundleURL
+    }
+}
+
+/// 会议目标 App 智能排序与兜底识别：
+/// 1) 菜单栏「录某个 App 的声音」中把活跃/运行中的会议软件（Zoom / Teams / 飞书 / 腾讯会议 / Webex / 钉钉）置顶；
+/// 2) 一键录音（⌃⌥R）在录屏权限未授导致窗口标题不可见时，仍能根据日历会议标题与运行中的会议 App 优先锁住会议双轨，
+///    避免退化为仅麦克风或误选 Mail / Finder 等无声前台应用。
+public enum MeetingAppRanking {
+    private static let meetingBundlePrefixes: [String] = [
+        "us.zoom.xos",
+        "com.microsoft.teams",
+        "com.tencent.meeting",
+        "com.electron.lark",
+        "com.bytedance.feishu",
+        "com.larksuite.larkapp",
+        "cisco-systems.spark",
+        "com.cisco.webex",
+        "com.alibaba.dingtalkmac",
+        "com.apple.facetime",
+    ]
+
+    private static let meetingNameKeywords: [String] = [
+        "zoom", "teams", "tencentmeeting", "腾讯会议", "feishu", "飞书", "lark", "webex", "dingtalk", "钉钉", "facetime",
+    ]
+
+    private static let silentBundleIDs: Set<String> = [
+        "com.apple.mail",
+        "com.apple.finder",
+        "com.apple.notes",
+        "com.apple.ical",
+        "com.apple.preview",
+        "com.apple.textedit",
+        "com.apple.systempreferences",
+        "com.apple.addressbook",
+        "com.apple.reminders",
+        "com.microsoft.outlook",
+    ]
+
+    public static func isKnownMeetingApp(_ app: RunningAppCandidate) -> Bool {
+        let bid = app.bundleID.lowercased()
+        if meetingBundlePrefixes.contains(where: { bid.hasPrefix($0) }) { return true }
+        let lowName = app.name.lowercased()
+        return meetingNameKeywords.contains { lowName.contains($0) }
+    }
+
+    public static func isLikelySilentApp(_ app: RunningAppCandidate) -> Bool {
+        silentBundleIDs.contains(app.bundleID.lowercased())
+    }
+
+    /// 菜单列表排序：检测到的活跃会议 > 已知会议软件 > 普通应用 > 典型无声应用（Mail/Finder/备忘录等）。
+    public static func sortForPicker(_ apps: [RunningAppCandidate], activeMeetingPID: pid_t? = nil) -> [RunningAppCandidate] {
+        func tier(_ app: RunningAppCandidate) -> Int {
+            if let pid = activeMeetingPID, app.pid == pid { return 0 }
+            if isKnownMeetingApp(app) { return 1 }
+            if isLikelySilentApp(app) { return 3 }
+            return 2
+        }
+        return apps.sorted { a, b in
+            let ta = tier(a), tb = tier(b)
+            if ta != tb { return ta < tb }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+
+    /// 当窗口检测未能直接命中（如未授录屏权限导致窗口标题不可见）时，按「日历标题线索 → 运行中的会议软件」推断目标 App。
+    public static func preferredMeetingApp(
+        from apps: [RunningAppCandidate],
+        detected: Meeting? = nil,
+        calendarTitle: String? = nil
+    ) -> RunningAppCandidate? {
+        if let d = detected, let hit = apps.first(where: { $0.pid == d.pid }) {
+            return hit
+        }
+        let meetingApps = apps.filter(isKnownMeetingApp)
+        guard !meetingApps.isEmpty else { return nil }
+        if let cal = calendarTitle?.lowercased(), !cal.isEmpty {
+            let platformHints: [(keywords: [String], appMatch: [String])] = [
+                (["zoom"], ["zoom"]),
+                (["teams", "microsoft teams"], ["teams"]),
+                (["腾讯会议", "wemeet", "tencent"], ["tencent", "腾讯会议"]),
+                (["飞书", "feishu", "lark"], ["feishu", "lark", "飞书"]),
+                (["webex"], ["webex"]),
+                (["钉钉", "dingtalk"], ["dingtalk", "钉钉"]),
+            ]
+            for hint in platformHints where hint.keywords.contains(where: { cal.contains($0) }) {
+                if let matched = meetingApps.first(where: { app in
+                    let combined = "\(app.name) \(app.bundleID)".lowercased()
+                    return hint.appMatch.contains { combined.contains($0) }
+                }) {
+                    return matched
+                }
+            }
+        }
+        // 若只有一个会议软件在运行，直接选它；多个时优先 Zoom / Teams / 腾讯会议 / 飞书
+        if meetingApps.count == 1 { return meetingApps[0] }
+        let priorityOrder = ["zoom", "teams", "tencent", "feishu", "lark", "webex", "dingtalk"]
+        for key in priorityOrder {
+            if let hit = meetingApps.first(where: { "\($0.name) \($0.bundleID)".lowercased().contains(key) }) {
+                return hit
+            }
+        }
+        return meetingApps.first
+    }
+}

@@ -11,6 +11,7 @@ public enum ScreenBlindReason: String, Codable, Sendable, Equatable {
     case hidden             // ⌘H 隐藏了整个 App
     case covered            // 完全被别的窗口挡住（只对会停刷新的 App）
     case offscreen          // 整个拖出了屏幕（只对会停刷新的 App）
+    case permissionDenied   // 未授予 macOS 屏幕录制（TCC）权限
 
     /// 字幕板上的状态。
     public var status: String {
@@ -19,6 +20,7 @@ public enum ScreenBlindReason: String, Codable, Sendable, Equatable {
         case .hidden: return "看不到：会议软件被隐藏了（⌘H）"
         case .covered: return "看不到：会议窗口被完全挡住，画面不更新（露出一角就行）"
         case .offscreen: return "看不到：会议窗口拖出了屏幕，画面不更新（留一角在屏幕里）"
+        case .permissionDenied: return "未授予屏幕录制权限：请在系统设置 → 隐私与安全性 → 录屏与系统录音中开启 TapeMeet"
         }
     }
 
@@ -29,6 +31,7 @@ public enum ScreenBlindReason: String, Codable, Sendable, Equatable {
         case .hidden: return ("会议软件被隐藏了，看不到共享屏幕", "⌘H 隐藏后系统不给画面。缩小窗口放一边就行。")
         case .covered: return ("会议窗口被完全挡住了", "Teams / 飞书被完全挡住时画面不更新，翻页会漏。让它露出一角就行。")
         case .offscreen: return ("会议窗口拖出了屏幕", "整个拖出屏幕后画面不更新，翻页会漏。留一角在屏幕里就行。")
+        case .permissionDenied: return ("未授予屏幕录制权限", "请在系统设置 → 隐私与安全性 → 录屏与系统录音中允许 TapeMeet，然后点「重试」看共享屏幕。")
         }
     }
 
@@ -39,7 +42,28 @@ public enum ScreenBlindReason: String, Codable, Sendable, Equatable {
         case .hidden: return "会议软件被隐藏了"
         case .covered: return "会议窗口被完全挡住"
         case .offscreen: return "会议窗口拖出了屏幕"
+        case .permissionDenied: return "未授予屏幕录制权限"
         }
+    }
+}
+
+/// 区分 macOS ScreenCaptureKit 录屏 TCC 权限拒绝与普通窗口不可见错误。
+public enum ScreenCaptureErrorClassifier {
+    /// macOS 系统设置「隐私与安全性 → 录屏与系统录音」深链。
+    public static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+
+    /// 判断错误是否为 macOS 屏幕录制 TCC 权限拒绝（`SCStreamError.userDeclined == -3801` 等）。
+    public static func isPermissionDenied(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.code == -3801 && ns.domain.localizedCaseInsensitiveContains("ScreenCaptureKit") {
+            return true
+        }
+        if ns.code == -3801 && ns.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" {
+            return true
+        }
+        let msg = ns.localizedDescription.lowercased()
+        let hints = ["declined", "tcc", "screen recording", "not permitted", "permission", "拒绝", "权限"]
+        return hints.contains { msg.contains($0) }
     }
 }
 

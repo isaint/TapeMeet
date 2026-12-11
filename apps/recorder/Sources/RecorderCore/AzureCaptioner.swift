@@ -8,6 +8,7 @@ private let logger = Logger(subsystem: RecorderLog.subsystem, category: "AzureCa
 public struct CaptionSettings: Sendable {
     public var engine: String          // "azure" | "local"
     public var endpoint: String        // Azure Speech 资源（自定义域名）
+    public var location: String = ""   // Azure 区域（如 swedencentral），用于直连 <region>.stt.speech.microsoft.com
     public var subscription: String    // az --subscription（决定租户）
     public var locale: String          // zh-CN …
     public var tokenEndpoint: String?  // 留空 = endpoint
@@ -22,9 +23,15 @@ public struct CaptionSettings: Sendable {
             if let r = fastRole, (r.wireFormat == .fastTranscription || r.wireFormat == .fastTranscriptionStandard), !r.endpoint.isEmpty { return r.endpoint }
             return Personal.speechHost
         }()
+        let location: String = {
+            if let r = speechRole, r.wireFormat == .speechUniversalV2, !r.location.isEmpty { return r.location }
+            if let r = fastRole, !r.location.isEmpty { return r.location }
+            return ""
+        }()
         return CaptionSettings(
             engine: d.string(forKey: "captionEngine") ?? "realtime",
             endpoint: endpoint,
+            location: location,
             subscription: RoleSelectionStore.subscription(d),
             locale: d.string(forKey: "liveCaptionLanguage").map { $0 == "zh" ? "zh-CN" : $0 } ?? "zh-CN",
             tokenEndpoint: nil
@@ -86,6 +93,33 @@ public enum CaptionError: LocalizedError {
         case let .azureLogin(m): "Azure 登录不可用（需要 az login）：\(m)"
         case let .connect(m): "连不上 Azure Speech：\(m)"
         }
+    }
+
+    /// 判断是否为不可快速自愈的网络/DNS 永久故障（如主机名无法解析、断网、TLS 握手失败），
+    /// 命中时应迅速降级到本机离线字幕，而不是反复退避等待 30+ 秒。
+    public static func isPermanentNetworkError(_ error: Error) -> Bool {
+        if let urlErr = error as? URLError {
+            switch urlErr.code {
+            case .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet,
+                 .cannotConnectToHost, .secureConnectionFailed, .serverCertificateUntrusted,
+                 .unsupportedURL, .badURL:
+                return true
+            default:
+                return false
+            }
+        }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed, NSURLErrorNotConnectedToInternet,
+                 NSURLErrorCannotConnectToHost, NSURLErrorSecureConnectionFailed,
+                 NSURLErrorUnsupportedURL, NSURLErrorBadURL:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
     }
 }
 
@@ -163,12 +197,13 @@ final class AzureCaptionLane: @unchecked Sendable {
 
     private func connect() async throws -> URLSessionWebSocketTask {
         let token = try await speechToken()
-        let base = AzureEndpointHelper.resourceBase(settings.endpoint)
-        guard !base.isEmpty, var c = URLComponents(string: base) else { throw CaptionError.connect("endpoint 无效") }
-        c.scheme = "wss"
-        c.path = "/stt/speech/universal/v2"
-        c.queryItems = [URLQueryItem(name: "language", value: settings.locale)]
-        guard let url = c.url else { throw CaptionError.connect("endpoint 无效") }
+        guard let url = AzureEndpointHelper.speechUniversalWSURL(
+            endpoint: settings.endpoint,
+            location: settings.location,
+            locale: settings.locale
+        ) else {
+            throw CaptionError.connect("endpoint 无效")
+        }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue(AzureSpeechUSP.requestID(), forHTTPHeaderField: "X-ConnectionId")
@@ -186,7 +221,10 @@ final class AzureCaptionLane: @unchecked Sendable {
             do { ws = try await connect() } catch {
                 failures += 1
                 logger.error("\(self.source.rawValue, privacy: .public) connect: \(error.localizedDescription, privacy: .public)")
-                if failures >= 5 || error is CaptionError && failures >= 2 { onGiveUp(error); return }
+                if CaptionError.isPermanentNetworkError(error) || failures >= 5 || (error is CaptionError && failures >= 2) {
+                    onGiveUp(error)
+                    return
+                }
                 try? await Task.sleep(nanoseconds: UInt64(min(30, 0.5 * pow(2, Double(failures))) * 1e9))
                 continue
             }
@@ -229,7 +267,12 @@ final class AzureCaptionLane: @unchecked Sendable {
                 failures += 1
                 let http = (ws.response as? HTTPURLResponse).map { "HTTP \($0.statusCode) \($0.value(forHTTPHeaderField: "x-ms-error") ?? "")" } ?? "-"
                 logger.error("\(self.source.rawValue, privacy: .public) send: \(error.localizedDescription, privacy: .public) \(http, privacy: .public) url=\(ws.originalRequest?.url?.absoluteString ?? "", privacy: .public)")
-                if failures >= 5 { onGiveUp(CaptionError.connect(error.localizedDescription)); return }
+                if CaptionError.isPermanentNetworkError(error) || failures >= 5 {
+                    ws.cancel(with: .normalClosure, reason: nil)
+                    receiver.cancel()
+                    onGiveUp(CaptionError.connect(error.localizedDescription))
+                    return
+                }
                 try? await Task.sleep(nanoseconds: UInt64(min(30, 0.5 * pow(2, Double(failures))) * 1e9))
             }
             ws.cancel(with: .normalClosure, reason: nil)

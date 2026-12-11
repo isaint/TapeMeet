@@ -114,6 +114,17 @@ public enum PostTranscript {
         return URL(string: "\(base)/openai/deployments/\(escaped)/audio/transcriptions?api-version=2024-06-01")
     }
 
+    /// 根据 OpenAI Audio 模型类型选择兼容的 `response_format`：
+    /// - `*-diarize` 使用 `diarized_json`；
+    /// - `gpt-4o-transcribe` / `gpt-4o-mini-transcribe` / `gpt-transcribe` 仅支持 `json` / `text`（不支持 `verbose_json`）；
+    /// - `whisper` 等传统模型使用 `verbose_json`（含分段时间戳）。
+    public static func openAIAudioResponseFormat(for model: String) -> String {
+        let low = model.lowercased()
+        if low.contains("diarize") { return "diarized_json" }
+        if low.contains("gpt") && low.contains("transcribe") { return "json" }
+        return "verbose_json"
+    }
+
     /// OpenAI 兼容 `/audio/transcriptions` 接口（适用于 whisper / gpt-4o-transcribe / gpt-4o-transcribe-diarize）。
     public static func openAIAudio(url: URL, model selectedModel: String, phrases: [String] = [],
                                    timeout: Double = 180, bearer: @escaping @Sendable () async throws -> String) -> Transcribe {
@@ -121,12 +132,10 @@ public enum PostTranscript {
         return { file in
             let token: String
             do { token = try await bearer() } catch { throw Unavailable(errorDescription: "audio auth: \(error.localizedDescription)") }
-            var fields: [(String, String)] = [("model", selectedModel)]
-            if selectedModel.lowercased().contains("diarize") {
-                fields.append(("response_format", "diarized_json"))
-            } else {
-                fields.append(("response_format", "verbose_json"))
-            }
+            var fields: [(String, String)] = [
+                ("model", selectedModel),
+                ("response_format", openAIAudioResponseFormat(for: selectedModel)),
+            ]
             let ps = Array(phrases.prefix(MeetingGlossary.limit))
             if !ps.isEmpty { fields.append(("prompt", ps.joined(separator: ", "))) }
             var req = try multipart(url: url, fields: fields, audio: file, fileField: "file")
