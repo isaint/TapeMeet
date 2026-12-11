@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="ARCHITECTURE.md">Architecture</a> · <a href="docs/DESIGN_SYSTEM.md">Design System</a> · <a href="docs/SPEAKER_AND_VOICEPRINT.md">Diarization & Voiceprint</a> · <a href="RELEASE.md">Release Guide</a>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="ARCHITECTURE.md">Architecture</a> · <a href="docs/DESIGN_SYSTEM.md">Design System</a> · <a href="docs/LOCAL_MODELS.md">Local AI Models</a> · <a href="docs/SPEAKER_AND_VOICEPRINT.md">Diarization & Voiceprint</a> · <a href="RELEASE.md">Release Guide</a>
 </p>
 
 ---
@@ -26,7 +26,7 @@
 Most AI meeting assistants lock your recordings behind $15–$30/month subscriptions and upload every meeting to a vendor cloud. **TapeMeet** flips that model:
 
 - **100% Local-First Data Ownership**: Dual-track audio (`.flac` / `.m4a`), screen notes, transcripts, and structured Markdown minutes (`<stem>_summary.md`) stay in your own folder (`~/Documents/TapeMeet` by default). Zero telemetry, zero vendor lock-in.
-- **Bring Your Own Cloud — With Zero API Keys**: First-class **Microsoft Entra ID (Azure CLI / AAD)** support discovers your Azure AI Foundry, Azure OpenAI, and Azure Speech deployments automatically using short-lived tokens — or connect any **OpenAI-compatible API gateway** (LiteLLM, OneAPI, Azure APIM, etc.) with keys isolated in your OS secret vault.
+- **Bring Your Own Cloud — or Run 100% Offline Locally**: First-class **Microsoft Entra ID (Azure CLI / AAD)** support (zero API keys), any **OpenAI-compatible API gateway** (keys isolated in your OS secret vault), or **Local AI Mode (`$0`, fully offline)** connecting local Whisper / Qwen-ASR / SenseVoice + Ollama / LM Studio / mlx-lm servers ([`docs/LOCAL_MODELS.md`](docs/LOCAL_MODELS.md)).
 - **One Product Across Every Device**: Shared TapeMeet v3 brand system ([`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)), shared JSON Schemas ([`packages/contracts`](packages/contracts)), shared Azure 4-gate / 4-bucket parity tests ([`tests/fixtures/azure_discovery_parity.json`](tests/fixtures/azure_discovery_parity.json)), and a single unified version (`VERSION = 3.0.0`).
 
 ---
@@ -41,7 +41,7 @@ Most AI meeting assistants lock your recordings behind $15–$30/month subscript
 | **Live Captions & Translation** | Azure Speech Universal v2, MAI-Transcribe Streaming, OpenAI Realtime, local fallback + LLM refine + Visual Caption Design Bar | Azure Speech Universal v2 + bilingual translation overlay | Phase 2 (Azure Speech WS + CameraX whiteboard/slide vision) |
 | **In-Meeting Companion & Screen Reader** | Floating Companion Panel (Rolling Recap, Screen Reader, Mermaid Whiteboard, Timestamped Q&A) | Meeting Board + Screen Watch + Local Summary | Overview (interactive todos), Timeline, Transcript + Haptic Highlights |
 | **Post-Meeting Diarization & Summary** | `MAI-Transcribe-2.5` Enhanced / Azure Speech Fast / AOAI Whisper + Markdown summary | Embedded `transcription-runtime` + `MAI-Transcribe-2.5` + Markdown summary | Direct `MAI-Transcribe-2.5` / Gateway + compatible `_companion.json` & `_summary.md` |
-| **Connection Modes** | Azure CLI (Entra ID) + API Gateway (Keychain) | Azure CLI (Entra ID) + API Gateway (Credential Manager) | API Gateway + Azure Speech Key (Android Keystore); MSAL in Phase 2 |
+| **Connection Modes** | Azure CLI (Entra ID) + API Gateway (Keychain) + **Local AI (Whisper / Qwen / Ollama)** | Azure CLI (Entra ID) + API Gateway (Credential Manager); Local AI UI on roadmap | API Gateway + Azure Speech Key (Android Keystore); MSAL in Phase 2 |
 
 > Honest platform note: Android 10+ blocks `AudioPlaybackCapture` for VoIP/telephony (`USAGE_VOICE_COMMUNICATION`) at the OS level, so Android focuses on in-person meetings, classroom/interview recording, whiteboard capture, and importing external audio.
 
@@ -116,6 +116,9 @@ Open **Settings → Connection** on any desktop client:
 
 2. **OpenAI-Compatible API Gateway (Bearer Key)**
    Enter your gateway base URL (e.g. `https://your-gateway.example.com`) and API key (saved exclusively in Keychain / Credential Manager / Keystore). TapeMeet fetches `/v1/models` and classifies models into the same 4 buckets.
+
+3. **Local AI Mode (`本机离线模型` — Zero API Key, $0, 100% Offline)**
+   Point TapeMeet at your local ASR server (`http://127.0.0.1:8000` for `mlx-audio` / `Speaches` / `Qwen-ASR` / `SenseVoice` or `:8080` for `whisper.cpp`) and local LLM/VLM server (`http://127.0.0.1:11434` for `Ollama` or `:1234` for `LM Studio`). Live captions use on-device Apple Speech, post-meeting transcription runs locally with dual-track `"Me"` attribution, and web search is disabled automatically. See [`docs/LOCAL_MODELS.md`](docs/LOCAL_MODELS.md) for one-command recipes.
 
 ---
 

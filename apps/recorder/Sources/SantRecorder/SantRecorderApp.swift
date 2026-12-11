@@ -429,10 +429,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlay.setTitle(title)
         translationChanged()
         let sub = RealtimeSettings.load().subscription
-        let keyOnly = Connection.current().usesKey
+        let conn = Connection.current()
+        let keyOnly = conn.usesKey
+        let localOnly = conn.usesLocal
         Task.detached(priority: .userInitiated) { [weak self] in
-            async let tokenJob: Void = { if !keyOnly, !sub.isEmpty { _ = try? await AzureCLIToken.shared.token(subscription: sub) } }()
-            async let servedJob = keyOnly ? Connection.current().servedModels() : []
+            async let tokenJob: Void = { if !keyOnly, !localOnly, !sub.isEmpty { _ = try? await AzureCLIToken.shared.token(subscription: sub) } }()
+            async let servedJob = keyOnly ? conn.servedModels() : []
             let (_, served) = await (tokenJob, servedJob)
             await MainActor.run {
                 guard let self, self.captionRouter === router, self.recorder.isRecording || self.listen != nil else { return }
@@ -661,8 +663,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var settings = CaptionSettings.load()
         settings.phrases = meetingPhrases
         let backend = defaults.string(forKey: "captionRealtimeBackend") ?? "mai"
-        // 网关 Key 模式：走网关实时转写
+        // 本机离线模型模式：实时字幕直接走 Apple 本机离线语音（零联网、$0），会后转写再走本机 Whisper/Qwen ASR
         let conn = Connection.current()
+        if conn.usesLocal {
+            fallbackToLocal(router: router, handler: handler, reason: nil)
+            return
+        }
+        // 网关 Key 模式：走网关实时转写
         if settings.engine != "local", var gs = conn.realtime(RealtimeSettings.load(), backend: backend, served: gatewayModels) {
             gs.phrases = []          // 网关的转写会话不收 prompt
             var backup = gs.model.lowercased().hasPrefix("mai") ? conn.realtime(RealtimeSettings.load(), backend: "whisper") : nil

@@ -245,8 +245,8 @@ ML 预载漏了一整个模型族。绿色本身不是证据。
 
 | 工作流 | 执行端 | 负责目录（可改） | 严禁越界触碰 | 当前核心任务 |
 | --- | --- | --- | --- | --- |
-| **Track M（macOS + 品牌/发版集成）** | Mac | `apps/recorder/**`、`assets/logo/**`、`CHANGELOG.md`、`SECURITY.md`、`README*.md`、`RELEASE.md`、`VERSION`（仅发版集成 PR） | `apps/windows/**`、`apps/android/**`、`packages/transcription-runtime/**` | macOS UI/交互打磨、6 色说话人批量改名 UI、可选本地声纹客户端、`v*` Tag 发版集成 |
-| **Track W（Windows + 运行时 + 声纹插件）** | Cloud PC | `apps/windows/**`、`packages/transcription-runtime/**`、`packages/contracts/**`（仅增量新增 Schema） | `apps/recorder/**`、`apps/android/**`、根 `VERSION` | `voiceprint-provider-v1` Schema 与开源可选 ONNX CAM++ 声纹插件、>80min 长会跨段说话人对齐、Windows 看板 6 色说话人改名与深色模式 Token 对齐 |
+| **Track M（macOS + 品牌/发版集成）** | Mac | `apps/recorder/**`、`assets/logo/**`、`CHANGELOG.md`、`SECURITY.md`、`README*.md`、`RELEASE.md`、`VERSION`（仅发版集成 PR） | `apps/windows/**`、`apps/android/**` | macOS UI/交互打磨、**本机离线模型连接模式（Whisper/Qwen/Ollama）**、6 色说话人批量改名 UI、可选本地声纹客户端、`v*` Tag 发版集成 |
+| **Track W（Windows + 运行时 + 声纹插件）** | Cloud PC | `apps/windows/**`、`packages/transcription-runtime/**`、`packages/contracts/**`（仅增量新增 Schema） | `apps/recorder/**`、`apps/android/**`、根 `VERSION` | Windows 设置页接入 `本机离线模型`（复用 `azure_discovery.classify_local`）、`voiceprint-provider-v1` Schema 与开源可选 ONNX CAM++ 声纹插件、>80min 长会跨段说话人对齐、Windows 看板 6 色说话人改名与深色模式 Token 对齐 |
 | **Track A（Android 客户端演进）** | Cloud PC | `apps/android/**` | `apps/recorder/**`、`apps/windows/**`、`packages/**`、根 `VERSION` | Android Phase 2（Azure Speech WS 实时字幕、CameraX 拍白板/PPT 识图、MSAL Entra ID + `azure_discovery_parity.json` 单测、6 色说话人改名） |
 
 ### 4.2 跨端铁律（CI 强制校验）

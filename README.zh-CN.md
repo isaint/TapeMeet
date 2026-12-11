@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="ARCHITECTURE.md">架构文档</a> · <a href="docs/DESIGN_SYSTEM.md">统一视觉规范</a> · <a href="docs/SPEAKER_AND_VOICEPRINT.md">说话人分离与声纹架构</a> · <a href="RELEASE.md">发布指南</a>
+  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="ARCHITECTURE.md">架构文档</a> · <a href="docs/DESIGN_SYSTEM.md">统一视觉规范</a> · <a href="docs/LOCAL_MODELS.md">本机离线模型指南</a> · <a href="docs/SPEAKER_AND_VOICEPRINT.md">说话人分离与声纹架构</a> · <a href="RELEASE.md">发布指南</a>
 </p>
 
 ---
@@ -26,7 +26,7 @@
 市面上大多数 AI 会议工具（Plaud、Otter、Notta 等）按月收取高额订阅费，并默认把你的全部会议音频上传至厂商云端。**TapeMeet**（原名 AIME / AIMeet）提供完全相反的开源范式：
 
 - **100% 本地优先与数据主权**：双轨录音（`.flac` / `.m4a`）、共享屏幕截图、逐字稿与结构化 Markdown 会议纪要（`<录音名>_summary.md`）全部保存在你的本地目录（默认 `~/Documents/TapeMeet`）。零遥测、零厂商绑定。
-- **自带云模型，且支持免 API Key 直连 Azure**：原生支持 **Microsoft Entra ID（Azure CLI / AAD）**，自动发现你订阅下的 Azure AI Foundry、Azure OpenAI 与 Azure Speech 部署，全程使用短期令牌，不落盘任何密钥；同时也支持任意 **OpenAI 兼容 API 网关**（Key 仅存入系统钥匙串 / Windows 凭据管理器 / Android Keystore）。
+- **自带云模型，也支持 100% 本机离线运行（$0 成本）**：原生支持 **Microsoft Entra ID（Azure CLI / AAD，免 API Key）**、任意 **OpenAI 兼容 API 网关**，以及 **本机离线模型模式**（直连本机 Whisper / Qwen-ASR / SenseVoice 与 Ollama / LM Studio / mlx-lm，音频与纪要绝不出本机，详见 [`docs/LOCAL_MODELS.md`](docs/LOCAL_MODELS.md)）。
 - **三端统一标准**：macOS、Windows、Android 共用 TapeMeet v3 品牌色系与字体阶梯（[`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)）、共用 JSON Schema 契约（[`packages/contracts`](packages/contracts)）、共用 Azure 4 闸门 / 4 能力桶测试基线，并由根目录单一 `VERSION`（`3.0.0`）统一发版。
 
 ---
@@ -41,7 +41,7 @@
 | **实时字幕与双语翻译** | Azure Speech Universal v2、MAI Streaming、OpenAI Realtime、本机兜底 + 大模型精译 + 字幕设计栏 | Azure Speech Universal v2 + 悬浮双语字幕 | Phase 2（Azure Speech WS + CameraX 拍白板/PPT 识图） |
 | **会中助手与看屏幕** | 悬浮会中助手（实时速览、看共享屏幕、Mermaid 画板、时间戳追问） | 会议看板 + 看屏幕 + 本地总结 | 概览（可勾选待办）、时间轴、逐字稿 + 震动标重点 |
 | **会后说话人分离与纪要** | `MAI-Transcribe-2.5` 增强模式 / Azure Speech Fast / AOAI Whisper + Markdown 纪要 | 内嵌 `transcription-runtime` + `MAI-Transcribe-2.5` + Markdown 纪要 | 直连 `MAI-Transcribe-2.5` / 网关 + 兼容 `_companion.json` 与 `_summary.md` |
-| **连接与密钥安全** | Azure CLI (Entra ID) + API 网关（macOS 钥匙串） | Azure CLI (Entra ID) + API 网关（Windows 凭据管理器） | API 网关 + Azure Speech（Android Keystore）；Phase 2 接入 MSAL |
+| **连接与密钥安全** | Azure CLI (Entra ID) + API 网关（钥匙串）+ **本机离线模型（Whisper / Qwen / Ollama）** | Azure CLI (Entra ID) + API 网关（凭据管理器）；本机模型 UI 同步演进中 | API 网关 + Azure Speech（Android Keystore）；Phase 2 接入 MSAL |
 
 > 诚实说明平台边界：Android 10+ 系统出于安全策略禁止 `AudioPlaybackCapture` 捕获电话/VoIP 通话（`USAGE_VOICE_COMMUNICATION`），因此 Android 端聚焦于现场面对面会议、课堂/访谈录制、随手拍白板/PPT 以及外部录音导入，与桌面端线上会议场景形成互补。
 
@@ -116,6 +116,9 @@ cd apps/android
 
 2. **OpenAI 兼容 API 网关（Bearer Key）**
    填写网关地址（如 `https://your-gateway.example.com`）与 Key（仅存入系统安全凭据库），自动读取 `/v1/models` 并归类到同一套 4 能力桶。
+
+3. **本机离线模型（Local AI，零 API Key、成本 $0、完全离线）**
+   一键选择预设（如 `mlx-audio + Ollama`、`whisper.cpp + LM Studio`），自动探测本机 Whisper / Qwen-ASR / SenseVoice 与 Qwen3 / Qwen2.5-VL / DeepSeek / Llama 模型并按同一套 4 能力桶分配；实时字幕走 Apple 本机离线语音，联网搜索自动关闭，支持端到端一键实测。完整搭建步骤见 [`docs/LOCAL_MODELS.md`](docs/LOCAL_MODELS.md)。
 
 ---
 

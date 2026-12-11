@@ -282,6 +282,32 @@ class SelectionUpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ad.selection_update("azure", {})
 
+    def test_classify_local_models(self):
+        cat = ad.classify_local(
+            asr_endpoint="127.0.0.1:8000/v1",
+            asr_models=["mlx-community/whisper-large-v3-turbo", "Qwen/Qwen3-ASR-1.7B", "FunAudioLLM/SenseVoiceSmall"],
+            llm_endpoint="localhost:11434/api/tags",
+            llm_models=["qwen3:14b", "qwen2.5vl:7b", "deepseek-r1:14b", "nomic-embed-text:latest", "llava:13b"],
+            custom_asr_model="whisper-custom-local",
+        )
+        fast_models = [o["model"] for o in cat["fastTranscription"]]
+        self.assertEqual(fast_models[0], "Qwen/Qwen3-ASR-1.7B")
+        self.assertIn("FunAudioLLM/SenseVoiceSmall", fast_models)
+        self.assertIn("mlx-community/whisper-large-v3-turbo", fast_models)
+        self.assertIn("whisper-custom-local", fast_models)
+        self.assertEqual(cat["fastTranscription"][0]["endpoint"], "http://127.0.0.1:8000")
+
+        text_models = [o["model"] for o in cat["aiText"]]
+        self.assertEqual(text_models[0], "qwen3:14b")
+        self.assertIn("deepseek-r1:14b", text_models)
+        self.assertNotIn("nomic-embed-text:latest", text_models)
+        self.assertEqual([f["modelName"] for f in cat["filteredDeployments"]], ["nomic-embed-text:latest"])
+
+        vision_models = [o["model"] for o in cat["aiVision"]]
+        self.assertIn("qwen2.5vl:7b", vision_models)
+        self.assertIn("llava:13b", vision_models)
+        self.assertNotIn("qwen3:14b", vision_models)
+
 
 class ConnectionRouteTests(unittest.TestCase):
     def setUp(self):

@@ -77,7 +77,7 @@ public struct TranslationSettings: Sendable, Equatable {
 
     public static func load(_ d: UserDefaults = .standard) -> TranslationSettings {
         let conn = d == .standard ? Connection.current(d) : Connection(mode: .azure, endpoint: "", key: nil, azAvailable: true)
-        let scope: RoleSelectionStore.Scope = conn.usesKey ? .gateway : .azure
+        let scope = conn.activeScope
         let textRole = RoleSelectionStore.load(.aiText, scope: scope, d)
         let speechRole = RoleSelectionStore.load(.speechStreaming, scope: .azure, d)
         let fastRole = RoleSelectionStore.load(.fastTranscription, scope: .azure, d)
@@ -92,16 +92,26 @@ public struct TranslationSettings: Sendable, Equatable {
         let llmModel = textRole?.model
             ?? d.string(forKey: "captionTranslateLLMModel").flatMap { $0.isEmpty ? nil : $0 }
             ?? defaultLLMModel
+        let openAIConn: Connection? = {
+            guard d == .standard else { return nil }
+            if conn.usesLocal {
+                let ep = textRole?.endpoint.isEmpty == false ? textRole!.endpoint : conn.localLLMEndpoint
+                let norm = Connection.normalize(ep)
+                return norm.isEmpty ? nil : Connection(mode: .local, endpoint: norm, key: nil, azAvailable: false,
+                                                      localLLMEndpoint: norm, localASREndpoint: conn.localASREndpoint)
+            }
+            return conn.keyOnly
+        }()
         return TranslationSettings(
             mode: d.string(forKey: "captionTranslate") ?? "off",
-            engine: d.string(forKey: "captionTranslateEngine") ?? "llm",
+            engine: conn.usesLocal ? "llm" : (d.string(forKey: "captionTranslateEngine") ?? "llm"),
             endpoint: translatorEndpoint,
             llmEndpoint: llmEndpoint,
             llmModel: llmModel,
-            llmTimeout: d.object(forKey: "captionTranslateLLMTimeout") as? Double ?? 3.0,
+            llmTimeout: d.object(forKey: "captionTranslateLLMTimeout") as? Double ?? (conn.usesLocal ? 12.0 : 3.0),
             subscription: RoleSelectionStore.subscription(d),
             partial: d.object(forKey: "captionTranslatePartial") as? Bool ?? true,
-            gateway: d == .standard ? conn.keyOnly : nil)
+            gateway: openAIConn)
     }
 
     /// 这句话要翻成什么。auto：看原文里中日韩字符的比例，中文为主翻英文，否则翻中文。返回 nil = 不用翻（原文已经是目标语言）。

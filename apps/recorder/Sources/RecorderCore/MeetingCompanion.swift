@@ -385,9 +385,9 @@ public struct CompanionSettings: Sendable, Equatable {
 
     public static func load(_ d: UserDefaults = .standard) -> CompanionSettings {
         let conn = Connection.current(d)
-        let scope: RoleSelectionStore.Scope = conn.usesKey ? .gateway : .azure
+        let scope = conn.activeScope
         let textRole = RoleSelectionStore.load(.aiText, scope: scope, d)
-        let ep = (!conn.usesKey ? textRole?.endpoint : nil)
+        let ep = (!conn.usesKey && !conn.usesLocal ? textRole?.endpoint : nil)
             ?? d.string(forKey: "captionTranslateLLMEndpoint").flatMap { $0.isEmpty ? nil : $0 }
             ?? Personal.swcLLM
         let recap = textRole?.model
@@ -399,6 +399,13 @@ public struct CompanionSettings: Sendable, Equatable {
         let search = textRole?.model
             ?? d.string(forKey: "companionSearchModel").flatMap { $0.isEmpty ? nil : $0 }
             ?? "gpt-5.4-mini"
+        let gwEndpoint: String
+        if conn.usesLocal {
+            let localEp = textRole?.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+            gwEndpoint = (localEp?.isEmpty == false ? localEp! : conn.localLLMEndpoint)
+        } else {
+            gwEndpoint = d.string(forKey: "gatewayEndpoint").flatMap { $0.isEmpty ? nil : $0 } ?? WebIQ.defaultEndpoint
+        }
         return CompanionSettings(
             mentions: d.object(forKey: "mentionAlerts") as? Bool ?? true,
             notify: d.object(forKey: "mentionNotify") as? Bool ?? true,
@@ -408,7 +415,7 @@ public struct CompanionSettings: Sendable, Equatable {
             recapModel: recap,
             autoAnswer: d.object(forKey: "autoAnswerQuestions") as? Bool ?? true,
             searchModel: search,
-            gateway: d.string(forKey: "gatewayEndpoint").flatMap { $0.isEmpty ? nil : $0 } ?? WebIQ.defaultEndpoint)
+            gateway: gwEndpoint)
     }
 }
 
@@ -464,21 +471,24 @@ public actor MeetingCompanion {
         // 测试里传了 ask 就不碰钥匙串
         let conn = ask == nil ? Connection.current() : nil
         let key = conn?.key
-        let gw = conn?.usesKey == true
+        let isLocal = conn?.usesLocal == true
+        let gw = conn?.usesKey == true || isLocal
         self.keyOnly = gw
         if gw {
-            // 2.40：只填了 API 地址 + Key（没有 Azure CLI）：全部走网关，不碰 az
+            // 2.40 / 3.0：API 网关（Key）或本机离线模型（Local AI）：不碰 az
             let s = settings
-            func g(_ m: String, _ t: Double, _ p: String) -> Ask { MeetingCompanion.gatewayAsk(s, key: key, model: m, timeout: t, purpose: p)! }
-            self.ask = ask ?? g(settings.model, 20, "mention")
-            self.quick = MeetingCompanion.gatewayStream(s, key: key, model: settings.model, timeout: 20, purpose: "draft")!
-            self.recapAsk = g(settings.recapModel, 60, "recap")
-            let long = g(settings.recapModel, 150, "qa")
+            func g(_ m: String, _ t: Double, _ p: String) -> Ask {
+                MeetingCompanion.gatewayAsk(s, key: isLocal ? nil : key, model: m, timeout: t, purpose: p, local: isLocal)!
+            }
+            self.ask = ask ?? g(settings.model, isLocal ? 40 : 20, "mention")
+            self.quick = MeetingCompanion.gatewayStream(s, key: isLocal ? nil : key, model: settings.model, timeout: isLocal ? 40 : 20, purpose: "draft", local: isLocal)!
+            self.recapAsk = g(settings.recapModel, isLocal ? 120 : 60, "recap")
+            let long = g(settings.recapModel, 180, "qa")
             self.longAsk = long
-            // 网关不支持 Responses + web_search；联网走 WebIQ（下面 webSearch），这里只是兜底（不带出处）
+            // 网关 / 本机模型不支持 Responses + web_search；联网仅在网关模式下走 WebIQ
             self.searchAsk = searchAsk ?? { system, user, maxTokens in (try await long(system, user, maxTokens, nil), []) }
-            self.webSearch = webSearch ?? key.map { WebIQ.search(endpoint: s.gateway, key: $0) }
-            self.webAsk = g(settings.searchModel, 30, "search")
+            self.webSearch = webSearch ?? (isLocal ? nil : key.map { WebIQ.search(endpoint: s.gateway, key: $0) })
+            self.webAsk = g(settings.searchModel, isLocal ? 60 : 30, "search")
             self.hosts = [URL(string: Connection.normalize(settings.gateway))]
             return
         }
@@ -1281,24 +1291,25 @@ public actor MeetingCompanion {
         }
     }
 
-    /// 2.34：网关备路（同一个模型名，走 AI 网关，不依赖 az 登录）。没有网关 Key 返回 nil。
-    /// 2.40：Claude 也能走（网关 /v1/messages，同一份 Anthropic 请求体）。
-    static func gatewayAsk(_ s: CompanionSettings, key: String?, model: String, timeout: Double = 40, purpose: String) -> Ask? {
-        guard let key else { return nil }
+    /// 2.34：网关备路或本机离线模型（不依赖 az 登录）。网关模式没有 Key 返回 nil；本机模式允许无 Key。
+    static func gatewayAsk(_ s: CompanionSettings, key: String?, model: String, timeout: Double = 40, purpose: String, local: Bool = false) -> Ask? {
+        guard local || key != nil else { return nil }
         return { system, user, maxTokens, effort in
             let body = askBody(model: model, system: system, user: user, maxTokens: maxTokens, effort: effort)
-            return try await LLMClient.once({ try LLMClient.gatewayRequest(endpoint: s.gateway, key: key, model: model, body: body, timeout: timeout) },
-                                            purpose: purpose + "·gw", model: model)(system, user, maxTokens, effort)
+            return try await LLMClient.once({ try LLMClient.gatewayRequest(endpoint: s.gateway, key: key, model: model, body: body, timeout: timeout, local: local) },
+                                            purpose: purpose + (local ? "·local" : "·gw"), model: model)(system, user, maxTokens, effort)
         }
     }
 
-    static func gatewayStream(_ s: CompanionSettings, key: String?, model: String, timeout: Double = 30, purpose: String) -> LLMClient.Stream? {
-        guard let key else { return nil }
-        if TranslationSettings.api(for: model) == "anthropic" { return gatewayAsk(s, key: key, model: model, timeout: timeout, purpose: purpose).map(LLMClient.asStream) }
+    static func gatewayStream(_ s: CompanionSettings, key: String?, model: String, timeout: Double = 30, purpose: String, local: Bool = false) -> LLMClient.Stream? {
+        guard local || key != nil else { return nil }
+        if !local && TranslationSettings.api(for: model) == "anthropic" {
+            return gatewayAsk(s, key: key, model: model, timeout: timeout, purpose: purpose, local: false).map(LLMClient.asStream)
+        }
         return { system, user, maxTokens, effort in
             let body = LLMClient.streamBody(askBody(model: model, system: system, user: user, maxTokens: maxTokens, effort: effort))
-            return LLMClient.sse({ try LLMClient.gatewayRequest(endpoint: s.gateway, key: key, model: model, body: body, timeout: timeout) },
-                                 purpose: purpose + "·gw", model: model)
+            return LLMClient.sse({ try LLMClient.gatewayRequest(endpoint: s.gateway, key: key, model: model, body: body, timeout: timeout, local: local) },
+                                 purpose: purpose + (local ? "·local" : "·gw"), model: model)
         }
     }
 

@@ -416,7 +416,13 @@ _CHAT_HINTS = (
     "o1", "o3", "o4",
     "deepseek", "kimi", "mistral", "ministral", "codestral", "pixtral",
     "phi-", "phi3", "phi4", "llama", "grok", "mai-thinking", "mai-ds", "mai-1", "mai-2",
-    "gemini", "qwen", "glm-", "command-", "jamba", "cohere", "moonshot",
+    "gemini", "gemma", "qwen", "glm-", "command-", "jamba", "cohere", "moonshot",
+    "yi-", "internlm", "minicpm", "smollm",
+)
+
+_LOCAL_ASR_HINTS = (
+    "whisper", "sensevoice", "paraformer", "funasr",
+    "voxtral", "parakeet", "moonshine",
 )
 
 _CHAT_FORMATS = (
@@ -462,7 +468,12 @@ def _is_vision(n: str, fmt: str, caps: Mapping[str, Any] | None = None) -> bool:
         return True
     if "phi" in n and ("vision" in n or "multimodal" in n):
         return True
-    return any(k in n for k in ("pixtral", "-vl", "grok-2-vision", "grok-4"))
+    if "qwen" in n and "vl" in n:
+        return True
+    return any(k in n for k in (
+        "pixtral", "-vl", "grok-2-vision", "grok-4",
+        "llava", "minicpm-v", "internvl", "gemma3", "gemma-3", "moondream",
+    ))
 
 
 def _text_priority(n: str, anthropic: bool) -> int:
@@ -546,9 +557,16 @@ def _evaluate_model(
     if "realtime" in n or _cap_flag(capabilities, "realtime") is True:
         return [], ("conversationalRealtime", "Conversational realtime model (not pure STT)")
 
+    is_qwen_asr = "qwen" in n and ("asr" in n or "audio" in n)
     is_batch_audio = (
         not any(k in n for k in ("stream", "realtime", "live-transcribe"))
-        and (mai or "transcribe" in n or "whisper" in n or _cap_flag(capabilities, "audioTranscriptions") is True)
+        and (
+            mai
+            or "transcribe" in n
+            or is_qwen_asr
+            or any(k in n for k in _LOCAL_ASR_HINTS)
+            or _cap_flag(capabilities, "audioTranscriptions") is True
+        )
     )
     if is_batch_audio:
         diarize = mai or ("diarize" in n)
@@ -595,6 +613,156 @@ def classify_model(model_id: str, model_name: str = "", fmt: str = "") -> list[t
     """``[(bucket, wireFormat, priority)]`` for one deployment / gateway model id."""
     matches, _ = _evaluate_model(model_id, model_name, fmt)
     return [(b, w, p) for b, w, p, _ in matches]
+
+
+def _normalize_local_endpoint(endpoint: str) -> str:
+    t = (endpoint or "").strip()
+    if not t:
+        return ""
+    if "://" not in t:
+        t = "http://" + t
+    t = t.rstrip("/")
+    for suffix in ("/api/tags", "/openai/v1", "/v1"):
+        if t.endswith(suffix):
+            t = t[: -len(suffix)].rstrip("/")
+            break
+    return t
+
+
+def classify_local(
+    asr_endpoint: str,
+    asr_models: list[str] | tuple[str, ...],
+    llm_endpoint: str,
+    llm_models: list[str] | tuple[str, ...],
+    custom_asr_model: str = "",
+) -> dict[str, Any]:
+    """Classify local offline ASR (Whisper/Qwen-ASR/SenseVoice) and LLM/VLM (Ollama/LM Studio/mlx-lm)
+    endpoints into the canonical 4 capability buckets (zero API key, $0 cost)."""
+    asr_base = _normalize_local_endpoint(asr_endpoint)
+    llm_base = _normalize_local_endpoint(llm_endpoint)
+
+    fast: list[dict[str, Any]] = []
+    ai_text: list[dict[str, Any]] = []
+    ai_vision: list[dict[str, Any]] = []
+    filtered: list[dict[str, Any]] = []
+
+    asr_list = [m.strip() for m in asr_models if isinstance(m, str) and m.strip()]
+    custom_trim = (custom_asr_model or "").strip()
+    if custom_trim and all(m.lower() != custom_trim.lower() for m in asr_list):
+        asr_list.insert(0, custom_trim)
+
+    if asr_base:
+        for mid in asr_list:
+            low = mid.lower()
+            is_known = (
+                mid == custom_trim
+                or low == "whisper-1"
+                or ("qwen" in low and ("asr" in low or "audio" in low))
+                or any(k in low for k in _LOCAL_ASR_HINTS)
+                or "transcribe" in low
+            )
+            if not is_known:
+                continue
+            if "qwen" in low and ("asr" in low or "audio" in low):
+                prio = 10
+            elif any(k in low for k in ("sensevoice", "paraformer", "funasr")):
+                prio = 12
+            elif "large-v3-turbo" in low or "turbo" in low:
+                prio = 14
+            elif "large-v3" in low or "whisper" in low:
+                prio = 16
+            else:
+                prio = 22
+            fast.append({
+                "bucket": "fastTranscription",
+                "displayName": f"{mid}（本机离线）",
+                "detail": "本机语音转写 · /v1/audio/transcriptions · 双轨自动标「我」 · 成本 $0",
+                "endpoint": asr_base,
+                "model": mid,
+                "modelName": mid,
+                "wireFormat": "openaiAudio",
+                "accountName": urllib.parse.urlparse(asr_base).hostname or "localhost",
+                "accountKind": "LocalASR",
+                "location": "local",
+                "priority": prio,
+                "supportsDiarization": False,
+            })
+
+    if llm_base:
+        for raw_id in llm_models:
+            if not isinstance(raw_id, str) or not raw_id.strip():
+                continue
+            mid = raw_id.strip()
+            low = mid.lower()
+            if ("qwen" in low and ("asr" in low or "audio" in low)) or any(k in low for k in _LOCAL_ASR_HINTS):
+                fast.append({
+                    "bucket": "fastTranscription",
+                    "displayName": f"{mid}（本机离线）",
+                    "detail": "本机语音转写 · /v1/audio/transcriptions · 成本 $0",
+                    "endpoint": llm_base,
+                    "model": mid,
+                    "modelName": mid,
+                    "wireFormat": "openaiAudio",
+                    "accountName": urllib.parse.urlparse(llm_base).hostname or "localhost",
+                    "accountKind": "LocalASR",
+                    "location": "local",
+                    "priority": 15,
+                    "supportsDiarization": False,
+                })
+                continue
+            excl = _excluded_reason(low)
+            if excl:
+                filtered.append({"deploymentName": mid, "modelName": mid, "reason": "excludedTask", "reasonDetail": excl})
+                continue
+            text_prio = 10 if "qwen3" in low else 12 if "qwen" in low else 15 if "deepseek" in low else 18 if any(k in low for k in ("llama", "gemma", "mistral")) else 25
+            ai_text.append({
+                "bucket": "aiText",
+                "displayName": f"{mid}（本机）",
+                "detail": "本机大模型 · /v1/chat/completions · 完全离线 · 成本 $0",
+                "endpoint": llm_base,
+                "model": mid,
+                "modelName": mid,
+                "wireFormat": "openai",
+                "accountName": urllib.parse.urlparse(llm_base).hostname or "localhost",
+                "accountKind": "LocalLLM",
+                "location": "local",
+                "priority": text_prio,
+            })
+            if _is_vision(low, ""):
+                ai_vision.append({
+                    "bucket": "aiVision",
+                    "displayName": f"{mid}（本机视觉）",
+                    "detail": "本机多模态视觉 · /v1/chat/completions · 成本 $0",
+                    "endpoint": llm_base,
+                    "model": mid,
+                    "modelName": mid,
+                    "wireFormat": "openai",
+                    "accountName": urllib.parse.urlparse(llm_base).hostname or "localhost",
+                    "accountKind": "LocalVision",
+                    "location": "local",
+                    "priority": 10 if "qwen" in low else 18,
+                })
+
+    def _sort(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen: set[tuple[str, str, str]] = set()
+        out: list[dict[str, Any]] = []
+        for item in sorted(items, key=lambda x: (x["priority"], x["displayName"].lower())):
+            k = (item["endpoint"], item["model"], item["wireFormat"])
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append(item)
+        return out
+
+    return {
+        "speechStreaming": [],
+        "fastTranscription": _sort(fast),
+        "aiText": _sort(ai_text),
+        "aiVision": _sort(ai_vision),
+        "accountCount": (1 if asr_base else 0) + (1 if llm_base and llm_base != asr_base else 0),
+        "deploymentCount": len(asr_list) + len(llm_models),
+        "filteredDeployments": filtered,
+    }
 
 
 _WIRE_NOTES = {

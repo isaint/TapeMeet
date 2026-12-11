@@ -57,7 +57,7 @@ All platforms share the same visual identity so macOS, Windows, and Android feel
 
 ## 3. Connection & Model Discovery Architecture
 
-TapeMeet supports two first-class connection modes across all platforms:
+TapeMeet supports three first-class connection modes across the unified 4-capability-bucket architecture:
 
 1. **Azure CLI / Entra ID (AAD — Zero API Key)**:
    - Desktop uses local `az` CLI (`az account get-access-token`); Android will use MSAL Entra ID.
@@ -72,6 +72,9 @@ TapeMeet supports two first-class connection modes across all platforms:
 2. **API Gateway (Bearer Key)**:
    - Any OpenAI-compatible gateway exposing `/v1/models`.
    - Keys are stored exclusively in OS secret vaults (macOS Keychain, Windows Credential Manager, Android Keystore).
+3. **Local AI Mode (`本机离线模型` — Zero API Key, $0, 100% Offline)**:
+   - Connects directly to local loopback ASR servers (`mlx-audio`, `faster-whisper-server / Speaches`, `whisper.cpp`, `Qwen-ASR`, `SenseVoice`) via `POST /v1/audio/transcriptions` and local LLM/VLM servers (`Ollama`, `LM Studio`, `mlx-lm`) via `POST /v1/chat/completions`, omitting the `Authorization` header on loopback hosts.
+   - Maps into the exact same 4 capability buckets (on-device Apple Speech live captions, local ASR post-transcript with dual-track `"Me"` attribution, local LLM text/translation/companion, local VLM screen reader) while disabling outbound web search automatically. See [`docs/LOCAL_MODELS.md`](docs/LOCAL_MODELS.md).
 
 ---
 

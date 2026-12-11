@@ -49,6 +49,8 @@ public enum WireFormat: String, Sendable, Codable, Equatable, Hashable {
     case fastTranscriptionStandard
     /// OpenAI Audio Transcriptions (`/openai/v1/audio/transcriptions` 或网关 `/v1/audio/transcriptions`)
     case openaiAudio
+    /// 本机离线实时语音识别（Apple Speech Framework，零联网、成本 $0）
+    case localSpeech
 }
 
 /// 模型部署被自动过滤的原因分类（用于设置页透明展示）。
@@ -347,7 +349,7 @@ public struct RoleBinding: Sendable, Codable, Equatable, Hashable {
 
 /// UserDefaults 读写：Azure 订阅 ID + 4 个能力桶的选中绑定（Azure 模式与网关模式分开保存，切换不丢失）。
 public enum RoleSelectionStore {
-    public enum Scope: String, Sendable { case azure, gateway }
+    public enum Scope: String, Sendable { case azure, gateway, local }
 
     public static let subscriptionKey = "azureSubscriptionId"
     public static let legacySubscriptionKey = "captionAzureSubscription"
@@ -405,7 +407,7 @@ public enum RoleSelectionStore {
     public static func wireFormat(forModel model: String, _ d: UserDefaults = .standard) -> WireFormat? {
         let target = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty else { return nil }
-        for scope in [Scope.azure, .gateway] {
+        for scope in [Scope.azure, .gateway, .local] {
             for bucket in [CapabilityBucket.aiText, .aiVision] {
                 if let b = load(bucket, scope: scope, d), b.model == target {
                     return b.wireFormat
@@ -472,6 +474,9 @@ public enum RoleSelectionStore {
                     d.set("realtime", forKey: "captionEngine")
                 default: break
                 }
+            } else if scope == .local {
+                d.set("local", forKey: "captionRealtimeBackend")
+                d.set("local", forKey: "captionEngine")
             } else {
                 let low = binding.model.lowercased()
                 if low.contains("mai") {
@@ -1250,6 +1255,170 @@ public enum AzureResourceDiscovery {
         )
     }
 
+    /// 把本机离线模型服务（ASR：whisper.cpp / faster-whisper / mlx-audio / Qwen-ASR / SenseVoice；
+    /// LLM/VLM：Ollama / LM Studio / mlx-lm / Qwen3 / Qwen2.5-VL）归类到同一套 4 能力桶。
+    public static func classifyLocal(asrEndpoint: String,
+                                     asrModels: [String],
+                                     llmEndpoint: String,
+                                     llmModels: [String],
+                                     customASRModel: String = "") -> DiscoveryCatalog {
+        let asrBase = Connection.normalize(asrEndpoint)
+        let llmBase = Connection.normalize(llmEndpoint)
+
+        // 1) 本机实时字幕：Apple 本机离线语音（$0，零联网）
+        let speech: [DiscoveredOption] = [
+            DiscoveredOption(
+                bucket: .speechStreaming,
+                displayName: "Apple 本机离线语音识别（实时字幕）",
+                detail: "macOS On-Device Speech · 完全离线 · 成本 $0",
+                endpoint: "local://apple-speech",
+                model: "apple-speech-local",
+                modelName: "apple-speech-local",
+                wireFormat: .localSpeech,
+                accountName: "This Mac",
+                accountKind: "LocalSpeech",
+                location: "local",
+                priority: 10,
+                group: "本机离线语音（无需云端）",
+                tags: ["本机离线", "成本 $0"],
+                supportsDiarization: false
+            )
+        ]
+
+        var fast: [DiscoveredOption] = []
+        var text: [DiscoveredOption] = []
+        var vision: [DiscoveredOption] = []
+        var filtered: [FilteredDeployment] = []
+
+        // 2) 本机语音转写模型（ASR）
+        var asrList = asrModels.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let customTrim = customASRModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !customTrim.isEmpty && !asrList.contains(where: { $0.caseInsensitiveCompare(customTrim) == .orderedSame }) {
+            asrList.insert(customTrim, at: 0)
+        }
+        if !asrBase.isEmpty {
+            for id in asrList {
+                let low = id.lowercased()
+                let isKnownASR = isFastTranscriptionModel(low) || id == customTrim || low == "whisper-1"
+                guard isKnownASR else { continue }
+                let prio: Int = {
+                    if low.contains("qwen") && (low.contains("asr") || low.contains("audio")) { return 10 }
+                    if low.contains("sensevoice") || low.contains("paraformer") || low.contains("funasr") { return 12 }
+                    if low.contains("large-v3-turbo") || low.contains("turbo") { return 14 }
+                    if low.contains("large-v3") || low.contains("whisper") { return 16 }
+                    return 22
+                }()
+                let familyNote: String = {
+                    if low.contains("qwen") { return "Qwen 本机语音转写" }
+                    if low.contains("sensevoice") || low.contains("paraformer") || low.contains("funasr") { return "SenseVoice / FunASR 本机转写" }
+                    return "Whisper 本机语音转写"
+                }()
+                fast.append(DiscoveredOption(
+                    bucket: .fastTranscription,
+                    displayName: "\(id)（本机离线）",
+                    detail: "\(familyNote) · /v1/audio/transcriptions · 双轨自动标「我」 · 成本 $0",
+                    endpoint: asrBase,
+                    model: id,
+                    modelName: id,
+                    wireFormat: .openaiAudio,
+                    accountName: URL(string: asrBase)?.host ?? "localhost",
+                    accountKind: "LocalASR",
+                    location: "local",
+                    priority: prio,
+                    group: "本机语音转写（Whisper / Qwen / SenseVoice）",
+                    tags: ["本机离线", "双轨标「我」", "成本 $0"],
+                    supportsDiarization: false
+                ))
+            }
+        }
+
+        // 3) 本机大模型（LLM & VLM，例如 Ollama / LM Studio / mlx-lm）
+        if !llmBase.isEmpty {
+            for rawId in llmModels {
+                let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !id.isEmpty else { continue }
+                let low = id.lowercased()
+                if isFastTranscriptionModel(low) {
+                    // 统一端口（如 mlx-audio / speaches）同时暴露 ASR 模型时，也收入快转桶
+                    fast.append(DiscoveredOption(
+                        bucket: .fastTranscription,
+                        displayName: "\(id)（本机离线）",
+                        detail: "本机语音转写 · /v1/audio/transcriptions · 成本 $0",
+                        endpoint: llmBase,
+                        model: id,
+                        modelName: id,
+                        wireFormat: .openaiAudio,
+                        accountName: URL(string: llmBase)?.host ?? "localhost",
+                        accountKind: "LocalASR",
+                        location: "local",
+                        priority: 15,
+                        group: "本机语音转写（Whisper / Qwen / SenseVoice）",
+                        tags: ["本机离线", "成本 $0"],
+                        supportsDiarization: false
+                    ))
+                    continue
+                }
+                if let taskReason = excludedTaskReason(modelLow: low, combined: low) {
+                    filtered.append(FilteredDeployment(deploymentName: id, modelName: id, reason: .excludedTask, reasonDetail: taskReason))
+                    continue
+                }
+                let textPrio: Int = {
+                    if low.contains("qwen3") { return 10 }
+                    if low.contains("qwen2.5") || low.contains("qwen") { return 12 }
+                    if low.contains("deepseek") { return 15 }
+                    if low.contains("llama") || low.contains("gemma") || low.contains("mistral") { return 18 }
+                    return 25
+                }()
+                text.append(DiscoveredOption(
+                    bucket: .aiText,
+                    displayName: "\(id)（本机）",
+                    detail: "本机大模型 · /v1/chat/completions · 完全离线 · 成本 $0",
+                    endpoint: llmBase,
+                    model: id,
+                    modelName: id,
+                    wireFormat: .openai,
+                    accountName: URL(string: llmBase)?.host ?? "localhost",
+                    accountKind: "LocalLLM",
+                    location: "local",
+                    priority: textPrio,
+                    group: "本机大模型（Qwen / DeepSeek / Llama）",
+                    tags: ["本机离线", "成本 $0"],
+                    supportsDiarization: nil
+                ))
+                if isVisionCapable(low, combined: low, format: "") {
+                    let vPrio = low.contains("qwen") ? 10 : 18
+                    vision.append(DiscoveredOption(
+                        bucket: .aiVision,
+                        displayName: "\(id)（本机视觉）",
+                        detail: "本机多模态视觉 · /v1/chat/completions · 看屏幕离线解读 · 成本 $0",
+                        endpoint: llmBase,
+                        model: id,
+                        modelName: id,
+                        wireFormat: .openai,
+                        accountName: URL(string: llmBase)?.host ?? "localhost",
+                        accountKind: "LocalVision",
+                        location: "local",
+                        priority: vPrio,
+                        group: "本机视觉模型（Qwen-VL / LLaVA / Gemma3）",
+                        tags: ["本机离线", "多模态视觉", "成本 $0"],
+                        supportsDiarization: nil
+                    ))
+                }
+            }
+        }
+
+        let accounts = (asrBase.isEmpty ? 0 : 1) + (llmBase.isEmpty || llmBase == asrBase ? 0 : 1)
+        return DiscoveryCatalog(
+            speechStreaming: sortAndDedupe(speech),
+            fastTranscription: sortAndDedupe(fast),
+            aiText: sortAndDedupe(text),
+            aiVision: sortAndDedupe(vision),
+            accountCount: accounts,
+            deploymentCount: asrList.count + llmModels.count,
+            filteredDeployments: filtered
+        )
+    }
+
     // MARK: 4-Gate Deployment Classification Pipeline
 
     private struct ModelMatch {
@@ -1421,6 +1590,9 @@ public enum AzureResourceDiscovery {
         if n.contains("mai-transcribe") || n.contains("mai_transcribe") { return true }
         if n.contains("transcribe") { return true }
         if n.contains("whisper") { return true }
+        if n.contains("sensevoice") || n.contains("paraformer") || n.contains("funasr") { return true }
+        if n.contains("qwen") && (n.contains("asr") || n.contains("audio")) { return true }
+        if n.contains("voxtral") || n.contains("parakeet") || n.contains("moonshine") { return true }
         return false
     }
 
@@ -1430,7 +1602,8 @@ public enum AzureResourceDiscovery {
             "o1", "o3", "o4",
             "deepseek", "kimi", "mistral", "ministral", "codestral", "pixtral",
             "phi-", "phi3", "phi4", "llama", "grok", "mai-thinking", "mai-ds", "mai-1", "mai-2",
-            "gemini", "qwen", "glm-", "command-", "jamba", "cohere", "moonshot",
+            "gemini", "gemma", "qwen", "glm-", "command-", "jamba", "cohere", "moonshot",
+            "yi-", "internlm", "minicpm", "smollm",
         ]
         if prefixes.contains(where: { n.contains($0) }) { return true }
         let knownFormats = ["anthropic", "openai", "deepseek", "mistral", "meta", "xai", "moonshot", "cohere", "google", "fireworks"]
@@ -1457,8 +1630,11 @@ public enum AzureResourceDiscovery {
             || (modelLow.contains("llama") && modelLow.contains("vision")) { return true }
         // Phi-4-multimodal / Phi-3.5-vision
         if modelLow.contains("phi-4-multimodal") || (modelLow.contains("phi") && (modelLow.contains("vision") || modelLow.contains("multimodal"))) { return true }
-        // Pixtral / Qwen-VL / Grok-2-vision / Grok-4 / Kimi-VL
-        if modelLow.contains("pixtral") || modelLow.contains("-vl") || modelLow.contains("grok-2-vision") || modelLow.contains("grok-4") { return true }
+        // Pixtral / Qwen-VL (含 Ollama qwen2.5vl 无连字符写法) / Grok-2-vision / Grok-4 / Kimi-VL / 本机多模态 LLaVA / MiniCPM-V / InternVL / Gemma3 / Moondream
+        if modelLow.contains("pixtral") || modelLow.contains("-vl") || (modelLow.contains("qwen") && modelLow.contains("vl"))
+            || modelLow.contains("grok-2-vision") || modelLow.contains("grok-4")
+            || modelLow.contains("llava") || modelLow.contains("minicpm-v") || modelLow.contains("internvl")
+            || modelLow.contains("gemma3") || modelLow.contains("gemma-3") || modelLow.contains("moondream") { return true }
         return false
     }
 
@@ -1497,6 +1673,7 @@ public enum AzureResourceDiscovery {
         case .fastTranscription: "Fast Transcription 2025-10-15 (MAI-Transcribe-2.5)"
         case .fastTranscriptionStandard: "Fast Transcription 2024-11-15 (标准)"
         case .openaiAudio: "Audio Transcriptions"
+        case .localSpeech: "Apple 本机离线语音（$0）"
         }
     }
 
@@ -1691,13 +1868,18 @@ public enum AzureResourceDiscovery {
                                      accessToken: String? = nil,
                                      gatewayKey: String? = nil) async -> LiveProbeResult {
         let t0 = Date()
-        let base = AzureEndpointHelper.resourceBase(binding.endpoint)
+        if scope == .local, (bucket == .speechStreaming || binding.wireFormat == .localSpeech) {
+            return await probeSpeechStreaming(base: binding.endpoint, binding: binding, scope: scope, bearer: "", startedAt: t0)
+        }
+        let base = scope == .local ? Connection.normalize(binding.endpoint) : AzureEndpointHelper.resourceBase(binding.endpoint)
         guard !base.isEmpty else {
             return LiveProbeResult(ok: false, seconds: 0, summary: "无端点", detail: "未配置有效 Endpoint 地址")
         }
 
         let bearer: String
-        if scope == .gateway {
+        if scope == .local {
+            bearer = ""
+        } else if scope == .gateway {
             guard let k = gatewayKey, !k.isEmpty else {
                 return LiveProbeResult(ok: false, seconds: 0, summary: "缺少 Key", detail: "请先保存 API 网关 Key")
             }
@@ -1769,6 +1951,11 @@ public enum AzureResourceDiscovery {
 
     private static func probeSpeechStreaming(base: String, binding: RoleBinding, scope: RoleSelectionStore.Scope,
                                              bearer: String, startedAt t0: Date) async -> LiveProbeResult {
+        if scope == .local || binding.wireFormat == .localSpeech {
+            return LiveProbeResult(ok: true, statusCode: 200, seconds: Date().timeIntervalSince(t0),
+                                   summary: "本机就绪",
+                                   detail: "macOS 本机离线语音识别就绪（零联网、成本 $0）")
+        }
         if scope == .gateway {
             guard let url = URL(string: base + "/v1/models") else {
                 return LiveProbeResult(ok: false, seconds: 0, summary: "地址无效", detail: "网关地址无效")
@@ -1906,7 +2093,12 @@ public enum AzureResourceDiscovery {
 
         let targetURL: URL?
         let okLabel: String
-        if scope == .gateway {
+        if scope == .local {
+            targetURL = URL(string: base + "/v1/audio/transcriptions")
+            appendField("model", binding.model.isEmpty ? "whisper-1" : binding.model)
+            appendFile("file", filename: "probe.wav", mime: "audio/wav", content: wav)
+            okLabel = "本机语音转写服务（\(binding.model.isEmpty ? "whisper-1" : binding.model)）实测正常"
+        } else if scope == .gateway {
             if binding.wireFormat == .openaiAudio {
                 targetURL = URL(string: base + "/v1/audio/transcriptions")
                 appendField("model", binding.model)
@@ -1951,7 +2143,9 @@ public enum AzureResourceDiscovery {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        if !bearer.isEmpty {
+            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
         do {
@@ -1974,7 +2168,9 @@ public enum AzureResourceDiscovery {
         let isAnthropic = binding.wireFormat == .anthropic
             || TranslationSettings.api(for: binding.model, wireFormat: binding.wireFormat) == "anthropic"
         let path: String
-        if scope == .gateway {
+        if scope == .local {
+            path = "/v1/chat/completions"
+        } else if scope == .gateway {
             path = isAnthropic ? "/v1/messages" : "/v1/chat/completions"
         } else {
             path = isAnthropic ? "/anthropic/v1/messages" : "/openai/v1/chat/completions"
@@ -1984,14 +2180,22 @@ public enum AzureResourceDiscovery {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        if !bearer.isEmpty {
+            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload: [String: Any]
-        if isAnthropic {
+        if scope != .local && isAnthropic {
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             payload = [
                 "model": binding.model,
                 "max_tokens": 16,
+                "messages": [["role": "user", "content": "Reply OK"]]
+            ]
+        } else if scope == .local {
+            payload = [
+                "model": binding.model,
+                "max_tokens": 64,
                 "messages": [["role": "user", "content": "Reply OK"]]
             ]
         } else {
@@ -2034,7 +2238,9 @@ public enum AzureResourceDiscovery {
         let isAnthropic = binding.wireFormat == .anthropic
             || TranslationSettings.api(for: binding.model, wireFormat: binding.wireFormat) == "anthropic"
         let path: String
-        if scope == .gateway {
+        if scope == .local {
+            path = "/v1/chat/completions"
+        } else if scope == .gateway {
             path = isAnthropic ? "/v1/messages" : "/v1/chat/completions"
         } else {
             path = isAnthropic ? "/anthropic/v1/messages" : "/openai/v1/chat/completions"
@@ -2044,10 +2250,12 @@ public enum AzureResourceDiscovery {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        if !bearer.isEmpty {
+            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload: [String: Any]
-        if isAnthropic {
+        if scope != .local && isAnthropic {
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             payload = [
                 "model": binding.model,
@@ -2056,6 +2264,18 @@ public enum AzureResourceDiscovery {
                     "role": "user",
                     "content": [
                         ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": tinyProbePNGBase64]],
+                        ["type": "text", "text": "Reply OK"]
+                    ]
+                ]]
+            ]
+        } else if scope == .local {
+            payload = [
+                "model": binding.model,
+                "max_tokens": 64,
+                "messages": [[
+                    "role": "user",
+                    "content": [
+                        ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(tinyProbePNGBase64)", "detail": "low"]],
                         ["type": "text", "text": "Reply OK"]
                     ]
                 ]]

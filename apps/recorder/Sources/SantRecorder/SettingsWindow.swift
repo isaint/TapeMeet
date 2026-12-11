@@ -225,18 +225,31 @@ struct AppBrandIcon: View {
 
 // MARK: 连接（Azure CLI Entra ID / AAD + API 网关 Key）
 
-/// 两种一等连接方式：
+/// 三种一等连接方式：
 /// 1. Azure CLI（Entra ID / AAD）：免 API Key，经 `az login` 并行发现订阅下的 Cognitive Services / AI Foundry / Speech 资源与部署，按 4 桶归类。
 /// 2. API 网关（Key）：填写 OpenAI 兼容地址 + Bearer Key，经 `GET /v1/models` 自动按 4 桶归类。
+/// 3. 本机离线模型（Local AI）：免 API Key、完全离线、成本 $0，连接本机 Whisper / Qwen-ASR / SenseVoice 与 Ollama / LM Studio / mlx-lm。
 private struct ConnectionTab: View {
     @AppStorage(Connection.modeKey) private var mode = Connection.azInstalled ? Connection.Mode.azure.rawValue : Connection.Mode.key.rawValue
     @AppStorage(Connection.endpointKey) private var endpoint = WebIQ.defaultEndpoint
+    @AppStorage(Connection.localASREndpointKey) private var localASREndpoint = Connection.defaultLocalASREndpoint
+    @AppStorage(Connection.localLLMEndpointKey) private var localLLMEndpoint = Connection.defaultLocalLLMEndpoint
+    @AppStorage(Connection.localCustomASRModelKey) private var localCustomASRModel = ""
     @State private var key = ""
     @State private var saved = WebIQ.loadKey() != nil
     @State private var testing = false
     @State private var gatewayTest: Connection.Test?
     @State private var gatewayCatalog: DiscoveryCatalog = RoleSelectionStore.loadCatalog(scope: .gateway) ?? DiscoveryCatalog()
     @State private var gatewayBindings: [CapabilityBucket: RoleBinding] = Self.loadBindings(scope: .gateway)
+
+    // 本机离线模型（Local AI）状态
+    @State private var localTesting = false
+    @State private var localASRTest: Connection.Test?
+    @State private var localLLMTest: Connection.Test?
+    @State private var localCatalog: DiscoveryCatalog = RoleSelectionStore.loadCatalog(scope: .local)
+        ?? AzureResourceDiscovery.classifyLocal(asrEndpoint: Connection.defaultLocalASREndpoint, asrModels: [], llmEndpoint: Connection.defaultLocalLLMEndpoint, llmModels: [])
+    @State private var localBindings: [CapabilityBucket: RoleBinding] = Self.loadBindings(scope: .local)
+    @State private var localReport = AzureResourceDiscovery.LiveVerificationReport()
 
     // Azure CLI (Entra ID / AAD) 状态
     @State private var cliChecking = false
@@ -266,7 +279,11 @@ private struct ConnectionTab: View {
     }
 
     private var activeReport: AzureResourceDiscovery.LiveVerificationReport {
-        activeMode == .key ? gatewayReport : azureReport
+        switch activeMode {
+        case .key: return gatewayReport
+        case .local: return localReport
+        case .azure, .auto: return azureReport
+        }
     }
 
     private func isDifferentFromRecommended(catalog: DiscoveryCatalog, bindings: [CapabilityBucket: RoleBinding]) -> Bool {
@@ -303,11 +320,27 @@ private struct ConnectionTab: View {
 
     private var activeMode: Connection.Mode {
         let m = Connection.Mode(rawValue: mode) ?? .azure
-        return m == .key ? .key : .azure
+        switch m {
+        case .key: return .key
+        case .local: return .local
+        case .azure, .auto: return .azure
+        }
+    }
+
+    private var activeScope: RoleSelectionStore.Scope {
+        switch activeMode {
+        case .key: return .gateway
+        case .local: return .local
+        case .azure, .auto: return .azure
+        }
     }
 
     private var activeBindings: [CapabilityBucket: RoleBinding] {
-        activeMode == .key ? gatewayBindings : azureBindings
+        switch activeMode {
+        case .key: return gatewayBindings
+        case .local: return localBindings
+        case .azure, .auto: return azureBindings
+        }
     }
 
     private var configuredCount: Int {
@@ -325,13 +358,21 @@ private struct ConnectionTab: View {
                     get: { activeMode.rawValue },
                     set: { mode = $0 }
                 )) {
-                    Text("Azure CLI (Entra ID / AAD)").tag(Connection.Mode.azure.rawValue)
+                    Text("Azure CLI (Entra ID)").tag(Connection.Mode.azure.rawValue)
                     Text("API 网关 (Key)").tag(Connection.Mode.key.rawValue)
+                    Text("本机离线模型").tag(Connection.Mode.local.rawValue)
                 }
                 .pickerStyle(.segmented)
-                Text(activeMode == .azure
-                     ? "零 API Key：复用本机 Azure CLI（az login）Entra ID 身份，自动列出订阅下的 AI Foundry / OpenAI / Speech 资源与部署。"
-                     : "OpenAI 兼容网关模式：填写网关地址与 Bearer Key（支持 /v1/models、/v1/chat/completions、/v1/messages、/v1/realtime、/v1/audio/fast-transcriptions）。")
+                Text({
+                    switch activeMode {
+                    case .azure, .auto:
+                        return "零 API Key：复用本机 Azure CLI（az login）Entra ID 身份，自动列出订阅下的 AI Foundry / OpenAI / Speech 资源与部署。"
+                    case .key:
+                        return "OpenAI 兼容网关模式：填写网关地址与 Bearer Key（支持 /v1/models、/v1/chat/completions、/v1/messages、/v1/realtime、/v1/audio/fast-transcriptions）。"
+                    case .local:
+                        return "纯离线零成本（$0）：免 API Key，自动连接本机 Whisper / Qwen-ASR / SenseVoice 转写服务与 Ollama / LM Studio / mlx-lm 大模型，音频与纪要绝不出本机。"
+                    }
+                }())
                     .settingsFootnote()
             } header: {
                 SectionHeader("连接模式", icon: "arrow.triangle.branch")
@@ -339,8 +380,10 @@ private struct ConnectionTab: View {
 
             if activeMode == .azure {
                 azureSection
-            } else {
+            } else if activeMode == .key {
                 gatewaySection
+            } else {
+                localSection
             }
 
             summarySection
@@ -376,7 +419,27 @@ private struct ConnectionTab: View {
     private var statusHeroCard: some View {
         let report = activeReport
         let (pillText, pillColor, headline, subtitle): (String, Color, String, String) = {
-            if activeMode == .key {
+            if activeMode == .local {
+                let asrNorm = Connection.normalize(localASREndpoint)
+                let llmNorm = Connection.normalize(localLLMEndpoint)
+                let sub = "转写：\(asrNorm.isEmpty ? "未填" : asrNorm) · 模型：\(llmNorm.isEmpty ? "未填" : llmNorm)"
+                if localTesting {
+                    return ("正在探测本机…", .blue, "本机离线模型（Local AI）", sub)
+                }
+                if verifying || !verifyingBuckets.isEmpty {
+                    return ("正在实测…", .blue, "本机离线模型（Local AI）", sub)
+                }
+                if report.totalCount > 0 {
+                    if report.failedCount == 0 {
+                        return ("\(report.passedCount)/\(report.totalCount) 实测通过 · $0", .green, "本机离线模型（Local AI）", sub)
+                    }
+                    return ("\(report.passedCount)/\(report.totalCount) 通过 · \(report.failedCount) 项异常", .orange, "本机离线模型（Local AI）", sub)
+                }
+                if configuredCount > 0 {
+                    return ("已配置 \(configuredCount)/4 · 纯离线", BrandPalette.adaptiveAccent, "本机离线模型（Local AI）", sub)
+                }
+                return ("待探测", .orange, "本机离线模型（Local AI）", "点击「探测本机服务并加载模型」自动发现 Whisper / Qwen / Ollama")
+            } else if activeMode == .key {
                 let norm = Connection.normalize(endpoint)
                 if saved && !norm.isEmpty {
                     if verifying || !verifyingBuckets.isEmpty {
@@ -717,6 +780,133 @@ private struct ConnectionTab: View {
         }
     }
 
+    // MARK: Local AI (Offline Whisper / Qwen / Ollama / LM Studio) Section
+
+    @ViewBuilder
+    private var localSection: some View {
+        Section {
+            HStack(spacing: 8) {
+                Text("快速预设")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("mlx-audio + Ollama") {
+                    localASREndpoint = "http://127.0.0.1:8000"
+                    localLLMEndpoint = "http://127.0.0.1:11434"
+                    localASRTest = nil; localLLMTest = nil
+                }
+                .controlSize(.small)
+                Button("whisper.cpp + LM Studio") {
+                    localASREndpoint = "http://127.0.0.1:8080"
+                    localLLMEndpoint = "http://127.0.0.1:1234"
+                    if localCustomASRModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        localCustomASRModel = "whisper-large-v3-turbo"
+                    }
+                    localASRTest = nil; localLLMTest = nil
+                }
+                .controlSize(.small)
+                Button("同端口网关 :8000") {
+                    localASREndpoint = "http://127.0.0.1:8000"
+                    localLLMEndpoint = "http://127.0.0.1:8000"
+                    localASRTest = nil; localLLMTest = nil
+                }
+                .controlSize(.small)
+            }
+
+            LabeledContent("语音转写 (ASR)") {
+                TextField("", text: $localASREndpoint, prompt: Text("http://127.0.0.1:8000"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 340)
+                    .onSubmit {
+                        localASREndpoint = Connection.normalize(localASREndpoint)
+                        localASRTest = nil
+                    }
+            }
+
+            LabeledContent("自定义转写模型") {
+                TextField("", text: $localCustomASRModel, prompt: Text("可选，例如 whisper-large-v3-turbo / qwen3-asr"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 340)
+            }
+
+            LabeledContent("大模型 (LLM / 视觉)") {
+                TextField("", text: $localLLMEndpoint, prompt: Text("http://127.0.0.1:11434"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 340)
+                    .onSubmit {
+                        localLLMEndpoint = Connection.normalize(localLLMEndpoint)
+                        localLLMTest = nil
+                    }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await testLocal() }
+                    } label: {
+                        Label(localTesting ? "正在探测本机…" : "探测本机服务并加载模型", systemImage: "desktopcomputer")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(localTesting || (Connection.normalize(localASREndpoint).isEmpty && Connection.normalize(localLLMEndpoint).isEmpty))
+
+                    Button {
+                        triggerVerification()
+                    } label: {
+                        Label(verifying ? "正在实测连接…" : "验证所选连接", systemImage: "checkmark.shield")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(verifying || localTesting || configuredCount == 0)
+
+                    if localTesting || verifying { ProgressView().controlSize(.small) }
+                    Spacer()
+                }
+                if let r = localASRTest {
+                    HStack(spacing: 6) {
+                        Image(systemName: r.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(r.ok ? .green : .orange)
+                        Text("转写服务：\(r.message)" + (r.ok ? String(format: " · %.1f 秒", r.seconds) : ""))
+                            .font(.caption)
+                            .foregroundStyle(r.ok ? Color.secondary : Color.orange)
+                    }
+                }
+                if let r = localLLMTest {
+                    HStack(spacing: 6) {
+                        Image(systemName: r.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(r.ok ? .green : .orange)
+                        Text("大模型服务：\(r.message)" + (r.ok ? String(format: " · %.1f 秒", r.seconds) : ""))
+                            .font(.caption)
+                            .foregroundStyle(r.ok ? Color.secondary : Color.orange)
+                    }
+                }
+            }
+        } header: {
+            SectionHeader("本机离线模型服务（免 Key · 成本 $0）", icon: "cpu")
+        } footer: {
+            Text("兼容 OpenAI Audio（/v1/audio/transcriptions）与 Chat（/v1/chat/completions）的任意本机服务：mlx-audio / faster-whisper-server (Speaches) / whisper.cpp / Qwen-ASR / SenseVoice + Ollama / LM Studio / mlx-lm。若本机 ASR 不暴露 /v1/models，可在「自定义转写模型」手填模型名。")
+                .settingsFootnote()
+        }
+
+        Section {
+            ForEach(CapabilityBucket.allCases, id: \.self) { bucket in
+                bucketPickerRow(bucket: bucket, scope: .local, catalog: localCatalog, bindings: $localBindings, report: $localReport)
+            }
+        } header: {
+            HStack {
+                SectionHeader("本机模型分配（4 项能力）", icon: "square.stack.3d.up")
+                Spacer()
+                if isDifferentFromRecommended(catalog: localCatalog, bindings: localBindings) {
+                    Button("恢复推荐") { resetToRecommended(scope: .local) }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .foregroundStyle(BrandPalette.adaptiveAccent)
+                }
+            }
+        } footer: {
+            Text("实时字幕默认使用 Apple 本机离线语音；会后高质量转写走本机 Whisper / Qwen-ASR / SenseVoice（双轨自动标「我」）；翻译、伴侣与看屏幕走本机 Qwen3 / Qwen2.5-VL / DeepSeek / Llama。")
+                .settingsFootnote()
+        }
+    }
+
     // MARK: Shared 4-Bucket Picker Row
 
     private func bucketIcon(_ bucket: CapabilityBucket) -> String {
@@ -743,7 +933,9 @@ private struct ConnectionTab: View {
                     if let current, current.isConfigured {
                         Text(current.displayName).foregroundStyle(.secondary)
                     } else {
-                        Text(scope == .azure ? "未发现可用资源（请先刷新）" : "未发现可用模型（请先测试连接）")
+                        Text(scope == .azure ? "未发现可用资源（请先刷新）"
+                             : scope == .local ? "未发现可用本机模型（请启动服务并点击探测）"
+                             : "未发现可用模型（请先测试连接）")
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                     }
@@ -810,7 +1002,7 @@ private struct ConnectionTab: View {
                             Badge("说话人分离", .green)
                                 .fixedSize()
                         } else if opt.supportsDiarization == false && bucket == .fastTranscription {
-                            Badge("无说话人分离", .orange)
+                            Badge(scope == .local ? "双轨标「我」" : "无说话人分离", scope == .local ? .blue : .orange)
                                 .fixedSize()
                         }
                         if opt.privateOnly {
@@ -841,7 +1033,7 @@ private struct ConnectionTab: View {
                         }
                         .buttonStyle(.borderless)
                         .foregroundStyle((probe?.ok == false) ? Color.red : BrandPalette.adaptiveAccent)
-                        .disabled(isTestingThis || discovering || testing)
+                        .disabled(isTestingThis || discovering || testing || localTesting)
                         .help("单独实测「\(bucket.title)」所选模型的端到端连通性")
                     }
                     .font(.system(size: 11))
@@ -883,7 +1075,11 @@ private struct ConnectionTab: View {
     }
 
     private func verifySingleBucket(_ bucket: CapabilityBucket, scope: RoleSelectionStore.Scope) async {
-        let bindings = scope == .gateway ? gatewayBindings : azureBindings
+        let bindings: [CapabilityBucket: RoleBinding] = switch scope {
+        case .gateway: gatewayBindings
+        case .local: localBindings
+        case .azure: azureBindings
+        }
         guard let binding = bindings[bucket], binding.isConfigured else { return }
         let expectedSub = selectedSubId
         verifyingBuckets.insert(bucket)
@@ -896,10 +1092,14 @@ private struct ConnectionTab: View {
             gatewayKey: scope == .gateway ? WebIQ.loadKey() : nil
         )
         guard !Task.isCancelled else { return }
-        if scope == .gateway {
+        switch scope {
+        case .gateway:
             guard gatewayBindings[bucket] == binding else { return }
             gatewayReport.buckets[bucket] = res
-        } else {
+        case .local:
+            guard localBindings[bucket] == binding else { return }
+            localReport.buckets[bucket] = res
+        case .azure:
             guard selectedSubId == expectedSub, azureBindings[bucket] == binding else { return }
             azureReport.buckets[bucket] = res
         }
@@ -924,8 +1124,12 @@ private struct ConnectionTab: View {
             usage("waveform", CapabilityBucket.fastTranscription.title, describe(activeBindings[.fastTranscription]), ready: activeBindings[.fastTranscription]?.isConfigured == true)
             usage("sparkles", CapabilityBucket.aiText.title, describe(activeBindings[.aiText]), ready: activeBindings[.aiText]?.isConfigured == true)
             usage("rectangle.on.rectangle", CapabilityBucket.aiVision.title, describe(activeBindings[.aiVision]), ready: activeBindings[.aiVision]?.isConfigured == true)
-            let hasGatewaySearch = saved && !Connection.normalize(endpoint).isEmpty
-            usage("globe", "联网搜索", hasGatewaySearch ? "网关 /v1/search" : "Azure Responses（随 AI 文本模型）", ready: hasGatewaySearch || activeBindings[.aiText]?.isConfigured == true)
+            if activeMode == .local {
+                usage("globe", "联网搜索", "已禁用（本机纯离线模式）", ready: false)
+            } else {
+                let hasGatewaySearch = saved && !Connection.normalize(endpoint).isEmpty
+                usage("globe", "联网搜索", hasGatewaySearch ? "网关 /v1/search" : "Azure Responses（随 AI 文本模型）", ready: hasGatewaySearch || activeBindings[.aiText]?.isConfigured == true)
+            }
             if activeMode == .azure, !azureCatalog.translatorEndpoint.isEmpty {
                 LabeledContent {
                     HStack(spacing: 6) {
@@ -1026,7 +1230,7 @@ private struct ConnectionTab: View {
     }
 
     private func verifyActiveConnections() async {
-        let scope: RoleSelectionStore.Scope = activeMode == .key ? .gateway : .azure
+        let scope = activeScope
         let bindings = activeBindings
         guard bindings.values.contains(where: \.isConfigured) else { return }
         verifying = true; defer { verifying = false }
@@ -1038,15 +1242,19 @@ private struct ConnectionTab: View {
             translatorEndpoint: scope == .azure ? azureCatalog.translatorEndpoint : ""
         )
         guard !Task.isCancelled else { return }
-        if scope == .gateway {
-            gatewayReport = report
-        } else {
-            azureReport = report
+        switch scope {
+        case .gateway: gatewayReport = report
+        case .local: localReport = report
+        case .azure: azureReport = report
         }
     }
 
     private func resetToRecommended(scope: RoleSelectionStore.Scope) {
-        let catalog = scope == .gateway ? gatewayCatalog : azureCatalog
+        let catalog: DiscoveryCatalog = switch scope {
+        case .gateway: gatewayCatalog
+        case .local: localCatalog
+        case .azure: azureCatalog
+        }
         var next: [CapabilityBucket: RoleBinding] = [:]
         for bucket in CapabilityBucket.allCases {
             if let top = catalog.options(for: bucket).first {
@@ -1057,10 +1265,14 @@ private struct ConnectionTab: View {
                 }
             }
         }
-        if scope == .gateway {
+        switch scope {
+        case .gateway:
             gatewayBindings = next
             gatewayReport = AzureResourceDiscovery.LiveVerificationReport()
-        } else {
+        case .local:
+            localBindings = next
+            localReport = AzureResourceDiscovery.LiveVerificationReport()
+        case .azure:
             azureBindings = next
             azureReport = AzureResourceDiscovery.LiveVerificationReport()
         }
@@ -1088,6 +1300,33 @@ private struct ConnectionTab: View {
             gatewayCatalog = catalog
             gatewayBindings = RoleSelectionStore.applyDefaults(from: catalog, scope: .gateway)
         }
+    }
+
+    private func testLocal() async {
+        localTesting = true; defer { localTesting = false }
+        let asrNorm = Connection.normalize(localASREndpoint)
+        let llmNorm = Connection.normalize(localLLMEndpoint)
+        localASREndpoint = asrNorm
+        localLLMEndpoint = llmNorm
+        localReport = AzureResourceDiscovery.LiveVerificationReport()
+
+        async let asrTask: Connection.Test? = asrNorm.isEmpty ? nil : Connection.testLocal(endpoint: asrNorm, kind: .asr)
+        async let llmTask: Connection.Test? = llmNorm.isEmpty ? nil : Connection.testLocal(endpoint: llmNorm, kind: .llm)
+        let (asrRes, llmRes) = await (asrTask, llmTask)
+        localASRTest = asrRes
+        localLLMTest = llmRes
+
+        let asrModels = asrRes?.ok == true ? (asrRes?.models ?? []) : []
+        let llmModels = llmRes?.ok == true ? (llmRes?.models ?? []) : []
+        let catalog = AzureResourceDiscovery.classifyLocal(
+            asrEndpoint: asrNorm,
+            asrModels: asrModels,
+            llmEndpoint: llmNorm,
+            llmModels: llmModels,
+            customASRModel: localCustomASRModel
+        )
+        localCatalog = catalog
+        localBindings = RoleSelectionStore.applyDefaults(from: catalog, scope: .local)
     }
 
     /// 仅开发版 `-settingsshotDemo YES` 截图自检用：构造全脱敏的合成目录与验证结果，用于审核浅色/深色排版，不接触真实订阅。
@@ -1170,6 +1409,26 @@ private struct ConnectionTab: View {
             translator: .init(ok: true, statusCode: 200, seconds: 0.4, summary: "0.4s", detail: "Translator v3.0 快译连通正常")
         )
         discoveryMessage = "发现 3 个资源、9 个部署（流式 1 / 快转 1 / 文本 2 / 视觉 1，已过滤 2 项）"
+        localCatalog = AzureResourceDiscovery.classifyLocal(
+            asrEndpoint: "http://127.0.0.1:8000",
+            asrModels: ["mlx-community/whisper-large-v3-turbo", "Qwen/Qwen3-ASR-1.7B", "FunAudioLLM/SenseVoiceSmall"],
+            llmEndpoint: "http://127.0.0.1:11434",
+            llmModels: ["qwen3:14b", "qwen2.5vl:7b", "deepseek-r1:14b"]
+        )
+        localBindings = [
+            .speechStreaming: localCatalog.speechStreaming.first!.toBinding(),
+            .fastTranscription: localCatalog.fastTranscription.first!.toBinding(),
+            .aiText: localCatalog.aiText.first!.toBinding(),
+            .aiVision: localCatalog.aiVision.first!.toBinding(),
+        ]
+        localReport = AzureResourceDiscovery.LiveVerificationReport(
+            buckets: [
+                .speechStreaming: .init(ok: true, statusCode: 200, seconds: 0.0, summary: "本机就绪", detail: "macOS 本机离线语音识别就绪"),
+                .fastTranscription: .init(ok: true, statusCode: 200, seconds: 0.4, summary: "0.4s", detail: "本机语音转写服务实测正常"),
+                .aiText: .init(ok: true, statusCode: 200, seconds: 0.6, summary: "0.6s", detail: "本机大模型推理正常"),
+                .aiVision: .init(ok: true, statusCode: 200, seconds: 0.9, summary: "0.9s", detail: "本机视觉读图正常"),
+            ]
+        )
     }
 }
 
@@ -1205,7 +1464,7 @@ private struct CaptionsTab: View {
         BuildFlavor.current.isDev && UserDefaults.standard.bool(forKey: "settingsshotDemo")
     }
     private var activeScope: RoleSelectionStore.Scope {
-        Connection.current().usesKey ? .gateway : .azure
+        Connection.current().activeScope
     }
     private var boundSpeechModel: RoleBinding? {
         if isDemoPreview {
@@ -1592,7 +1851,7 @@ private struct TranslateTab: View {
                                displayName: "claude-sonnet-5-5 (demo-foundry-eu · swedencentral)",
                                accountName: "demo-foundry-eu", location: "swedencentral")
         }
-        let scope: RoleSelectionStore.Scope = Connection.current().usesKey ? .gateway : .azure
+        let scope = Connection.current().activeScope
         return RoleSelectionStore.load(.aiText, scope: scope)
     }
 

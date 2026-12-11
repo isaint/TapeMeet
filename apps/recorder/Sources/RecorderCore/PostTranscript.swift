@@ -130,7 +130,9 @@ public enum PostTranscript {
             let ps = Array(phrases.prefix(MeetingGlossary.limit))
             if !ps.isEmpty { fields.append(("prompt", ps.joined(separator: ", "))) }
             var req = try multipart(url: url, fields: fields, audio: file, fileField: "file")
-            req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            if !token.isEmpty {
+                req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            }
             let (data, resp) = try await session.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             switch code {
@@ -296,8 +298,16 @@ public enum PostTranscript {
         func set() { lock.lock(); v = true; lock.unlock() }
     }
 
-    /// App 用：根据当前连接模式（Azure CLI / API 网关）和「快速转录 / 说话人分离」所选模型自动路由。
+    /// App 用：根据当前连接模式（Azure CLI / API 网关 / 本机离线模型）和「快速转录 / 说话人分离」所选模型自动路由。
     public static func best(phrases: [String], connection: Connection = .current(), defaults: UserDefaults = .standard) -> Transcribe? {
+        if connection.usesLocal {
+            let picked = RoleSelectionStore.load(.fastTranscription, scope: .local, defaults)
+            let asrBase = Connection.normalize(picked?.endpoint.isEmpty == false ? picked!.endpoint : connection.localASREndpoint)
+            let customModel = defaults.string(forKey: Connection.localCustomASRModelKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let chosenModel = (picked?.model.isEmpty == false ? picked!.model : (customModel.isEmpty ? "whisper-1" : customModel))
+            guard !asrBase.isEmpty, let url = URL(string: asrBase + "/v1/audio/transcriptions") else { return nil }
+            return openAIAudio(url: url, model: chosenModel, phrases: phrases, timeout: 600) { "" }
+        }
         let o = AzureOptions.load(defaults)
         let gw: Transcribe? = connection.key.flatMap { k -> Transcribe? in
             let base = connection.base

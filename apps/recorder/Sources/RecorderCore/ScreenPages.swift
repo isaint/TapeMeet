@@ -280,7 +280,7 @@ public enum ScreenReader {
     public static func model(_ d: UserDefaults = .standard) -> String {
         if let s = d.string(forKey: "screenModel") { return s }
         let conn = Connection.current(d)
-        let scope: RoleSelectionStore.Scope = conn.usesKey ? .gateway : .azure
+        let scope = conn.activeScope
         return RoleSelectionStore.load(.aiVision, scope: scope, d)?.model ?? defaultModel
     }
 
@@ -448,9 +448,17 @@ public enum ScreenReader {
         }
     }
 
-    /// 选连接：走 Key 时走网关，否则走 Azure（优先使用「AI 视觉」选中部署的所属资源 endpoint）。
+    /// 选连接：本机模式或网关模式走 OpenAI 兼容接口，否则走 Azure（优先使用「AI 视觉」选中部署的所属资源 endpoint）。
     public static func look(model: String, translation tr: TranslationSettings, connection c: Connection = .current(),
                             defaults d: UserDefaults = .standard) -> Look {
+        if c.usesLocal {
+            let visionEp = RoleSelectionStore.load(.aiVision, scope: .local, d)?.endpoint
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let localEp = Connection.normalize((visionEp?.isEmpty == false) ? visionEp! : c.localLLMEndpoint)
+            let localConn = Connection(mode: .local, endpoint: localEp, key: nil, azAvailable: false,
+                                       localLLMEndpoint: localEp, localASREndpoint: c.localASREndpoint)
+            return gateway(model: model, connection: localConn)
+        }
         if let gw = c.keyOnly { return gateway(model: model, connection: gw) }
         let visionEndpoint = RoleSelectionStore.load(.aiVision, scope: .azure, d)?.endpoint
             .trimmingCharacters(in: .whitespacesAndNewlines)

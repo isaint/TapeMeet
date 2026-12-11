@@ -55,9 +55,13 @@ public enum LLMClient {
         return req
     }
 
-    /// AI 网关 / 用户自己填的 API（OpenAI 兼容）：GPT 走 /v1/chat/completions，Claude 走 /v1/messages（2.40）。
-    static func gatewayRequest(endpoint: String, key: String, model: String, body: [String: Any], timeout: Double) throws -> URLRequest {
-        try Connection(mode: .key, endpoint: endpoint, key: key, azAvailable: false).llmRequest(model: model, body: body, timeout: timeout)
+    /// AI 网关或本机离线模型（OpenAI 兼容）：网关 GPT 走 /v1/chat/completions，Claude 走 /v1/messages；本机模式免 Key。
+    static func gatewayRequest(endpoint: String, key: String?, model: String, body: [String: Any], timeout: Double, local: Bool = false) throws -> URLRequest {
+        if local {
+            return try Connection(mode: .local, endpoint: endpoint, key: nil, azAvailable: false,
+                                  localLLMEndpoint: endpoint).llmRequest(model: model, body: body, timeout: timeout)
+        }
+        return try Connection(mode: .key, endpoint: endpoint, key: key, azAvailable: false).llmRequest(model: model, body: body, timeout: timeout)
     }
 
     /// 一次性（不流式）请求 → 文本。
