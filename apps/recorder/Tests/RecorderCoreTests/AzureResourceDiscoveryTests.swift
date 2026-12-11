@@ -614,6 +614,32 @@ final class AzureResourceDiscoveryTests: XCTestCase {
         XCTAssertEqual(report.passedCount, 3)
         XCTAssertEqual(report.failedCount, 1)
         XCTAssertEqual(report.totalCount, 4)
+
+        // 6. OpenAI Audio response_format + form fields (diarize rejects prompt & requires chunking_strategy=auto)
+        XCTAssertEqual(PostTranscript.openAIAudioResponseFormat(for: "whisper"), "verbose_json")
+        XCTAssertEqual(PostTranscript.openAIAudioResponseFormat(for: "gpt-4o-transcribe"), "json")
+        XCTAssertEqual(PostTranscript.openAIAudioResponseFormat(for: "gpt-transcribe"), "json")
+        XCTAssertEqual(PostTranscript.openAIAudioResponseFormat(for: "gpt-4o-transcribe-diarize"), "diarized_json")
+
+        let diarizeFields = Dictionary(uniqueKeysWithValues: PostTranscript.openAIAudioFormFields(
+            model: "gpt-4o-transcribe-diarize", phrases: ["Fabric", "Azure"]
+        ))
+        XCTAssertEqual(diarizeFields["response_format"], "diarized_json")
+        XCTAssertEqual(diarizeFields["chunking_strategy"], "auto")
+        XCTAssertNil(diarizeFields["prompt"], "diarize 模型必须省略 prompt 参数")
+
+        let gptFields = Dictionary(uniqueKeysWithValues: PostTranscript.openAIAudioFormFields(
+            model: "gpt-4o-transcribe", phrases: ["Fabric", "Azure"]
+        ))
+        XCTAssertEqual(gptFields["response_format"], "json")
+        XCTAssertNil(gptFields["chunking_strategy"])
+        XCTAssertEqual(gptFields["prompt"], "Fabric, Azure")
+
+        let whisperFields = Dictionary(uniqueKeysWithValues: PostTranscript.openAIAudioFormFields(
+            model: "whisper", phrases: ["Fabric"]
+        ))
+        XCTAssertEqual(whisperFields["response_format"], "verbose_json")
+        XCTAssertEqual(whisperFields["prompt"], "Fabric")
     }
 
     /// 真实端到端 4 能力桶 + Translator 实测（仅当设置 AIME_LIVE_AZ_SMOKE=1 时执行；只输出状态码与耗时，不打印账号/订阅/资源名）。

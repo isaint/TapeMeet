@@ -182,4 +182,56 @@ class TapeMeetCoreTests {
             assertEquals("Filter mismatch for $name", expectedReason, filtered[name])
         }
     }
+
+    @Test
+    fun mai_and_openai_audio_edge_cases_match_macos() {
+        // gpt-4o-transcribe carries BOTH audioTranscriptions=true and realtime=true in Azure ARM
+        val (gptTr, gptTrReason) = ModelClassifier.classifyOne(
+            deploymentId = "gpt-4o-transcribe",
+            modelName = "gpt-4o-transcribe",
+            format = "OpenAI",
+            capabilities = mapOf("audioTranscriptions" to "true", "realtime" to "true"),
+        )
+        assertEquals(null, gptTrReason)
+        assertEquals(CapabilityBucket.FAST_TRANSCRIPTION, gptTr.first().bucket)
+        assertEquals("openaiAudio", gptTr.first().wireFormat)
+
+        // Deployed MAI-Transcribe-2-Streaming via realtimeTranscription capability
+        val (maiStream, maiStreamReason) = ModelClassifier.classifyOne(
+            deploymentId = "my-mai-stream",
+            modelName = "MAI-Transcribe-2-Streaming",
+            format = "Microsoft",
+            capabilities = mapOf("realtimeTranscription" to "true"),
+        )
+        assertEquals(null, maiStreamReason)
+        assertEquals(CapabilityBucket.SPEECH_STREAMING, maiStream.first().bucket)
+        assertEquals("maiRealtime", maiStream.first().wireFormat)
+
+        // MAI-Thinking-1 chat model
+        val (maiThink, maiThinkReason) = ModelClassifier.classifyOne(
+            deploymentId = "MAI-Thinking-1",
+            modelName = "MAI-Thinking-1",
+            format = "Microsoft",
+            capabilities = mapOf("chatCompletion" to "true"),
+        )
+        assertEquals(null, maiThinkReason)
+        assertEquals(CapabilityBucket.AI_TEXT, maiThink.first().bucket)
+        assertEquals(23, maiThink.first().priority)
+
+        // Conversational / live realtime filtered out
+        val (_, liveReason) = ModelClassifier.classifyOne(
+            deploymentId = "gpt-live-1.1",
+            modelName = "gpt-live-1.1",
+            format = "OpenAI",
+            capabilities = mapOf("realtimeLive" to "true"),
+        )
+        assertEquals("conversationalRealtime", liveReason)
+
+        // OpenAI Audio response_format rules
+        val client = TapeMeetApiClient()
+        assertEquals("diarized_json", client.openAIAudioResponseFormat("gpt-4o-transcribe-diarize"))
+        assertEquals("json", client.openAIAudioResponseFormat("gpt-4o-transcribe"))
+        assertEquals("json", client.openAIAudioResponseFormat("gpt-transcribe"))
+        assertEquals("verbose_json", client.openAIAudioResponseFormat("whisper-1"))
+    }
 }

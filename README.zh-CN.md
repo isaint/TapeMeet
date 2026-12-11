@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="ARCHITECTURE.md">架构文档</a> · <a href="docs/DESIGN_SYSTEM.md">统一视觉规范</a> · <a href="docs/LOCAL_MODELS.md">本机离线模型指南</a> · <a href="docs/SPEAKER_AND_VOICEPRINT.md">说话人分离与声纹架构</a> · <a href="RELEASE.md">发布指南</a>
+  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="ARCHITECTURE.md">架构文档</a> · <a href="docs/DESIGN_SYSTEM.md">统一视觉规范</a> · <a href="docs/LOCAL_MODELS.md">本机离线模型指南</a> · <a href="docs/CROSS_PLATFORM_PARITY_GUIDE.md">跨端对齐与踩坑指南</a> · <a href="docs/SPEAKER_AND_VOICEPRINT.md">说话人分离与声纹架构</a> · <a href="RELEASE.md">发布指南</a>
 </p>
 
 ---

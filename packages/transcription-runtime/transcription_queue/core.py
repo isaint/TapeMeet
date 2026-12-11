@@ -1480,15 +1480,42 @@ def phrase_list(config: dict[str, Any]) -> list[str]:
     return picked
 
 
+def default_openai_response_format(model: str) -> str:
+    low = (model or "").lower()
+    if "diarize" in low:
+        return "diarized_json"
+    if "gpt" in low and "transcribe" in low:
+        return "json"
+    return "verbose_json"
+
+
 def openai_transcription_fields(config: dict[str, Any]) -> dict[str, str]:
-    fields = {
-        "model": config["model"],
-        "response_format": config.get("response_format", "verbose_json"),
+    model = str(config["model"])
+    low = model.lower()
+    is_diarize = "diarize" in low
+    is_gpt_transcribe = ("gpt" in low and "transcribe" in low and not is_diarize)
+    raw_fmt = config.get("response_format")
+    if not raw_fmt:
+        resp_fmt = default_openai_response_format(model)
+    elif is_gpt_transcribe and str(raw_fmt) == "verbose_json":
+        # gpt-4o-transcribe / gpt-4o-mini-transcribe / gpt-transcribe reject verbose_json (HTTP 400).
+        resp_fmt = "json"
+    else:
+        resp_fmt = str(raw_fmt)
+    fields: dict[str, str] = {
+        "model": model,
+        "response_format": resp_fmt,
     }
     for name in ("language", "prompt", "chunking_strategy"):
+        # gpt-4o-transcribe-diarize rejects the prompt parameter (HTTP 400 invalid_value).
+        if is_diarize and name == "prompt":
+            continue
         value = config.get(name)
         if value:
             fields[name] = str(value)
+    if is_diarize and "chunking_strategy" not in fields:
+        # Diarization models require chunking_strategy=auto for audio longer than 30s.
+        fields["chunking_strategy"] = "auto"
     return fields
 
 

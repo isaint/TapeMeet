@@ -321,6 +321,33 @@ class SelectionUpdateTests(unittest.TestCase):
         self.assertNotIn('"locales"', captured["body"])
         self.assertNotIn('"maxSpeakers"', captured["body"])
 
+    def test_openai_transcription_fields_handles_diarize_and_gpt_transcribe(self):
+        from transcription_queue import core
+
+        diarize = core.openai_transcription_fields({
+            "model": "gpt-4o-transcribe-diarize",
+            "prompt": "Fabric, Azure",
+        })
+        self.assertEqual(diarize["response_format"], "diarized_json")
+        self.assertEqual(diarize["chunking_strategy"], "auto")
+        self.assertNotIn("prompt", diarize)
+
+        gpt_tr = core.openai_transcription_fields({
+            "model": "gpt-4o-transcribe",
+            "response_format": "verbose_json",
+            "prompt": "Fabric, Azure",
+        })
+        self.assertEqual(gpt_tr["response_format"], "json")
+        self.assertEqual(gpt_tr["prompt"], "Fabric, Azure")
+        self.assertNotIn("chunking_strategy", gpt_tr)
+
+        whisper = core.openai_transcription_fields({
+            "model": "whisper-1",
+            "prompt": "Fabric",
+        })
+        self.assertEqual(whisper["response_format"], "verbose_json")
+        self.assertEqual(whisper["prompt"], "Fabric")
+
     def test_normalized_config_allows_aad_ai_draft_without_key_service(self):
         from transcription_queue import core
 

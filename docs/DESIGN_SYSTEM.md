@@ -100,6 +100,6 @@ Derived directly from the logo's speaker timeline bar so Speaker 1–6 look iden
 
 ## 5. Content & Copywriting Standards
 
-- **User-Centric Naming**: Use **TapeMeet** across all visible UI, window titles, notifications, installers, and documentation. Never expose internal codenames or private tools (`WorkIQ`, personal vault paths, internal hosts).
+- **User-Centric Naming**: Use **TapeMeet** across all visible UI, window titles, notifications, installers, and documentation. Never expose internal codenames, private vault paths, or internal hosts.
 - **Bilingual Clarity**: Default product documentation ships in **English (`README.md`)** and **Simplified Chinese (`README.zh-CN.md`)** with identical structure and feature matrices.
 - **Honest Platform Differences**: Document real OS boundaries openly (e.g., Android 10+ OS blocking VoIP `USAGE_VOICE_COMMUNICATION` playback capture, Windows currently using Azure Speech for live captions) rather than hiding them.

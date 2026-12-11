@@ -125,6 +125,24 @@ public enum PostTranscript {
         return "verbose_json"
     }
 
+    /// 构造 OpenAI `/audio/transcriptions` multipart 表单字段：
+    /// - `*-diarize` 拒绝 `prompt` 参数（HTTP 400 invalid_value），且超过 30 秒音频要求 `chunking_strategy=auto`；
+    /// - 其余模型（`whisper` / `gpt-4o-transcribe` / `gpt-transcribe`）正常携带热词 `prompt`。
+    public static func openAIAudioFormFields(model selectedModel: String, phrases: [String] = []) -> [(String, String)] {
+        let isDiarize = selectedModel.lowercased().contains("diarize")
+        var fields: [(String, String)] = [
+            ("model", selectedModel),
+            ("response_format", openAIAudioResponseFormat(for: selectedModel)),
+        ]
+        if isDiarize {
+            fields.append(("chunking_strategy", "auto"))
+        } else {
+            let ps = Array(phrases.prefix(MeetingGlossary.limit))
+            if !ps.isEmpty { fields.append(("prompt", ps.joined(separator: ", "))) }
+        }
+        return fields
+    }
+
     /// OpenAI 兼容 `/audio/transcriptions` 接口（适用于 whisper / gpt-4o-transcribe / gpt-4o-transcribe-diarize）。
     public static func openAIAudio(url: URL, model selectedModel: String, phrases: [String] = [],
                                    timeout: Double = 180, bearer: @escaping @Sendable () async throws -> String) -> Transcribe {
@@ -132,12 +150,7 @@ public enum PostTranscript {
         return { file in
             let token: String
             do { token = try await bearer() } catch { throw Unavailable(errorDescription: "audio auth: \(error.localizedDescription)") }
-            var fields: [(String, String)] = [
-                ("model", selectedModel),
-                ("response_format", openAIAudioResponseFormat(for: selectedModel)),
-            ]
-            let ps = Array(phrases.prefix(MeetingGlossary.limit))
-            if !ps.isEmpty { fields.append(("prompt", ps.joined(separator: ", "))) }
+            let fields = openAIAudioFormFields(model: selectedModel, phrases: phrases)
             var req = try multipart(url: url, fields: fields, audio: file, fileField: "file")
             if !token.isEmpty {
                 req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")

@@ -537,7 +537,7 @@ private struct ConnectionTab: View {
                     .disabled(cliChecking || discovering)
             }
 
-            if !(cliStatus?.isLoggedIn ?? false) {
+            if !cliChecking, let st = cliStatus, !st.isLoggedIn {
                 HStack(spacing: 8) {
                     Text("az login")
                         .font(.system(.callout, design: .monospaced))
@@ -941,7 +941,9 @@ private struct ConnectionTab: View {
                                  report: Binding<AzureResourceDiscovery.LiveVerificationReport>) -> some View {
         let rawOptions = catalog.options(for: bucket)
         let options: [DiscoveredOption] = {
-            if bucket == .speechStreaming, !rawOptions.isEmpty, !rawOptions.contains(where: { $0.wireFormat == .localSpeech }) {
+            if bucket == .speechStreaming,
+               !rawOptions.contains(where: { $0.wireFormat == .localSpeech }),
+               (scope == .local || !rawOptions.isEmpty || catalog.accountCount > 0 || !catalog.aiText.isEmpty || bindings.wrappedValue[bucket]?.wireFormat == .localSpeech) {
                 return rawOptions + [Self.appleLocalSpeechFallbackOption]
             }
             return rawOptions
@@ -1193,6 +1195,7 @@ private struct ConnectionTab: View {
 
     private func describe(_ b: RoleBinding?) -> String {
         guard let b, b.isConfigured else { return "未配置" }
+        if b.wireFormat == .localSpeech { return "Apple 本机离线语音（$0）" }
         let host = AzureEndpointHelper.host(of: b.endpoint)
         return host.isEmpty ? b.model : "\(b.model) · \(host)"
     }
@@ -1325,7 +1328,12 @@ private struct ConnectionTab: View {
 
     private func testGateway() async {
         testing = true; defer { testing = false }
-        if !key.isEmpty { saveGatewayKey(); return }
+        let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            WebIQ.saveKey(trimmedKey)
+            key = ""
+            saved = WebIQ.loadKey() != nil
+        }
         guard let k = WebIQ.loadKey() else { return }
         endpoint = Connection.normalize(endpoint)
         gatewayReport = AzureResourceDiscovery.LiveVerificationReport()

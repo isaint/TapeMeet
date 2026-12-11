@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="ARCHITECTURE.md">Architecture</a> · <a href="docs/DESIGN_SYSTEM.md">Design System</a> · <a href="docs/LOCAL_MODELS.md">Local AI Models</a> · <a href="docs/SPEAKER_AND_VOICEPRINT.md">Diarization & Voiceprint</a> · <a href="RELEASE.md">Release Guide</a>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="ARCHITECTURE.md">Architecture</a> · <a href="docs/DESIGN_SYSTEM.md">Design System</a> · <a href="docs/LOCAL_MODELS.md">Local AI Models</a> · <a href="docs/CROSS_PLATFORM_PARITY_GUIDE.md">Cross-Platform Parity & Pitfalls</a> · <a href="docs/SPEAKER_AND_VOICEPRINT.md">Diarization & Voiceprint</a> · <a href="RELEASE.md">Release Guide</a>
 </p>
 
 ---

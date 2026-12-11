@@ -3,13 +3,27 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
 
-PRIVATE = re.compile(r"sant[.]ltd|" + "yuhao" + r"liu|One" + "Drive-", re.IGNORECASE)
+PRIVATE = re.compile(
+    r"One[D]rive-|Library/Cloud[S]torage/|"
+    r"(?:/[U]sers/|C:\\\\[U]sers\\\\|C:/[U]sers/)"
+    r"(?!(?:<|your|user|runner|example|demo|alice|bob|placeholder|admin|me|al)(?:[/\\\"\'\s]|$))"
+    r"[A-Za-z0-9._-]+[/\\]",
+    re.IGNORECASE,
+)
 MICROSOFT = re.compile(r"(?:[\w.+-]+@(?:[\w.-]+[.])?microsoft[.]com)", re.IGNORECASE)
-AUTH = re.compile(r"(?:Bearer\s+[A-Za-z0-9_.-]{24,}|(?:api[_-]?key|password|secret|token)\s*[=:]\s*[\"']([A-Za-z0-9_./+-]{24,})[\"'])", re.IGNORECASE)
+AUTH = re.compile(
+    r"(?:Bearer\s+[A-Za-z0-9_.-]{24,}|"
+    r"(?:api[_-]?key|password|secret|token)\s*[=:]\s*[\"']([A-Za-z0-9_./+-]{24,})[\"']|"
+    r"\b(?:sk-[A-Za-z0-9_-]{24,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})\b)",
+    re.IGNORECASE,
+)
+EXTRA_PRIVATE_RAW = os.environ.get("TAPEMEET_PRIVATE_PATTERNS", "").strip()
+EXTRA_PRIVATE = re.compile(EXTRA_PRIVATE_RAW, re.IGNORECASE) if EXTRA_PRIVATE_RAW else None
 TEST_VECTOR_MARKER = "public-scan: " + "deterministic-test-vector"
 TEXT_SUFFIXES = {
     ".py", ".cs", ".swift", ".kt", ".kts", ".gradle", ".properties",
@@ -62,7 +76,14 @@ def scan(root: pathlib.Path, *, staged: bool = False) -> dict:
             # must sit on the same line, so every exemption is visible in review.
             if TEST_VECTOR_MARKER in line:
                 credential_line = ""
-            for category, expression in (("private-identifier", PRIVATE), ("business-email", MICROSOFT), ("credential-like-literal", AUTH)):
+            rules: list[tuple[str, re.Pattern[str]]] = [
+                ("private-identifier", PRIVATE),
+                ("business-email", MICROSOFT),
+                ("credential-like-literal", AUTH),
+            ]
+            if EXTRA_PRIVATE is not None:
+                rules.append(("private-identifier", EXTRA_PRIVATE))
+            for category, expression in rules:
                 candidate = credential_line if category == "credential-like-literal" else line
                 if expression.search(candidate):
                     findings.append({"file": relative, "line": line_number, "category": category})

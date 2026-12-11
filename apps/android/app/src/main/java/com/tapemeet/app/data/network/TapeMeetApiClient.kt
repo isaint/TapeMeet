@@ -174,10 +174,16 @@ class TapeMeetApiClient(
                     .build()
                 Quad("$base/v1/audio/fast-transcriptions", mp, "Authorization", "Bearer ${apiKey.trim()}")
             } else {
-                val respFmt = if (model.lowercase().contains("diarize")) "diarized_json" else "verbose_json"
-                val mp = MultipartBody.Builder().setType(MultipartBody.FORM)
-                    .addFormDataPart("model", model.ifBlank { "whisper-1" })
+                val resolvedModel = model.ifBlank { "whisper-1" }
+                val respFmt = openAIAudioResponseFormat(resolvedModel)
+                val mpBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
+                    .addFormDataPart("model", resolvedModel)
                     .addFormDataPart("response_format", respFmt)
+                if (resolvedModel.lowercase().contains("diarize")) {
+                    // gpt-4o-transcribe-diarize rejects prompt and requires chunking_strategy=auto for >30s audio
+                    mpBuilder.addFormDataPart("chunking_strategy", "auto")
+                }
+                val mp = mpBuilder
                     .addFormDataPart("file", audioFile.name, audioFile.asRequestBody(mime))
                     .build()
                 Quad("$base/v1/audio/transcriptions", mp, "Authorization", "Bearer ${apiKey.trim()}")
@@ -198,6 +204,15 @@ class TapeMeetApiClient(
                 throw IOException("转写失败（HTTP ${resp.code}）：${raw.take(220)}")
             }
             parseTranscriptResponse(raw)
+        }
+    }
+
+    internal fun openAIAudioResponseFormat(model: String): String {
+        val low = model.lowercase()
+        return when {
+            low.contains("diarize") -> "diarized_json"
+            low.contains("gpt") && low.contains("transcribe") -> "json"
+            else -> "verbose_json"
         }
     }
 

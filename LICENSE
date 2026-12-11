@@ -1,6 +1,7 @@
 MIT License
 
 Copyright (c) 2025 pasrom
+Copyright (c) 2025-2026 TapeMeet contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -19,11 +20,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-The macOS app in `apps/macos/` is derived from
-https://github.com/pasrom/meeting-transcriber, whose copyright notice appears
-above and is retained in full. Subsequent modifications, and the transcription
-runtime in `packages/transcription-runtime/`, are Copyright (c) 2025 AIMeetings contributors and are
-released under the same MIT terms.

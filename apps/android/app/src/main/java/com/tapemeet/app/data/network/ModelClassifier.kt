@@ -29,7 +29,7 @@ object ModelClassifier {
     )
 
     private val chatFormats = listOf(
-        "anthropic", "openai", "deepseek", "mistral", "meta", "xai", "moonshot", "cohere", "google", "fireworks",
+        "anthropic", "openai", "deepseek", "mistral", "meta", "xai", "moonshot", "cohere", "google", "fireworks", "microsoft",
     )
 
     private val fixedTempRegex = Regex("(^|[^a-z0-9])(o[134]|gpt-5|gpt-6)", RegexOption.IGNORE_CASE)
@@ -119,21 +119,22 @@ object ModelClassifier {
 
         // Speech streaming bucket
         val isMai = n.contains("mai-transcribe") || n.contains("mai_transcribe")
-        if (isMai && n.contains("stream")) {
+        val rtSttCap = capabilities["realtimeTranscription"].equals("true", ignoreCase = true)
+        if (isMai && (n.contains("stream") || rtSttCap)) {
             val prio = if (n.contains("2.5") || n.contains("2-5")) 5 else 8
             return listOf(DiscoveredModel(deploymentId, CapabilityBucket.SPEECH_STREAMING, "maiRealtime", prio)) to null
         }
-        if (n.contains("gpt-live-transcribe") || (n.contains("realtime") && (n.contains("whisper") || n.contains("transcribe")))) {
+        if (rtSttCap || n.contains("gpt-live-transcribe") || (n.contains("realtime") && (n.contains("whisper") || n.contains("transcribe")))) {
             val prio = if (n.contains("whisper")) 18 else 22
             return listOf(DiscoveredModel(deploymentId, CapabilityBucket.SPEECH_STREAMING, "openaiRealtime", prio)) to null
         }
-        // Conversational realtime models (e.g. gpt-realtime-mini) are NOT STT transcription models
-        if (n.contains("realtime") || capabilities["realtime"].equals("true", ignoreCase = true)) {
-            return emptyList<DiscoveredModel>() to "conversationalRealtime"
-        }
 
-        // Fast transcription / audio bucket
-        if (!n.contains("stream") && (isMai || n.contains("transcribe") || n.contains("whisper"))) {
+        // Fast transcription / audio bucket (matched BEFORE conversational realtime:
+        // gpt-4o-transcribe / gpt-transcribe carry both audioTranscriptions=true and realtime=true in ARM)
+        val audioSttCap = capabilities["audioTranscriptions"].equals("true", ignoreCase = true)
+        if (!n.contains("stream") && !n.contains("realtime") && !n.contains("live-transcribe") &&
+            (audioSttCap || isMai || n.contains("transcribe") || n.contains("whisper"))
+        ) {
             val prio = when {
                 n.contains("mai-transcribe-2.5") || n.contains("mai-transcribe-2-5") -> 8
                 isMai -> 14
@@ -143,6 +144,16 @@ object ModelClassifier {
             }
             val wire = if (isMai) "fastTranscription" else "openaiAudio"
             return listOf(DiscoveredModel(deploymentId, CapabilityBucket.FAST_TRANSCRIPTION, wire, prio)) to null
+        }
+
+        // Conversational / live / translation realtime models (e.g. gpt-realtime-mini, gpt-live-1) are NOT STT models
+        if (n.contains("realtime") ||
+            n.contains("gpt-live") ||
+            capabilities["realtime"].equals("true", ignoreCase = true) ||
+            capabilities["realtimeLive"].equals("true", ignoreCase = true) ||
+            capabilities["realtimeTranslation"].equals("true", ignoreCase = true)
+        ) {
+            return emptyList<DiscoveredModel>() to "conversationalRealtime"
         }
 
         // Gate 4: Explicit non-chat capability (e.g. codex with chatCompletion=false)
@@ -192,6 +203,7 @@ object ModelClassifier {
         n.contains("gpt-5") -> 18
         n.contains("gpt-4.1") || n.contains("gpt-4-1") || n.contains("gpt-4o") -> 20
         n.contains("claude-haiku") -> 22
+        n.contains("mai-thinking") || n.contains("mai-ds") || n.contains("mai-1") || n.contains("mai-2") -> 23
         anthropic -> 24
         n.contains("deepseek") || n.contains("kimi") || n.contains("gemini") || n.contains("grok") -> 28
         else -> 35

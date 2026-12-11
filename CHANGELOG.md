@@ -34,7 +34,7 @@ Unifies the previously separate client version trains (macOS `2.57.0` and Window
 
 ### Security & Privacy
 - Hardened `apps/windows/scripts/scan_public_source.py` to cover Android Kotlin/Gradle/ProGuard/plist files (`.kt`, `.kts`, `.gradle`, `.properties`, `.plist`, `.pro`) and added `--check-head-email` corporate-domain commit guard in CI.
-- Removed residual internal tool naming (`WorkIQ`) from macOS companion prompts and tooltips.
+- Removed residual internal tool naming from macOS companion prompts and tooltips.
 
 ### Migration Notes
 - **macOS upgrades from `2.57.0` (AIME / AIMeet)**: `3.0.0` (`Build 30000`) upgrades monotonically over `2.57.0` (`Build 2570`) while preserving legacy Keychain and `UserDefaults` migration fallbacks.

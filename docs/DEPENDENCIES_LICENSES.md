@@ -1,5 +1,7 @@
 # Dependency licence audit
 
+> **Upstream attribution**: Early portions of the macOS recorder (`apps/recorder/`) were derived from [`pasrom/meeting-transcriber`](https://github.com/pasrom/meeting-transcriber) (MIT License; copyright notice retained in full in root [`LICENSE`](../LICENSE)). Subsequent modifications and the cross-platform transcription runtime (`packages/transcription-runtime/`), Windows client (`apps/windows/`), and Android client (`apps/android/`) are Copyright (c) 2025-2026 TapeMeet contributors under the MIT License.
+
 This audit covers third-party code and model weights that are bundled into a
 TapeMeet build artifact, downloaded by a build script for later bundling, or
 downloaded at runtime by the local model path. Code licences and model-weight

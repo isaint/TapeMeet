@@ -28,6 +28,19 @@ class PublicPackagingTests(unittest.TestCase):
             result = scan_module.scan(root, staged=True)
         self.assertEqual(result["finding_count"], 0)
 
+    def test_scan_catches_personal_paths_and_cloud_sync_roots(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as raw:
+            root = pathlib.Path(raw)
+            (root / "leak.txt").write_text(
+                "path = '" + "/" + "Users/personalsample/Documents/notes'\n"
+                "sync = '" + "One" + "Drive-Personal/Vault'\n",
+                encoding="utf-8",
+            )
+            result = scan_module.scan(root, staged=True)
+        self.assertEqual(result["finding_count"], 2)
+        self.assertTrue(all(f["category"] == "private-identifier" for f in result["findings"]))
+        self.assertNotIn("personalsample", str(result))
+
     def test_installer_uses_required_python_and_includes_new_source(self):
         script = (ROOT / "apps" / "windows" / "scripts" / "build_installer.ps1").read_text(encoding="utf-8")
         self.assertIn("py -3.12 -m unittest discover -s tests", script)
