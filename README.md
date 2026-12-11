@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/isaint/TapeMeet/actions/workflows/ci.yml"><img src="https://github.com/isaint/TapeMeet/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5B3DB8.svg" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-3.0.0-14B8A6.svg" alt="Version 3.0.0" />
+  <img src="https://img.shields.io/badge/version-3.0.1-14B8A6.svg" alt="Version 3.0.1" />
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Android-21124A.svg" alt="Platforms" />
 </p>
 
@@ -27,7 +27,7 @@ Most AI meeting assistants lock your recordings behind $15–$30/month subscript
 
 - **100% Local-First Data Ownership**: Dual-track audio (`.flac` / `.m4a`), screen notes, transcripts, and structured Markdown minutes (`<stem>_summary.md`) stay in your own folder (`~/Documents/TapeMeet` by default). Zero telemetry, zero vendor lock-in.
 - **Bring Your Own Cloud — or Run 100% Offline Locally**: First-class **Microsoft Entra ID (Azure CLI / AAD)** support (zero API keys), any **OpenAI-compatible API gateway** (keys isolated in your OS secret vault), or **Local AI Mode (`$0`, fully offline)** connecting local Whisper / Qwen-ASR / SenseVoice + Ollama / LM Studio / mlx-lm servers ([`docs/LOCAL_MODELS.md`](docs/LOCAL_MODELS.md)).
-- **One Product Across Every Device**: Shared TapeMeet v3 brand system ([`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)), shared JSON Schemas ([`packages/contracts`](packages/contracts)), shared Azure 4-gate / 4-bucket parity tests ([`tests/fixtures/azure_discovery_parity.json`](tests/fixtures/azure_discovery_parity.json)), and a single unified version (`VERSION = 3.0.0`).
+- **One Product Across Every Device**: Shared TapeMeet v3 brand system ([`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)), shared JSON Schemas ([`packages/contracts`](packages/contracts)), shared Azure 4-gate / 4-bucket parity tests ([`tests/fixtures/azure_discovery_parity.json`](tests/fixtures/azure_discovery_parity.json)), and a single unified version (`VERSION = 3.0.1`).
 
 ---
 
@@ -35,7 +35,7 @@ Most AI meeting assistants lock your recordings behind $15–$30/month subscript
 
 | Capability | macOS (`apps/recorder`) | Windows (`apps/windows`) | Android (`apps/android`) |
 |---|---|---|---|
-| **Status** | Production (`3.0.0`) | Production (`3.0.0`) | Phase 1 MVP (`3.0.0`) |
+| **Status** | Production (`3.0.1`) | Production (`3.0.1`) | Phase 1 MVP (`3.0.1`) |
 | **Stack** | Swift 6 / SwiftUI / ScreenCaptureKit / WebRTC AEC3 | .NET 9 WinForms / WASAPI / Embedded Python 3.12 + LGPL FFmpeg | Kotlin 2.0 / Jetpack Compose / Material 3 (`minSdk 29 / targetSdk 35`) |
 | **Audio Capture** | System audio + Mic dual-track + Auto meeting detection | WASAPI Loopback + Mic dual-track + Auto detection | Foreground Mic recording (16 kHz AAC) + Audio import / Share intent |
 | **Live Captions & Translation** | Azure Speech Universal v2, MAI-Transcribe Streaming, OpenAI Realtime, local fallback + LLM refine + Visual Caption Design Bar | Azure Speech Universal v2 + bilingual translation overlay | Phase 2 (Azure Speech WS + CameraX whiteboard/slide vision) |
@@ -51,7 +51,7 @@ Most AI meeting assistants lock your recordings behind $15–$30/month subscript
 
 ```text
 .
-├── VERSION                              # Single version source of truth (3.0.0)
+├── VERSION                              # Single version source of truth (3.0.1)
 ├── apps/
 │   ├── recorder/                        # macOS native menu-bar app (Swift / SwiftUI)
 │   ├── windows/                         # Windows native tray & board app (.NET 9 + Inno Setup)
@@ -72,19 +72,19 @@ Most AI meeting assistants lock your recordings behind $15–$30/month subscript
 
 ### 1. macOS (Apple Silicon / macOS 14.2+)
 
-Download `TapeMeet-3.0.0-macOS-arm64.dmg` from [GitHub Releases](https://github.com/isaint/TapeMeet/releases), or build from source:
+Download `TapeMeet-3.0.1-macOS-arm64.dmg` from [GitHub Releases](https://github.com/isaint/TapeMeet/releases), or build from source:
 
 ```bash
 cd apps/recorder
 swift test
-./package.sh              # Produces dist/TapeMeet-3.0.0.dmg + .sha256
+./package.sh              # Produces dist/TapeMeet-3.0.1.dmg + .sha256
 ```
 
 ### 2. Windows (Windows 10/11 x64)
 
 Download from [GitHub Releases](https://github.com/isaint/TapeMeet/releases):
-- **Installer (recommended)**: `TapeMeet-Setup-3.0.0-x64.exe` (per-user by default, no admin required; upgrades legacy AIMeet/AIMeetings in place while keeping settings, recordings, and keys).
-- **Portable**: `TapeMeet-3.0.0-x64-Portable.zip` (extract and run `TapeMeet\app\TapeMeet.exe`).
+- **Installer (recommended)**: `TapeMeet-Setup-3.0.1-x64.exe` (per-user by default, no admin required; upgrades legacy AIMeet/AIMeetings in place while keeping settings, recordings, and keys).
+- **Portable**: `TapeMeet-3.0.1-x64-Portable.zip` (extract and run `TapeMeet\app\TapeMeet.exe`).
 
 Or build locally (see [BUILD-WINDOWS.md](BUILD-WINDOWS.md)):
 ```powershell
@@ -93,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps
 
 ### 3. Android (Android 10+ / API 29–35)
 
-Download `TapeMeet-3.0.0-android-preview.apk` from [GitHub Releases](https://github.com/isaint/TapeMeet/releases), or build with JDK 17 + Android SDK 35:
+Download `TapeMeet-3.0.1-android-preview.apk` from [GitHub Releases](https://github.com/isaint/TapeMeet/releases), or build with JDK 17 + Android SDK 35:
 
 ```bash
 cd apps/android

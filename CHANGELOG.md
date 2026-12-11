@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.1] - 2026-12-11
+
+### MAI, Screen-Share, Live Captions & Cross-Platform Parity Fixes
+
+- **Azure ARM Discovery & MAI Integration (macOS, Windows, Android)**:
+  - Follow ARM `nextLink` pagination (strictly scoped to `management.azure.com`) so multi-page Azure subscriptions surface all deployed `MAI-Transcribe-2-Streaming`, `MAI-Thinking-1`, OpenAI realtime STT, and audio transcription models.
+  - Negotiate live PCM sample rate from `session.created` (`24kHz` on Azure AI Foundry MAI) and send a 120ms silent PCM16 + `commit` audio probe during Settings verification so missing deployments (`DeploymentNotFound`) are caught upfront instead of false-passing on `session.updated`.
+  - Fail over immediately in `RealtimeCaptioner` on `DeploymentNotFound` instead of leaving captions silent, and expose an always-available Apple on-device offline speech fallback on macOS.
+  - Normalize OpenAI Audio transcription parameters across all three platforms (`response_format=json` for `gpt-*-transcribe`; `diarized_json` + `chunking_strategy=auto` + no `prompt` for `*-diarize`).
+- **Screen-Share Capture & Vision (macOS + Windows)**:
+  - Elevate dedicated screen-share / presentation windows (`sharing` / `screen share` / `共享` / `投屏` / `演示`) to top priority on both macOS (`MeetingWindowPicker`) and Windows (`Win32MeetingWindowLocator`).
+  - macOS: distinguish Screen Recording TCC denial (`-3801`) from minimized windows with a direct System Settings link, auto-target active meeting apps, and align `SCStreamConfiguration` dimensions to even pixels.
+  - Windows: locate screen-share stages across multi-process meeting apps (Teams WebView2, Zoom, Feishu, TencentMeeting), fall back to `CopyFromScreen` when `PrintWindow` returns an all-black DirectComposition buffer, capture an initial slide 5s after recording starts, and auto-enable Live Board when toggling Screen Watch on.
+- **Model Display & Live Captions UX (macOS + Windows)**:
+  - macOS: fix grouped Form Picker dropdown selection, stop flashing `az login` banner while CLI check is running, and inline Gateway key save before testing.
+  - Windows: auto-discover Azure resources on opening Settings → Connection, match and display active live models (`MAI-Transcribe-2.5`, active AI model, Speech resource), verify realtime Speech token minting during Apply & Test, dynamically resize the captions overlay for 1–8 lines with inline error status, and add a 1-click live caption connection test + 4s overlay preview.
+- **Repo Privacy, License & Docs**:
+  - Normalize root `LICENSE` to standard MIT (moving upstream attribution to `docs/DEPENDENCIES_LICENSES.md`), harden `scan_public_source.py` with generic structural rules + `TAPEMEET_PRIVATE_PATTERNS` override, and add [`docs/CROSS_PLATFORM_PARITY_GUIDE.md`](docs/CROSS_PLATFORM_PARITY_GUIDE.md).
+
+---
+
 ## [3.0.0] - 2026-12-10
 
 ### Unified Multi-Platform Release (TapeMeet v3)
