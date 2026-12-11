@@ -196,9 +196,11 @@ public sealed class MainWindowForm : Form
             AutoSize = true,
             BackColor = BrandTheme.Sidebar
         };
+        var ver = typeof(MainWindowForm).Assembly.GetName().Version;
+        var verLabel = ver is not null ? $"v{ver.Major}.{ver.Minor}" : "v3.0";
         var brandSub = new Label
         {
-            Text = "会议助手 · v1.4",
+            Text = $"会议助手 · {verLabel}",
             Font = BrandTheme.Typography.Caption(),
             ForeColor = BrandTheme.TextMuted,
             Location = Pt(57, 33),

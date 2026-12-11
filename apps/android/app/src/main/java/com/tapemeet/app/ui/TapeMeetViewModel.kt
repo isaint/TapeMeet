@@ -58,9 +58,7 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private val _connection = MutableStateFlow(
-        ConnectionUiState(config = creds.loadConfig(), hasSavedKey = creds.hasApiKey())
-    )
+    private val _connection = MutableStateFlow(ConnectionUiState())
     val connection: StateFlow<ConnectionUiState> = _connection.asStateFlow()
 
     private val _selectedCompanion = MutableStateFlow<MeetingCompanionDocument?>(null)
@@ -72,6 +70,13 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
 
     init {
         viewModelScope.launch { repo.refresh() }
+        // Initialize Android Keystore EncryptedSharedPreferences off the main thread
+        // so cold launch never drops frames or triggers ANR on slower devices.
+        viewModelScope.launch(Dispatchers.IO) {
+            val cfg = creds.loadConfig()
+            val hasKey = creds.hasApiKey()
+            _connection.value = _connection.value.copy(config = cfg, hasSavedKey = hasKey)
+        }
         RecordingSessionBus.onRecordingFinished = { stem, title, audioPath, durationSec, highlights ->
             viewModelScope.launch {
                 val file = File(audioPath)
@@ -95,7 +100,8 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
                         )
                     )
                 }
-                if (creds.hasApiKey()) {
+                val ready = creds.hasApiKey() || creds.loadConfig().mode == com.tapemeet.app.data.model.ConnectionMode.LOCAL_AI
+                if (ready) {
                     MeetingProcessWorker.enqueue(getApplication(), stem)
                     _events.send(UiEvent.Toast("录音已保存，后台正在转写与总结…"))
                 } else {
@@ -195,7 +201,8 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
 
     fun reprocessMeeting(stem: String) {
         viewModelScope.launch {
-            if (!creds.hasApiKey()) {
+            val isLocal = creds.loadConfig().mode == com.tapemeet.app.data.model.ConnectionMode.LOCAL_AI
+            if (!isLocal && !creds.hasApiKey()) {
                 _events.send(UiEvent.Toast("请先在「连接」页配置 API Key"))
                 return@launch
             }
@@ -247,11 +254,11 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
         _connection.value = _connection.value.copy(hasSavedKey = false, statusMessage = "已清除本地保存的 Key")
     }
 
-    fun discoverGateway(endpoint: String, typedKey: String) {
+    fun discoverGateway(endpoint: String, typedKey: String, requireKey: Boolean = true) {
         viewModelScope.launch {
             val keyToUse = typedKey.ifBlank { creds.loadApiKey() }
             _connection.value = _connection.value.copy(discovering = true, statusMessage = "正在读取 /v1/models 并分类…")
-            val res = api.discoverGateway(endpoint, keyToUse)
+            val res = api.discoverGateway(endpoint, keyToUse, requireKey = requireKey)
             val recTrans = res.buckets[CapabilityBucket.FAST_TRANSCRIPTION]?.firstOrNull()?.id
             val recAi = res.buckets[CapabilityBucket.AI_TEXT]?.firstOrNull()?.id
             val nextCfg = if (res.ok) {

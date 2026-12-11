@@ -21,6 +21,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,7 +46,7 @@ import com.tapemeet.app.ui.theme.TapeTeal
 @Composable
 fun ConnectionScreen(
     state: ConnectionUiState,
-    onDiscoverGateway: (endpoint: String, key: String) -> Unit,
+    onDiscoverGateway: (endpoint: String, key: String, requireKey: Boolean) -> Unit,
     onSave: (ConnectionConfig, String) -> Unit,
     onClearKey: () -> Unit,
     modifier: Modifier = Modifier,
@@ -64,24 +65,36 @@ fun ConnectionScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("连接与模型", style = MaterialTheme.typography.headlineMedium)
                 Text("与 Mac / Windows 共用同一套能力模型，凭据仅加密存本机 Keystore", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
-        // Mode switcher
+        // Mode switcher (aligned with macOS 3-mode architecture: Gateway / Azure / Local AI)
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val chipColors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.primary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = mode == ConnectionMode.GATEWAY_KEY,
                     onClick = { mode = ConnectionMode.GATEWAY_KEY },
-                    label = { Text("API 网关（Key）") },
+                    label = { Text("API 网关") },
+                    colors = chipColors,
                 )
                 FilterChip(
                     selected = mode == ConnectionMode.AZURE_SPEECH_DIRECT,
                     onClick = { mode = ConnectionMode.AZURE_SPEECH_DIRECT },
-                    label = { Text("Azure Speech 直连") },
+                    label = { Text("Azure 直连") },
+                    colors = chipColors,
+                )
+                FilterChip(
+                    selected = mode == ConnectionMode.LOCAL_AI,
+                    onClick = { mode = ConnectionMode.LOCAL_AI },
+                    label = { Text("局域网离线模型") },
+                    colors = chipColors,
                 )
             }
         }
@@ -90,57 +103,80 @@ fun ConnectionScreen(
         item {
             Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (mode == ConnectionMode.GATEWAY_KEY) {
+                    when (mode) {
+                        ConnectionMode.GATEWAY_KEY -> {
+                            OutlinedTextField(
+                                value = gatewayEndpoint,
+                                onValueChange = { gatewayEndpoint = it },
+                                label = { Text("网关地址") },
+                                placeholder = { Text("https://your-gateway.example.com") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        ConnectionMode.AZURE_SPEECH_DIRECT -> {
+                            OutlinedTextField(
+                                value = speechEndpoint,
+                                onValueChange = { speechEndpoint = it },
+                                label = { Text("Azure Speech / Foundry Endpoint") },
+                                placeholder = { Text("https://your-resource.cognitiveservices.azure.com") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = aiEndpoint,
+                                onValueChange = { aiEndpoint = it },
+                                label = { Text("AI 文本 Endpoint（可选）") },
+                                placeholder = { Text("https://your-resource.cognitiveservices.azure.com/openai/v1/chat/completions") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        ConnectionMode.LOCAL_AI -> {
+                            OutlinedTextField(
+                                value = gatewayEndpoint,
+                                onValueChange = { gatewayEndpoint = it },
+                                label = { Text("局域网 ASR 服务地址（Whisper / Qwen-ASR）") },
+                                placeholder = { Text("http://192.168.1.10:8000") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = aiEndpoint,
+                                onValueChange = { aiEndpoint = it },
+                                label = { Text("局域网 LLM 地址（Ollama / LM Studio，留空复用上方）") },
+                                placeholder = { Text("http://192.168.1.10:11434/v1/chat/completions") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+
+                    if (mode != ConnectionMode.LOCAL_AI) {
                         OutlinedTextField(
-                            value = gatewayEndpoint,
-                            onValueChange = { gatewayEndpoint = it },
-                            label = { Text("网关地址") },
-                            placeholder = { Text("https://your-gateway.example.com") },
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            label = { Text(if (state.hasSavedKey) "API Key / 令牌（已加密保存，留空则沿用）" else "API Key / Bearer 令牌") },
+                            visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = speechEndpoint,
-                            onValueChange = { speechEndpoint = it },
-                            label = { Text("Azure Speech / Foundry Endpoint") },
-                            placeholder = { Text("https://your-resource.cognitiveservices.azure.com") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = aiEndpoint,
-                            onValueChange = { aiEndpoint = it },
-                            label = { Text("AI 文本 Endpoint（可选）") },
-                            placeholder = { Text("https://your-resource.cognitiveservices.azure.com/openai/v1/chat/completions") },
-                            singleLine = true,
+                            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
 
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        label = { Text(if (state.hasSavedKey) "API Key / 令牌（已加密保存，留空则沿用）" else "API Key / Bearer 令牌") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    if (mode == ConnectionMode.GATEWAY_KEY) {
+                    if (mode == ConnectionMode.GATEWAY_KEY || mode == ConnectionMode.LOCAL_AI) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(
-                                onClick = { onDiscoverGateway(gatewayEndpoint, apiKey) },
+                                onClick = { onDiscoverGateway(gatewayEndpoint, apiKey, mode != ConnectionMode.LOCAL_AI) },
                                 enabled = !state.discovering,
                             ) {
                                 if (state.discovering) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                     Spacer(Modifier.width(8.dp))
                                 }
-                                Text("测试连接并加载模型")
+                                Text(if (mode == ConnectionMode.LOCAL_AI) "探测局域网模型（免 Key）" else "测试连接并加载模型")
                             }
-                            if (state.hasSavedKey) {
+                            if (mode != ConnectionMode.LOCAL_AI && state.hasSavedKey) {
                                 TextButton(onClick = onClearKey) { Text("清除 Key") }
                             }
                         }
@@ -171,6 +207,10 @@ fun ConnectionScreen(
                     )
 
                     val fastOptions = state.buckets[CapabilityBucket.FAST_TRANSCRIPTION].orEmpty().take(4)
+                    val modelChipColors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    )
                     if (fastOptions.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             fastOptions.forEach { opt ->
@@ -178,6 +218,7 @@ fun ConnectionScreen(
                                     selected = transModel == opt.id,
                                     onClick = { transModel = opt.id },
                                     label = { Text(opt.id) },
+                                    colors = modelChipColors,
                                 )
                             }
                         }
@@ -199,6 +240,7 @@ fun ConnectionScreen(
                                     selected = aiModel == opt.id,
                                     onClick = { aiModel = opt.id },
                                     label = { Text(opt.id) },
+                                    colors = modelChipColors,
                                 )
                             }
                         }

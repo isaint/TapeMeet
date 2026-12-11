@@ -4,8 +4,9 @@ import com.tapemeet.app.data.model.CapabilityBucket
 import com.tapemeet.app.data.model.DiscoveredModel
 
 /**
- * Port of TapeMeet's 4-bucket model classifier (`azure_discovery.py` / `AzureResourceDiscovery.swift`)
- * so Android, Windows, and macOS classify gateway `/v1/models` identically.
+ * Port of TapeMeet's 4-gate + 4-bucket model classifier (`azure_discovery.py` /
+ * `AzureResourceDiscovery.swift`), verified against `tests/fixtures/azure_discovery_parity.json`
+ * so Android, Windows, and macOS stay strictly aligned.
  */
 object ModelClassifier {
 
@@ -16,6 +17,7 @@ object ModelClassifier {
         "tts", "text-to-speech", "audio-preview", "gpt-4o-audio",
         "moderation", "rerank", "content-safety", "document-intelligence",
         "computer-vision", "text-davinci", "babbage", "davinci", "curie",
+        "-ocr", "ocr-", "decision-", "microsoft-decision",
     )
 
     private val chatHints = listOf(
@@ -23,7 +25,11 @@ object ModelClassifier {
         "o1", "o3", "o4",
         "deepseek", "kimi", "mistral", "ministral", "codestral", "pixtral",
         "phi-", "phi3", "phi4", "llama", "grok", "mai-thinking", "mai-ds", "mai-1", "mai-2",
-        "gemini", "qwen", "command-", "jamba", "cohere", "moonshot",
+        "gemini", "qwen", "command-", "jamba", "cohere", "moonshot", "glm-", "fw-glm",
+    )
+
+    private val chatFormats = listOf(
+        "anthropic", "openai", "deepseek", "mistral", "meta", "xai", "moonshot", "cohere", "google", "fireworks",
     )
 
     private val fixedTempRegex = Regex("(^|[^a-z0-9])(o[134]|gpt-5|gpt-6)", RegexOption.IGNORE_CASE)
@@ -33,9 +39,12 @@ object ModelClassifier {
     fun normalizeGatewayBase(endpoint: String): String {
         var text = endpoint.trim()
         if (text.isEmpty()) return ""
-        if (!text.contains("://")) text = "https://$text"
+        if (!text.contains("://")) {
+            val isLocal = isLocalAddress(text)
+            text = (if (isLocal) "http://" else "https://") + text
+        }
         text = text.trimEnd('/')
-        for (suffix in listOf("/chat/completions", "/messages", "/audio/transcriptions", "/audio/fast-transcriptions")) {
+        for (suffix in listOf("/chat/completions", "/messages", "/audio/transcriptions", "/audio/fast-transcriptions", "/api/tags")) {
             if (text.endsWith(suffix)) {
                 text = text.removeSuffix(suffix)
                 break
@@ -50,8 +59,16 @@ object ModelClassifier {
         return text.trimEnd('/')
     }
 
-    fun isAnthropicModel(model: String): Boolean =
-        model.lowercase().contains("claude")
+    fun isLocalAddress(endpoint: String): Boolean {
+        val cleaned = endpoint.trim().lowercase()
+            .removePrefix("http://").removePrefix("https://")
+            .substringBefore("/").substringBefore(":")
+        return cleaned == "localhost" || cleaned == "127.0.0.1" || cleaned == "10.0.2.2" ||
+            cleaned.startsWith("192.168.") || cleaned.startsWith("10.") || cleaned.endsWith(".local")
+    }
+
+    fun isAnthropicModel(model: String, format: String = ""): Boolean =
+        model.lowercase().contains("claude") || format.lowercase().contains("anthropic")
 
     fun supportsTemperature(model: String): Boolean =
         !fixedTempRegex.containsMatchIn(model)
@@ -61,7 +78,7 @@ object ModelClassifier {
         for (raw in models) {
             val id = raw.trim()
             if (id.isEmpty()) continue
-            for (item in classifyOne(id)) {
+            for (item in classifyOne(id).first) {
                 result[item.bucket]?.add(item)
             }
         }
@@ -71,29 +88,52 @@ object ModelClassifier {
         }
     }
 
-    fun classifyOne(modelId: String): List<DiscoveredModel> {
-        val n = modelId.lowercase()
-        if (excludedHints.any { n.contains(it) }) return emptyList()
-        if (batchRegex.containsMatchIn(n)) return emptyList()
+    /**
+     * 4-gate classifier matching `azure_discovery.py` and `AzureResourceDiscovery.swift`.
+     * Returns `(matches, filterReasonOrNull)` where filterReason is one of
+     * `notReady`, `batchSku`, `excludedTask`, `conversationalRealtime`, `nonChatCapability`.
+     */
+    fun classifyOne(
+        deploymentId: String,
+        modelName: String = deploymentId,
+        format: String = "",
+        capabilities: Map<String, String> = emptyMap(),
+        provisioningState: String = "Succeeded",
+        skuName: String = "",
+    ): Pair<List<DiscoveredModel>, String?> {
+        // Gate 1: provisioningState must be ready
+        val st = provisioningState.lowercase()
+        if (st.isNotEmpty() && st !in setOf("succeeded", "accepted", "updating")) {
+            return emptyList<DiscoveredModel>() to "notReady"
+        }
+        // Gate 2: Batch SKUs are non-interactive
+        val n = "$deploymentId $modelName".lowercase()
+        val fmt = format.lowercase()
+        if (skuName.lowercase().contains("batch") || batchRegex.containsMatchIn(n)) {
+            return emptyList<DiscoveredModel>() to "batchSku"
+        }
+        // Gate 3: Excluded task families (embeddings, image gen, OCR, rerank, decision, TTS)
+        if (excludedHints.any { n.contains(it) }) {
+            return emptyList<DiscoveredModel>() to "excludedTask"
+        }
 
+        // Speech streaming bucket
         val isMai = n.contains("mai-transcribe") || n.contains("mai_transcribe")
         if (isMai && n.contains("stream")) {
             val prio = if (n.contains("2.5") || n.contains("2-5")) 5 else 8
-            return listOf(DiscoveredModel(modelId, CapabilityBucket.SPEECH_STREAMING, "maiRealtime", prio))
+            return listOf(DiscoveredModel(deploymentId, CapabilityBucket.SPEECH_STREAMING, "maiRealtime", prio)) to null
         }
-        if (n.contains("gpt-live-transcribe") ||
-            (n.contains("realtime") && (n.contains("gpt") || n.contains("whisper") || n.contains("transcribe")))
-        ) {
-            val prio = when {
-                n.contains("whisper") -> 18
-                n.contains("live-transcribe") -> 22
-                else -> 25
-            }
-            return listOf(DiscoveredModel(modelId, CapabilityBucket.SPEECH_STREAMING, "openaiRealtime", prio))
+        if (n.contains("gpt-live-transcribe") || (n.contains("realtime") && (n.contains("whisper") || n.contains("transcribe")))) {
+            val prio = if (n.contains("whisper")) 18 else 22
+            return listOf(DiscoveredModel(deploymentId, CapabilityBucket.SPEECH_STREAMING, "openaiRealtime", prio)) to null
         }
-        if (!n.contains("stream") && !n.contains("realtime") && !n.contains("live-transcribe") &&
-            (isMai || n.contains("transcribe") || n.contains("whisper"))
-        ) {
+        // Conversational realtime models (e.g. gpt-realtime-mini) are NOT STT transcription models
+        if (n.contains("realtime") || capabilities["realtime"].equals("true", ignoreCase = true)) {
+            return emptyList<DiscoveredModel>() to "conversationalRealtime"
+        }
+
+        // Fast transcription / audio bucket
+        if (!n.contains("stream") && (isMai || n.contains("transcribe") || n.contains("whisper"))) {
             val prio = when {
                 n.contains("mai-transcribe-2.5") || n.contains("mai-transcribe-2-5") -> 8
                 isMai -> 14
@@ -102,27 +142,40 @@ object ModelClassifier {
                 else -> 28
             }
             val wire = if (isMai) "fastTranscription" else "openaiAudio"
-            return listOf(DiscoveredModel(modelId, CapabilityBucket.FAST_TRANSCRIPTION, wire, prio))
+            return listOf(DiscoveredModel(deploymentId, CapabilityBucket.FAST_TRANSCRIPTION, wire, prio)) to null
         }
-        if (chatHints.none { n.contains(it) }) return emptyList()
 
-        val anthropic = isAnthropicModel(n)
+        // Gate 4: Explicit non-chat capability (e.g. codex with chatCompletion=false)
+        val chatCap = capabilities["chatCompletion"]
+        if (chatCap.equals("false", ignoreCase = true)) {
+            return emptyList<DiscoveredModel>() to "nonChatCapability"
+        }
+        if (n.contains("codex") && !chatCap.equals("true", ignoreCase = true)) {
+            return emptyList<DiscoveredModel>() to "nonChatCapability"
+        }
+
+        if (chatHints.none { n.contains(it) } && chatFormats.none { fmt.contains(it) }) {
+            return emptyList<DiscoveredModel>() to "excludedTask"
+        }
+
+        val anthropic = isAnthropicModel(n, fmt)
         val wire = if (anthropic) "anthropic" else "openai"
         val tierPenalty = if (smallerTierRegex.containsMatchIn(n)) 3 else 0
-        val vision = isVisionCapable(n)
+        val vision = isVisionCapable(n, fmt, capabilities)
         val matches = mutableListOf(
-            DiscoveredModel(modelId, CapabilityBucket.AI_TEXT, wire, textPriority(n, anthropic) + tierPenalty, vision)
+            DiscoveredModel(deploymentId, CapabilityBucket.AI_TEXT, wire, textPriority(n, anthropic) + tierPenalty, vision)
         )
         if (vision) {
             matches.add(
-                DiscoveredModel(modelId, CapabilityBucket.AI_VISION, wire, visionPriority(n) + tierPenalty, true)
+                DiscoveredModel(deploymentId, CapabilityBucket.AI_VISION, wire, visionPriority(n) + tierPenalty, true)
             )
         }
-        return matches
+        return matches to null
     }
 
-    private fun isVisionCapable(n: String): Boolean {
-        if (n.contains("claude")) return true
+    private fun isVisionCapable(n: String, fmt: String, capabilities: Map<String, String>): Boolean {
+        if (capabilities["vision"].equals("true", ignoreCase = true)) return true
+        if (n.contains("claude") || fmt.contains("anthropic")) return true
         if ((n.contains("gpt-4o") || n.contains("gpt-4.1") || n.contains("gpt-4-1") ||
                 n.contains("gpt-4-turbo") || n.contains("gpt-4-vision") || n.contains("gpt-5") || n.contains("gpt-6")) &&
             !n.contains("codex")

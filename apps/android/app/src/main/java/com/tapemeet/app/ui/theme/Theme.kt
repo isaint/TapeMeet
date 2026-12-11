@@ -23,6 +23,25 @@ val TapeAmber = Color(0xFFF59E0B)
 val TapeSky = Color(0xFF6EACFC)
 val TapeDanger = Color(0xFFDC2626)
 
+/** 6-slot speaker palette aligned with `packages/contracts/design-tokens-v1.json`. */
+val SpeakerColorsLight = listOf(
+    Color(0xFF14B8A6), // 0 Teal
+    Color(0xFF3B82F6), // 1 Sky
+    Color(0xFFD97706), // 2 Amber
+    Color(0xFF7C3AED), // 3 Violet
+    Color(0xFFE11D48), // 4 Rose
+    Color(0xFF059669), // 5 Mint
+)
+
+val SpeakerColorsDark = listOf(
+    Color(0xFF2DD4BF), // 0 Teal
+    Color(0xFF7AA8FF), // 1 Sky
+    Color(0xFFFFB020), // 2 Amber
+    Color(0xFFA78BFA), // 3 Violet
+    Color(0xFFFB7185), // 4 Rose
+    Color(0xFF34D399), // 5 Mint
+)
+
 private val LightColors = lightColorScheme(
     primary = TapeViolet,
     onPrimary = Color.White,

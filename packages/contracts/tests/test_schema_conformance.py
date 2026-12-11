@@ -174,7 +174,7 @@ class SchemaConformanceTests(unittest.TestCase):
     def test_every_schema_is_valid_draft_2020_12(self):
         for schema_path in self.schemas:
             with self.subTest(schema=schema_path.name):
-                schema = json.loads(schema_path.read_text())
+                schema = json.loads(schema_path.read_text(encoding="utf-8"))
                 Draft202012Validator.check_schema(schema)
 
     def test_every_fixture_maps_to_exactly_one_schema(self):
@@ -192,8 +192,8 @@ class SchemaConformanceTests(unittest.TestCase):
             if schema_path is None:
                 continue  # reported by test_every_fixture_maps_to_exactly_one_schema
             with self.subTest(fixture=fixture.name, schema=schema_path.name):
-                validator = Draft202012Validator(json.loads(schema_path.read_text()))
-                document = json.loads(fixture.read_text())
+                validator = Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")))
+                document = json.loads(fixture.read_text(encoding="utf-8"))
                 # Some fixtures are a sequence of events rather than one event
                 # (the caption revision sequence, for instance). Validating the
                 # list against an object schema would fail for the wrong
@@ -216,7 +216,7 @@ class SchemaConformanceTests(unittest.TestCase):
         """A typo in a case name would otherwise skip that case silently."""
         for fixture_name, case, _ in NEGATIVE_CASES:
             with self.subTest(case=case):
-                document = json.loads((FIXTURES / fixture_name).read_text())
+                document = json.loads((FIXTURES / fixture_name).read_text(encoding="utf-8"))
                 self.assertNotEqual(
                     document, _mutate(document, case),
                     f"mutation {case} left {fixture_name} unchanged, so the "
@@ -229,8 +229,8 @@ class SchemaConformanceTests(unittest.TestCase):
             fixture = FIXTURES / fixture_name
             schema_path = _schema_for(fixture, self.stems)
             with self.subTest(case=case, reason=reason):
-                validator = Draft202012Validator(json.loads(schema_path.read_text()))
-                broken = _mutate(json.loads(fixture.read_text()), case)
+                validator = Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")))
+                broken = _mutate(json.loads(fixture.read_text(encoding="utf-8")), case)
                 self.assertTrue(
                     list(validator.iter_errors(broken)),
                     f"{schema_path.name} accepted a document that violates: {reason}",
@@ -279,7 +279,7 @@ class ContractClosureTests(unittest.TestCase):
         deliberately_open = {"recording-sidecar-v2", "recording-sidecar-v3"}
         for stem, path in sorted(self.stems.items()):
             with self.subTest(schema=stem):
-                schema = json.loads(path.read_text())
+                schema = json.loads(path.read_text(encoding="utf-8"))
                 if stem in deliberately_open:
                     self.assertNotEqual(
                         False, schema.get("additionalProperties"),
@@ -360,7 +360,7 @@ class SharedIdentifierTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.by_stem = {}
         for path in sorted(SCHEMAS.glob("*.schema.json")):
-            patterns = _patterns_named(json.loads(path.read_text()), "meeting_id")
+            patterns = _patterns_named(json.loads(path.read_text(encoding="utf-8")), "meeting_id")
             if patterns:
                 cls.by_stem[path.name[: -len(".schema.json")]] = patterns
 
@@ -476,7 +476,7 @@ class UncompelledReshapeTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.constrained = set()
         for stem in cls.JOURNAL:
-            schema = json.loads((SCHEMAS / f"{stem}.schema.json").read_text())
+            schema = json.loads((SCHEMAS / f"{stem}.schema.json").read_text(encoding="utf-8"))
             cls.constrained |= _uuid_fields(schema, cls.UUID_SHAPED)
 
     def test_the_scan_actually_finds_constrained_fields(self):
@@ -517,7 +517,7 @@ class UncompelledReshapeTests(unittest.TestCase):
         self.assertEqual("5", v5[14], "constructed value is not actually a v5")
         checked = 0
         for path in sorted(SCHEMAS.glob("*.schema.json")):
-            for pattern in _patterns_named(json.loads(path.read_text()), "segment_id"):
+            for pattern in _patterns_named(json.loads(path.read_text(encoding="utf-8")), "segment_id"):
                 with self.subTest(schema=path.name):
                     self.assertRegex(
                         v5, pattern,
@@ -565,7 +565,7 @@ class TranscriptionOnlyIdentifierTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.journal = {
-            stem: json.loads((SCHEMAS / f"{stem}.schema.json").read_text())
+            stem: json.loads((SCHEMAS / f"{stem}.schema.json").read_text(encoding="utf-8"))
             for stem in sorted(JOURNAL_STEMS)
         }
 
@@ -603,7 +603,7 @@ class TranscriptionOnlyIdentifierTests(unittest.TestCase):
         """Built, not hand-written, so it cannot drift into a lookalike string."""
         v5 = str(uuid.uuid5(uuid.NAMESPACE_URL, "aimeetings/segment/example"))
         self.assertEqual("5", v5[14], "constructed value is not actually a v5")
-        schema = json.loads((SCHEMAS / "final-transcript-segment-v1.schema.json").read_text())
+        schema = json.loads((SCHEMAS / "final-transcript-segment-v1.schema.json").read_text(encoding="utf-8"))
         patterns = _patterns_named(schema, "segment_id")
         self.assertTrue(patterns, "segment_id is no longer patterned at all")
         for pattern in patterns:

@@ -46,6 +46,17 @@ public static class BrandTheme
     public static readonly Color Warning = Color.FromArgb(0xD9, 0x77, 0x06);
     public static readonly Color WarningSoft = Color.FromArgb(0xFE, 0xF3, 0xC7);
 
+    /// <summary>6-slot speaker palette synchronized with packages/contracts/design-tokens-v1.json.</summary>
+    public static readonly Color[] SpeakerPalette =
+    [
+        Color.FromArgb(0x14, 0xB8, 0xA6), // 0 Teal
+        Color.FromArgb(0x3B, 0x82, 0xF6), // 1 Sky
+        Color.FromArgb(0xD9, 0x77, 0x06), // 2 Amber
+        Color.FromArgb(0x7C, 0x3A, 0xED), // 3 Violet
+        Color.FromArgb(0xE1, 0x1D, 0x48), // 4 Rose
+        Color.FromArgb(0x05, 0x96, 0x69), // 5 Mint
+    ];
+
     public static Font UiFont(float pt, FontStyle style = FontStyle.Regular)
     {
         var font = new Font("Microsoft YaHei UI", pt, style, GraphicsUnit.Point);

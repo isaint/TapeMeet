@@ -103,10 +103,17 @@ jobs:
             choco install ffmpeg --no-progress -y
           }
           choco install innosetup --no-progress -y
+      - name: Run Windows unit tests (excluding live audio hardware smoke)
+        shell: pwsh
+        run: |
+          dotnet test apps/windows/src/AIMeetings.Captions.Tests/AIMeetings.Captions.Tests.csproj -c Release
+          dotnet test apps/windows/src/AIMeetings.Detection.Tests/AIMeetings.Detection.Tests.csproj -c Release
+          dotnet test apps/windows/src/AIMeetings.Audio.Tests/AIMeetings.Audio.Tests.csproj -c Release --filter "FullyQualifiedName!~HardwareSmoke"
+          dotnet test apps/windows/src/AIMeetings.App.Tests/AIMeetings.App.Tests.csproj -c Release
       - name: Build Windows Installer and Portable ZIP
         shell: pwsh
         run: |
-          powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps1
+          powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps1 -SkipTests
       - name: Stage Windows release assets
         shell: pwsh
         run: |
