@@ -241,7 +241,8 @@ final class ScreenWatch: NSObject, SCContentSharingPickerObserver, SCStreamOutpu
         var w = filter.contentRect.width * scale, h = filter.contentRect.height * scale
         if w < 16 || h < 16 { w = 1920; h = 1080 }
         let k = min(1, 3200 / max(w, h))          // 2.20.1：留够像素，裁到共享内容后还清楚
-        c.width = Int(w * k); c.height = Int(h * k)
+        c.width = max(2, Int(w * k) & ~1)
+        c.height = max(2, Int(h * k) & ~1)
         return c
     }
 

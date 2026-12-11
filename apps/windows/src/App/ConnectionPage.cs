@@ -46,6 +46,7 @@ public sealed class ConnectionPage : UserControl
     private bool _loggedIn;
     private DiscoveryCatalog? _catalog;
     private string? _catalogScope;
+    private IReadOnlyList<ProviderInfo> _currentProviders = [];
 
     private static readonly (string Bucket, string Label, string Hint)[] Rows =
     [
@@ -291,6 +292,7 @@ public sealed class ConnectionPage : UserControl
             }
         }
         if (IsDisposed) return;
+        _currentProviders = providers ?? [];
         // Start in the mode the current config already uses; only a real (non-placeholder)
         // gateway counts as "already on the gateway".
         var ai = providers?.FirstOrDefault(p => p.Name == "ai_draft");
@@ -300,7 +302,16 @@ public sealed class ConnectionPage : UserControl
             SetMode(azure: false);
         }
         Report("正在检查本机 Azure CLI 登录状态…");
-        await RefreshSubscriptionsAsync().ConfigureAwait(true);
+        var subStatus = await RefreshSubscriptionsAsync().ConfigureAwait(true);
+        if (_azureMode && subStatus is { LoggedIn: true })
+        {
+            try
+            {
+                await DiscoverAzureAsync().ConfigureAwait(true);
+                return;
+            }
+            catch (QueueApiException) { }
+        }
         Report(providers is null
             ? "转写引擎没有响应：到「转写引擎」页查看状态后再试。"
             : "选择连接方式：Azure CLI 免 Key（推荐），或填写 API 网关地址与 Key。");
@@ -436,6 +447,10 @@ public sealed class ConnectionPage : UserControl
 
     private void ShowCatalog(DiscoveryCatalog? catalog)
     {
+        var activeTrans = _currentProviders.FirstOrDefault(p => p.Kind == "transcription" && p.Active);
+        var activeSpeech = _currentProviders.FirstOrDefault(p => p.Name == "azure_speech");
+        var activeAi = _currentProviders.FirstOrDefault(p => p.Name == "ai_draft" && p.Active);
+
         foreach (var (bucket, _, _) in Rows)
         {
             var combo = _pickers[bucket];
@@ -445,8 +460,12 @@ public sealed class ConnectionPage : UserControl
             // Windows can only drive a subset of the wire formats; text options cover the vision bucket too.
             var options = catalog?.Options(bucket) ?? [];
             foreach (var option in options) combo.Items.Add(option);
-            var recommended = catalog?.RecommendedFor(bucket);
-            if (bucket == CapabilityBuckets.AiText && catalog is not null)
+
+            // Match what is currently configured first so the user always sees their live model,
+            // falling back to the catalog recommendation when nothing is matched yet.
+            DiscoveredOption? matched = catalog is null ? null : MatchConfigured(bucket, options, activeSpeech, activeTrans, activeAi);
+            var recommended = matched ?? catalog?.RecommendedFor(bucket);
+            if (matched is null && bucket == CapabilityBuckets.AiText && catalog is not null)
             {
                 // Prefer a model that can also read the shared screen, as the Mac does for 看屏幕.
                 recommended = options.Where(o => o.SupportedOnWindows && o.VisionCapable).OrderBy(o => o.Raw.TryGetProperty("priority", out var p) ? p.GetInt32() : 99).FirstOrDefault() ?? recommended;
@@ -457,6 +476,48 @@ public sealed class ConnectionPage : UserControl
             UpdatePickerNote(bucket);
         }
         _apply.Enabled = catalog is not null;
+    }
+
+    private static DiscoveredOption? MatchConfigured(
+        string bucket,
+        IReadOnlyList<DiscoveredOption> options,
+        ProviderInfo? speech,
+        ProviderInfo? activeTrans,
+        ProviderInfo? activeAi)
+    {
+        static string Host(string url) =>
+            Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out var u) ? u.Host : (url ?? "").Trim();
+
+        if (bucket == CapabilityBuckets.SpeechStreaming && speech is not null && !string.IsNullOrWhiteSpace(speech.Endpoint))
+        {
+            var host = Host(speech.Endpoint);
+            return options.FirstOrDefault(o => o.SupportedOnWindows && string.Equals(Host(o.Endpoint), host, StringComparison.OrdinalIgnoreCase));
+        }
+        if (bucket == CapabilityBuckets.FastTranscription && activeTrans is not null && !string.IsNullOrWhiteSpace(activeTrans.Endpoint))
+        {
+            var host = Host(activeTrans.Endpoint);
+            var model = (activeTrans.Model ?? "").Trim();
+            return options.FirstOrDefault(o =>
+                       o.SupportedOnWindows
+                       && string.Equals(Host(o.Endpoint), host, StringComparison.OrdinalIgnoreCase)
+                       && string.Equals(o.Model, model, StringComparison.OrdinalIgnoreCase))
+                   ?? options.FirstOrDefault(o =>
+                       o.SupportedOnWindows
+                       && string.Equals(Host(o.Endpoint), host, StringComparison.OrdinalIgnoreCase));
+        }
+        if (bucket == CapabilityBuckets.AiText && activeAi is not null && !string.IsNullOrWhiteSpace(activeAi.Model))
+        {
+            var host = Host(activeAi.Endpoint);
+            var model = activeAi.Model.Trim();
+            return options.FirstOrDefault(o =>
+                       o.SupportedOnWindows
+                       && string.Equals(Host(o.Endpoint), host, StringComparison.OrdinalIgnoreCase)
+                       && string.Equals(o.Model, model, StringComparison.OrdinalIgnoreCase))
+                   ?? options.FirstOrDefault(o =>
+                       o.SupportedOnWindows
+                       && string.Equals(o.Model, model, StringComparison.OrdinalIgnoreCase));
+        }
+        return null;
     }
 
     private void UpdatePickerNote(string bucket)
@@ -497,12 +558,26 @@ public sealed class ConnectionPage : UserControl
         // Exercise what was just configured so a wrong pick shows up now, not after the next meeting.
         var results = new List<string>();
         var providers = await _queue.ListProvidersAsync().ConfigureAwait(true);
+        _currentProviders = providers;
         foreach (var provider in providers.Where(p => p.Active))
         {
             var test = await _queue.TestProviderAsync(provider.Name).ConfigureAwait(true);
             results.Add($"{Friendly(provider.Name)}{(test.Ok ? " ✓" : " ✗")}");
         }
-        Report("已应用" + (written.Count > 0 ? "（Key 已存入凭据管理器）" : "") + "。连接测试：" + string.Join("，", results));
+        // Also verify real Speech Universal v2 token minting when speechStreaming was selected.
+        if (selections.ContainsKey(CapabilityBuckets.SpeechStreaming))
+        {
+            try
+            {
+                var rt = await _queue.IssueRealtimeTokenAsync().ConfigureAwait(true);
+                results.Add($"实时字幕令牌 ({rt.Region}) ✓");
+            }
+            catch (QueueApiException)
+            {
+                results.Add("实时字幕令牌 ✗");
+            }
+        }
+        Report("已应用" + (written.Count > 0 ? "（Key 已存入凭据管理器）" : "") + "。实测：" + string.Join("，", results));
     }
 
     public static string Friendly(string provider) => provider switch

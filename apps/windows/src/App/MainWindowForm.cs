@@ -563,7 +563,8 @@ public sealed class MainWindowForm : Form
         var liveSummary = _settings.LiveBoardEnabled
             ? (_settings.ScreenWatchEnabled ? "会中画板 + 看屏幕 已开启" : "会中画板 已开启")
             : "会后自动总结与一图流";
-        _heroStateSub.Text = $"自动检测会议：{(_settings.AutoRecord ? "已开启" : "已关闭")}   ·   {liveSummary}   ·   关闭窗口自动收进托盘";
+        var captionsSummary = _settings.LiveCaptions ? "实时字幕 已开启" : "实时字幕 未开启";
+        _heroStateSub.Text = $"自动检测：{(_settings.AutoRecord ? "已开启" : "已关闭")}   ·   {captionsSummary}   ·   {liveSummary}";
 
         _recordBtn.Text = recording ? "■ 停止录音" : "● 开始录音";
         _recordBtn.Variant = recording ? PillButtonVariant.Danger : PillButtonVariant.HeroSolid;
@@ -604,7 +605,7 @@ public sealed class MainWindowForm : Form
             if (!needsSetup && activeTrans is not null)
             {
                 var authTag = activeTrans.UsesKey ? "API 网关" : "Azure CLI 免 Key";
-                var transModel = string.IsNullOrWhiteSpace(activeTrans.Model) ? "Azure Speech" : activeTrans.Model;
+                var transModel = string.IsNullOrWhiteSpace(activeTrans.Model) ? "Azure Speech 标准" : activeTrans.Model;
                 var aiTag = activeAi is not null && !string.IsNullOrWhiteSpace(activeAi.Model) ? $"  ·  AI {activeAi.Model}" : "";
                 _modelSummaryChip.Text = $"{authTag}  ·  转写 {transModel}{aiTag}";
             }

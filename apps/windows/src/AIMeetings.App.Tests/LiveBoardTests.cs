@@ -599,6 +599,14 @@ public sealed class ScreenWatcherTests
         Assert.Equal(nint.Zero, Win32MeetingWindowLocator.Choose(windows, Meeting with { ProcessId = 999 }));
         Assert.Equal(nint.Zero, Win32MeetingWindowLocator.Choose(windows, Meeting with { AppName = "BrowserMeet", Title = "Inbox" }));
         Assert.Equal(nint.Zero, Win32MeetingWindowLocator.Choose(windows, Meeting with { AppName = "Obsidian" }));
+
+        // Multi-process meeting app (e.g. Microsoft Teams WebView2 spawning a larger sibling window for screen sharing)
+        var siblingWindows = new[]
+        {
+            W(6, "聊天 | Microsoft Teams", 4242, 900, 600),
+            W(7, "共享屏幕 | Microsoft Teams", 8888, 1600, 900)
+        };
+        Assert.Equal(7, Win32MeetingWindowLocator.Choose(siblingWindows, new DetectedMeeting("Microsoft Teams", "会议 | Microsoft Teams", 4242, DetectionSource.WindowTitle)));
     }
 }
 

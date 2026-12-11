@@ -279,7 +279,18 @@ final class RealtimeLane: @unchecked Sendable {
                 if let full = text.completed(ev["transcript"] as? String ?? "") {
                     handler(Caption(source: source, text: full, isFinal: true, seconds: sec))
                 }
-            case "error", pre + "failed":
+            case pre + "failed":
+                let errObj = ev["error"] as? [String: Any]
+                let errCode = errObj?["code"] as? String ?? ""
+                let errMsg = errObj?["message"] as? String ?? String(describing: ev["error"])
+                logger.error("\(self.source.rawValue, privacy: .public) transcription failed (\(errCode, privacy: .public)): \(errMsg, privacy: .public)")
+                if errCode == "DeploymentNotFound" {
+                    // Deployment doesn't exist on this resource — immediately fail over to Azure Speech / fallback instead of staying silent.
+                    ws.cancel(with: .normalClosure, reason: nil)
+                    onGiveUp(CaptionError.connect("未找到流式转写部署 \(self.s.model)（DeploymentNotFound）"))
+                    return
+                }
+            case "error":
                 logger.error("\(self.source.rawValue, privacy: .public) event error: \(String(describing: ev["error"]), privacy: .public)")
             default:
                 break
