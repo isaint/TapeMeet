@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/isaint/AIME-Public/actions/workflows/ci.yml"><img src="https://github.com/isaint/AIME-Public/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+  <a href="https://github.com/isaint/TapeMeet/actions/workflows/ci.yml"><img src="https://github.com/isaint/TapeMeet/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5B3DB8.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/version-3.0.0-14B8A6.svg" alt="Version 3.0.0" />
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Android-21124A.svg" alt="Platforms" />
@@ -72,7 +72,7 @@
 
 ### 1. macOS（Apple Silicon / macOS 14.2+）
 
-从 [GitHub Releases](https://github.com/isaint/AIME-Public/releases) 下载 `TapeMeet-3.0.0-macOS-arm64.dmg`，或源码构建：
+从 [GitHub Releases](https://github.com/isaint/TapeMeet/releases) 下载 `TapeMeet-3.0.0-macOS-arm64.dmg`，或源码构建：
 
 ```bash
 cd apps/recorder
@@ -82,7 +82,7 @@ swift test
 
 ### 2. Windows（Windows 10/11 x64）
 
-从 [GitHub Releases](https://github.com/isaint/AIME-Public/releases) 下载：
+从 [GitHub Releases](https://github.com/isaint/TapeMeet/releases) 下载：
 - **标准安装包（推荐）**：`TapeMeet-Setup-3.0.0-x64.exe`（默认当前用户安装，无需管理员权限；支持从旧版 AIMeet / AIMeetings 无缝覆盖升级并保留录音与凭据）。
 - **便携版**：`TapeMeet-3.0.0-x64-Portable.zip`（解压即运行 `TapeMeet\app\TapeMeet.exe`）。
 
@@ -93,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps
 
 ### 3. Android（Android 10+ / API 29–35）
 
-从 [GitHub Releases](https://github.com/isaint/AIME-Public/releases) 下载 `TapeMeet-3.0.0-android-preview.apk`，或本地用 JDK 17 + Android SDK 35 构建：
+从 [GitHub Releases](https://github.com/isaint/TapeMeet/releases) 下载 `TapeMeet-3.0.0-android-preview.apk`，或本地用 JDK 17 + Android SDK 35 构建：
 
 ```bash
 cd apps/android

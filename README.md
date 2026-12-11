@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/isaint/AIME-Public/actions/workflows/ci.yml"><img src="https://github.com/isaint/AIME-Public/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+  <a href="https://github.com/isaint/TapeMeet/actions/workflows/ci.yml"><img src="https://github.com/isaint/TapeMeet/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5B3DB8.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/version-3.0.0-14B8A6.svg" alt="Version 3.0.0" />
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Android-21124A.svg" alt="Platforms" />
@@ -72,7 +72,7 @@ Most AI meeting assistants lock your recordings behind $15–$30/month subscript
 
 ### 1. macOS (Apple Silicon / macOS 14.2+)
 
-Download `TapeMeet-3.0.0-macOS-arm64.dmg` from [GitHub Releases](https://github.com/isaint/AIME-Public/releases), or build from source:
+Download `TapeMeet-3.0.0-macOS-arm64.dmg` from [GitHub Releases](https://github.com/isaint/TapeMeet/releases), or build from source:
 
 ```bash
 cd apps/recorder
@@ -82,7 +82,7 @@ swift test
 
 ### 2. Windows (Windows 10/11 x64)
 
-Download from [GitHub Releases](https://github.com/isaint/AIME-Public/releases):
+Download from [GitHub Releases](https://github.com/isaint/TapeMeet/releases):
 - **Installer (recommended)**: `TapeMeet-Setup-3.0.0-x64.exe` (per-user by default, no admin required; upgrades legacy AIMeet/AIMeetings in place while keeping settings, recordings, and keys).
 - **Portable**: `TapeMeet-3.0.0-x64-Portable.zip` (extract and run `TapeMeet\app\TapeMeet.exe`).
 
@@ -93,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps
 
 ### 3. Android (Android 10+ / API 29–35)
 
-Download `TapeMeet-3.0.0-android-preview.apk` from [GitHub Releases](https://github.com/isaint/AIME-Public/releases), or build with JDK 17 + Android SDK 35:
+Download `TapeMeet-3.0.0-android-preview.apk` from [GitHub Releases](https://github.com/isaint/TapeMeet/releases), or build with JDK 17 + Android SDK 35:
 
 ```bash
 cd apps/android
