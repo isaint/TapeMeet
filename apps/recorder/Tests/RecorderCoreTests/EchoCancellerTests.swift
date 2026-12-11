@@ -111,10 +111,19 @@ final class EchoCancellerTests: XCTestCase {
 
 /// 2.44 会中实时回声消除：按真机回调的样子（麦克风 100 ms 一块、对方 10–30 ms 一块、时刻有抖动）喂给 CaptionRouter。
 final class LiveEchoCancellerTests: XCTestCase {
+    private struct SeededGenerator: RandomNumberGenerator {
+        private var state: UInt64
+        init(seed: UInt64) { state = seed }
+        mutating func next() -> UInt64 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return state
+        }
+    }
+
     /// 对方说话 0–20 秒，我在 14–18 秒同时说（双讲）。返回 (mic, app)。
     private func scene(seconds: Int = 20) -> ([Float], [Float]) {
         let sr = 16000, n = sr * seconds
-        var g = SystemRandomNumberGenerator()
+        var g = SeededGenerator(seed: 0x5461_7065_4D65_6574) // "TapeMeet" — deterministic CI audio scene
         var far = [Float](repeating: 0, count: n), lp: Float = 0
         for i in 0 ..< n where (i / 4000) % 5 != 4 {
             lp = 0.7 * lp + 0.3 * Float.random(in: -1 ... 1, using: &g)
@@ -137,10 +146,11 @@ final class LiveEchoCancellerTests: XCTestCase {
         let base = mach_absolute_time()
         func host(_ s: Double) -> UInt64 { base + UInt64(s * 1e9 * Double(tb.denom) / Double(tb.numer)) }
         var ev: [(Double, Bool, Int, Int)] = []
+        var rng = SeededGenerator(seed: 0x4145_4333_5245_504C) // "AEC3REPL" — deterministic jitter
         var i = 0
-        while i < mic.count { let j = min(mic.count, i + 1600); ev.append((Double(j) / 16000 + Double.random(in: 0 ... 0.02), false, i, j)); i = j }
+        while i < mic.count { let j = min(mic.count, i + 1600); ev.append((Double(j) / 16000 + Double.random(in: 0 ... 0.02, using: &rng), false, i, j)); i = j }
         i = 0
-        while i < app.count { let j = min(app.count, i + [160, 320, 480].randomElement()!); ev.append((Double(j) / 16000 + Double.random(in: 0 ... 0.02), true, i, j)); i = j }
+        while i < app.count { let j = min(app.count, i + [160, 320, 480].randomElement(using: &rng)!); ev.append((Double(j) / 16000 + Double.random(in: 0 ... 0.02, using: &rng), true, i, j)); i = j }
         for e in ev.sorted(by: { $0.0 < $1.0 }) {
             let b = LiveAudioBuffer(samples: Array((e.1 ? app : mic)[e.2 ..< e.3]), channelCount: 1, sampleRate: 16000, hostTime: host(e.0))
             e.1 ? remote(b) : me(b)

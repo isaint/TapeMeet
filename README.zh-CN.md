@@ -41,7 +41,7 @@
 | **实时字幕与双语翻译** | Azure Speech Universal v2、MAI Streaming、OpenAI Realtime、本机兜底 + 大模型精译 + 字幕设计栏 | Azure Speech Universal v2 + 悬浮双语字幕 | Phase 2（Azure Speech WS + CameraX 拍白板/PPT 识图） |
 | **会中助手与看屏幕** | 悬浮会中助手（实时速览、看共享屏幕、Mermaid 画板、时间戳追问） | 会议看板 + 看屏幕 + 本地总结 | 概览（可勾选待办）、时间轴、逐字稿 + 震动标重点 |
 | **会后说话人分离与纪要** | `MAI-Transcribe-2.5` 增强模式 / Azure Speech Fast / AOAI Whisper + Markdown 纪要 | 内嵌 `transcription-runtime` + `MAI-Transcribe-2.5` + Markdown 纪要 | 直连 `MAI-Transcribe-2.5` / 网关 + 兼容 `_companion.json` 与 `_summary.md` |
-| **连接与密钥安全** | Azure CLI (Entra ID) + API 网关（钥匙串）+ **本机离线模型（Whisper / Qwen / Ollama）** | Azure CLI (Entra ID) + API 网关（凭据管理器）；本机模型 UI 同步演进中 | API 网关 + Azure Speech（Android Keystore）；Phase 2 接入 MSAL |
+| **连接与密钥安全** | Azure CLI (Entra ID) + API 网关（钥匙串）+ **本机离线模型（Whisper / Qwen / Ollama）** | Azure CLI (Entra ID) + API 网关（凭据管理器）；本机模型 UI 同步演进中 | API 网关 + Azure Speech + **局域网离线模型（Whisper / Ollama）**（Android Keystore）；Phase 2 接入 MSAL |
 
 > 诚实说明平台边界：Android 10+ 系统出于安全策略禁止 `AudioPlaybackCapture` 捕获电话/VoIP 通话（`USAGE_VOICE_COMMUNICATION`），因此 Android 端聚焦于现场面对面会议、课堂/访谈录制、随手拍白板/PPT 以及外部录音导入，与桌面端线上会议场景形成互补。
 

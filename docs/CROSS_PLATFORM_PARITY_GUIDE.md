@@ -17,7 +17,7 @@
 | Azure Speech 区域直连 WS + `aad#<resourceId>#<token>` | ✅ 已落地 | ✅ 区域 WS 已支持 | ⬜ 仅会后转写 | 必做：避免自定义域名 WS 404 |
 | 单能力桶独立实测 + 4 桶并发验证 + 详细错误诊断 | ✅ 已落地 | 🔶 仅整套「应用并测试」 | 🔶 仅网关发现 | 建议：给每个能力桶加独立「实测」按钮 |
 | 本机离线兜底（`$0` Local AI + 离线语音切换） | ✅ 已落地 | 🔶 Python 可配，C# 连接页待加 Local AI 选项卡 | ✅ Local AI 模式已落地 | 必做：OpenAI-only 订阅也应能选本机离线字幕 |
-| 屏幕共享识别（窗口打分 + 录屏权限拒绝对话引导） | ✅ 已落地 | 🔶 有 `ScreenWatch.cs`（PrintWindow），缺共享窗优先打分 | ⬜ 移动端聚焦线下录音 | Windows 可在 `Win32MeetingWindowLocator` 加共享窗权重 |
+| 屏幕共享识别（窗口打分 + 录屏权限拒绝对话引导） | ✅ 已落地 | ✅ `ScreenWatch.cs`（多进程共享窗优先打分 + DirectComposition 防黑屏回退 + 5s 首帧抓拍） | ⬜ 移动端聚焦线下录音 | — |
 | 隐私门禁（零 PII / 零真实订阅名 / 密钥仅存系统凭据库） | ✅ CI 强制扫描 | ✅ CI 强制扫描 | ✅ CI 强制扫描 | 必做：新仓库第一天接入 `scan_public_source.py` |
 
 ---
@@ -123,13 +123,13 @@
 - **已同步完成**：
   - `azure_discovery.py`：ARM `nextLink` 分页、`_supports_mai_realtime` 区域 Speech 校验、已部署/原生 MAI 去重、`realtimeTranscription` 与 `audioTranscriptions` 优先匹配、`MAI-Thinking-1` 优先级、`privateOnly` 排序。
   - `core.py`：`openai_transcription_fields()` 自动为 `gpt-*-transcribe` 选用 `json`（拦截 `verbose_json` 400），为 `*-diarize` 剔除 `prompt` 并默认补齐 `chunking_strategy="auto"`。
+  - `ScreenWatch.cs`：多进程会议窗口（Teams WebView2 / Zoom / 飞书 / 腾讯会议）共享/演示专窗优先打分、DirectComposition 黑屏帧自动回退 `CopyFromScreen`、录音 5s 首帧抓拍与开关自动联动。
 - **建议 Windows C# 侧接下来完成**：
   1. **`AIMeetings.Captions` 增加 24 kHz MAI Realtime / OpenAI Realtime STT 传输层**：当前 `WebSocketRealtimeTransport` 仅支持 `Speech Universal v2`（16 kHz），`supportedOnWindows` 对 `maiRealtime` 标了 `false`。补齐 16 kHz → 24 kHz 实时重采样与 `/mai/realtime` WS 后即可与 macOS 同步启用 `MAI-Transcribe-2-Streaming`。
   2. **`ConnectionPage.cs` 补齐 3 项交互**：
      - 增加第 3 种模式选项卡 **「本机离线模型（$0）」**（对接 `whisper.cpp` / `faster-whisper-server` + `Ollama` / `LM Studio`）。
      - 将「AI 文本」与「屏幕看图（AI Vision）」拆成独立第 4 行选择器（对齐 macOS 4 桶）。
      - 为每个能力桶增加独立 **「▶ 实测」** 按钮与逐桶结果徽章（当前仅有底部整套「应用并测试」）。
-  3. **`ScreenWatch.cs`（`Win32MeetingWindowLocator`）**：为共享/演示标题关键词（如 `"Sharing"`, `"共享"`, `"屏幕"`）增加优先权重，对齐 macOS `MeetingWindowPicker` 的 `tier = 3` 策略。
 
 ### B. Android 版（`apps/android/`）
 

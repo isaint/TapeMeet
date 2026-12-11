@@ -38,11 +38,11 @@ public sealed class MainWindowForm : Form
     private readonly Panel _overviewPage = new() { Dock = DockStyle.Fill, BackColor = BrandTheme.Canvas, AutoScroll = true };
     private readonly Panel _meetingsPage = new() { Dock = DockStyle.Fill, BackColor = BrandTheme.Canvas };
 
-    private readonly NavItemButton _navOverview = new() { Text = "工作台", Glyph = "◉", Selected = true };
-    private readonly NavItemButton _navMeetings = new() { Text = "最近会议", Glyph = "◷" };
-    private readonly NavItemButton _navAi = new() { Text = "连接 Azure / 网关", Glyph = "◈" };
-    private readonly NavItemButton _navSettings = new() { Text = "偏好设置", Glyph = "⚙" };
-    private readonly NavItemButton _navWeb = new() { Text = "转写管理面板", Glyph = "↗" };
+    private readonly NavItemButton _navOverview = new() { Text = "工作台", Glyph = "home", Selected = true };
+    private readonly NavItemButton _navMeetings = new() { Text = "最近会议", Glyph = "history" };
+    private readonly NavItemButton _navAi = new() { Text = "连接 Azure / 网关", Glyph = "cloud" };
+    private readonly NavItemButton _navSettings = new() { Text = "偏好设置", Glyph = "settings" };
+    private readonly NavItemButton _navWeb = new() { Text = "转写管理面板", Glyph = "external" };
 
     // Overview dynamic controls
     private readonly StatusPill _enginePill = new() { Text = "正在检查引擎…" };
@@ -423,9 +423,9 @@ public sealed class MainWindowForm : Form
         actionsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
         actionsGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        actionsGrid.Controls.Add(QuickTile("总结文件夹", "纪要与一图流", "▤", BrandTheme.BrandBlue, _openOutputs, Pad(0, 0, 8, 0)), 0, 0);
-        actionsGrid.Controls.Add(QuickTile("录音文件夹", "音频与元数据", "♪", BrandTheme.AccentTeal, _openRecordings, Pad(4, 0, 4, 0)), 1, 0);
-        actionsGrid.Controls.Add(QuickTile("转写管理面板", "浏览器队列面板", "↗", BrandTheme.AccentAmber, () => _queue.OpenControlPanel(), Pad(8, 0, 0, 0)), 2, 0);
+        actionsGrid.Controls.Add(QuickTile("总结文件夹", "纪要与一图流", "doc", BrandTheme.BrandBlue, _openOutputs, Pad(0, 0, 8, 0)), 0, 0);
+        actionsGrid.Controls.Add(QuickTile("录音文件夹", "音频与元数据", "audio", BrandTheme.AccentTeal, _openRecordings, Pad(4, 0, 4, 0)), 1, 0);
+        actionsGrid.Controls.Add(QuickTile("转写管理面板", "浏览器队列面板", "external", BrandTheme.AccentAmber, () => _queue.OpenControlPanel(), Pad(8, 0, 0, 0)), 2, 0);
         container.Controls.Add(actionsGrid);
 
         // 5. Recent Meetings section header
@@ -873,15 +873,14 @@ public sealed class MainWindowForm : Form
             var textLeft = (int)(16 * scale);
             if (!string.IsNullOrEmpty(Glyph))
             {
-                var glyphRect = new Rectangle((int)(12 * scale), 0, (int)(22 * scale), Height);
-                using var gf = BrandTheme.UiFont(10f, FontStyle.Regular);
-                TextRenderer.DrawText(g, Glyph, gf, glyphRect, _selected ? BrandTheme.BrandBlue : BrandTheme.TextMuted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                textLeft = (int)(36 * scale);
+                var iconSize = 18f * scale;
+                var iconBox = new RectangleF(14f * scale, (Height - iconSize) / 2f, iconSize, iconSize);
+                BrandTheme.DrawVectorIcon(g, Glyph, iconBox, _selected ? BrandTheme.BrandBlue : BrandTheme.TextSecondary, Math.Max(1.4f, 1.5f * scale));
+                textLeft = (int)(40 * scale);
             }
 
             var textRect = new Rectangle(textLeft, 0, Width - textLeft - (int)(8 * scale), Height);
-            using var font = BrandTheme.UiFont(9.5f, _selected ? FontStyle.Bold : FontStyle.Regular);
+            using var font = BrandTheme.Typography.Control(bold: _selected);
             TextRenderer.DrawText(g, Text, font, textRect, fg,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }

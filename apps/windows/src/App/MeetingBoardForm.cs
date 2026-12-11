@@ -95,7 +95,7 @@ public sealed class MeetingBoardForm : Form
                 Variant = idx == 0 ? PillButtonVariant.Primary : PillButtonVariant.Secondary,
                 CornerRadius = 9,
                 Size = BrandTheme.Sz(s, 84, 34),
-                Font = BrandTheme.UiFont(9f, idx == 0 ? FontStyle.Bold : FontStyle.Regular),
+                Font = BrandTheme.Typography.Control(bold: idx == 0),
                 Margin = BrandTheme.Pad(s, 0, 0, 8, 0),
                 AccessibleName = name + "视图"
             };
@@ -139,7 +139,7 @@ public sealed class MeetingBoardForm : Form
             Variant = PillButtonVariant.Primary,
             CornerRadius = 9,
             Size = BrandTheme.Sz(s, 108, 34),
-            Font = BrandTheme.UiFont(9f, FontStyle.Bold),
+            Font = BrandTheme.Typography.Control(bold: true),
             AccessibleName = "导出 PNG",
             Margin = BrandTheme.Pad(s, 8, 0, 0, 0)
         };
@@ -150,7 +150,7 @@ public sealed class MeetingBoardForm : Form
             Variant = PillButtonVariant.Secondary,
             CornerRadius = 9,
             Size = BrandTheme.Sz(s, 76, 34),
-            Font = BrandTheme.UiFont(9f),
+            Font = BrandTheme.Typography.Control(),
             AccessibleName = "刷新画板",
             Margin = BrandTheme.Pad(s, 8, 0, 0, 0)
         };
@@ -197,7 +197,9 @@ public sealed class MeetingBoardForm : Form
             _scrollPanels[i].Visible = active;
             if (active) _scrollPanels[i].BringToFront();
             _viewButtons[i].Variant = active ? PillButtonVariant.Primary : PillButtonVariant.Secondary;
-            _viewButtons[i].Font = BrandTheme.UiFont(9f, active ? FontStyle.Bold : FontStyle.Regular);
+            var oldFont = _viewButtons[i].Font;
+            _viewButtons[i].Font = BrandTheme.Typography.Control(bold: active);
+            oldFont?.Dispose();
             _viewButtons[i].Invalidate();
         }
         RenderCurrent();
