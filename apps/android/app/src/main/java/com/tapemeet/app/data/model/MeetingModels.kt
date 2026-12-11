@@ -104,6 +104,7 @@ data class MeetingRecord(
 enum class ConnectionMode {
     AZURE_SPEECH_DIRECT,
     GATEWAY_KEY,
+    LOCAL_AI,
 }
 
 @Serializable

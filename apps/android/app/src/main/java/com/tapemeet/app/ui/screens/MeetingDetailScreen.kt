@@ -1,5 +1,6 @@
 package com.tapemeet.app.ui.screens
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import com.tapemeet.app.data.model.MeetingCompanionDocument
 import com.tapemeet.app.data.model.MeetingRecord
 import com.tapemeet.app.data.storage.MarkdownSummaryFormatter
+import com.tapemeet.app.ui.theme.SpeakerColorsDark
+import com.tapemeet.app.ui.theme.SpeakerColorsLight
 import com.tapemeet.app.ui.theme.TapeAmber
 import com.tapemeet.app.ui.theme.TapeSky
 import com.tapemeet.app.ui.theme.TapeTeal
@@ -204,16 +207,22 @@ private fun OverviewTab(doc: MeetingCompanionDocument, onToggleTodo: (Int) -> Un
 
         if (doc.speakers.isNotEmpty()) {
             item {
+                val spPalette = if (isSystemInDarkTheme()) SpeakerColorsDark else SpeakerColorsLight
                 SectionCard("谁说了多少", TapeSky) {
-                    doc.speakers.forEach { sp ->
+                    doc.speakers.forEachIndexed { idx, sp ->
+                        val spColor = spPalette[idx % spPalette.size]
                         val pct = (sp.share * 100.0).roundToInt()
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(sp.speaker, style = MaterialTheme.typography.labelLarge)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(modifier = Modifier.size(8.dp).background(spColor, RoundedCornerShape(999.dp)))
+                                    Text(sp.speaker, style = MaterialTheme.typography.labelLarge)
+                                }
                                 Text("$pct%（${sp.count} 句）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             LinearProgressIndicator(
                                 progress = { sp.share.toFloat().coerceIn(0f, 1f) },
+                                color = spColor,
                                 modifier = Modifier.fillMaxWidth().height(6.dp),
                             )
                         }
@@ -251,15 +260,22 @@ private fun TimelineTab(doc: MeetingCompanionDocument) {
 
 @Composable
 private fun TranscriptTab(doc: MeetingCompanionDocument) {
+    val palette = if (isSystemInDarkTheme()) SpeakerColorsDark else SpeakerColorsLight
+    val speakerOrder = remember(doc.segments) {
+        doc.segments.map { it.speaker }.distinct()
+    }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(doc.segments) { seg ->
+            val spIdx = speakerOrder.indexOf(seg.speaker).coerceAtLeast(0) % palette.size
+            val spColor = palette[spIdx]
             Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(seg.speaker, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Box(modifier = Modifier.size(8.dp).background(spColor, RoundedCornerShape(999.dp)))
+                        Text(seg.speaker, style = MaterialTheme.typography.labelLarge, color = spColor)
                         Text(
                             MarkdownSummaryFormatter.formatDuration(seg.offsetSeconds.toLong()),
                             style = MaterialTheme.typography.labelMedium,

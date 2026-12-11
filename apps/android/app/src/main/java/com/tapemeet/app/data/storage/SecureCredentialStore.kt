@@ -17,20 +17,22 @@ class SecureCredentialStore(context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    private val prefs: SharedPreferences = runCatching {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            "tapemeet_secure_prefs",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }.getOrElse {
-        // Fallback only for unit tests or devices without Keystore hardware
-        context.getSharedPreferences("tapemeet_fallback_prefs", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences by lazy {
+        runCatching {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                context,
+                "tapemeet_secure_prefs",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+        }.getOrElse {
+            // Fallback only for unit tests or devices without Keystore hardware
+            context.getSharedPreferences("tapemeet_fallback_prefs", Context.MODE_PRIVATE)
+        }
     }
 
     fun loadConfig(): ConnectionConfig {

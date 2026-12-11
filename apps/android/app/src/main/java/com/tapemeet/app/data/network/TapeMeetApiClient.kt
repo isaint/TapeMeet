@@ -59,16 +59,20 @@ class TapeMeetApiClient(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun discoverGateway(endpoint: String, apiKey: String): GatewayDiscoveryResult = withContext(Dispatchers.IO) {
+    suspend fun discoverGateway(
+        endpoint: String,
+        apiKey: String,
+        requireKey: Boolean = true,
+    ): GatewayDiscoveryResult = withContext(Dispatchers.IO) {
         val base = ModelClassifier.normalizeGatewayBase(endpoint)
-        if (base.isEmpty()) return@withContext GatewayDiscoveryResult(false, "请先填写有效的网关地址")
-        if (apiKey.isBlank()) return@withContext GatewayDiscoveryResult(false, "请先填写 API Key")
+        if (base.isEmpty()) return@withContext GatewayDiscoveryResult(false, "请先填写有效的服务地址")
+        if (requireKey && apiKey.isBlank()) return@withContext GatewayDiscoveryResult(false, "请先填写 API Key")
 
-        val req = Request.Builder()
-            .url("$base/v1/models")
-            .header("Authorization", "Bearer ${apiKey.trim()}")
-            .get()
-            .build()
+        val reqBuilder = Request.Builder().url("$base/v1/models").get()
+        if (apiKey.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
+        }
+        val req = reqBuilder.build()
 
         try {
             http.newCall(req).execute().use { resp ->
@@ -109,11 +113,12 @@ class TapeMeetApiClient(
         audioFile: File,
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         if (!audioFile.exists()) throw IOException("录音文件不存在")
-        if (apiKey.isBlank()) throw IOException("未配置 API Key，请先到「连接」页完成配置")
+        val isLocal = config.mode == ConnectionMode.LOCAL_AI
+        if (!isLocal && apiKey.isBlank()) throw IOException("未配置 API Key，请先到「连接」页完成配置")
 
         val isDirectAzure = config.mode == ConnectionMode.AZURE_SPEECH_DIRECT
         val model = config.transcriptionModel.trim()
-        val isMai = model.lowercase().contains("mai-transcribe") || model.lowercase().contains("mai_transcribe")
+        val isMai = !isLocal && (model.lowercase().contains("mai-transcribe") || model.lowercase().contains("mai_transcribe"))
 
         val mime = when (audioFile.extension.lowercase()) {
             "wav" -> "audio/wav"
@@ -179,11 +184,13 @@ class TapeMeetApiClient(
             }
         }
 
-        val req = Request.Builder()
+        val reqBuilder = Request.Builder()
             .url(url)
-            .header(headerName, headerValue)
             .post(requestBody)
-            .build()
+        if (headerName.isNotBlank() && headerValue.isNotBlank() && headerValue != "Bearer ") {
+            reqBuilder.header(headerName, headerValue)
+        }
+        val req = reqBuilder.build()
 
         http.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
@@ -320,9 +327,9 @@ class TapeMeetApiClient(
 
         val reqBuilder = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer ${apiKey.trim()}")
             .header("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(jsonMedia))
+        if (apiKey.isNotBlank()) reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
         if (anthropic) reqBuilder.header("anthropic-version", "2023-06-01")
 
         http.newCall(reqBuilder.build()).execute().use { resp ->

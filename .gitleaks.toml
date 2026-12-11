@@ -1,0 +1,13 @@
+title = "TapeMeet gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public NIST SP 800-38D AES-256-GCM test vectors in test_voice_crypto.py"
+paths = [
+    '''packages/transcription-runtime/tests/test_voice_crypto\.py''',
+]
+regexes = [
+    '''feffe9928665731c6d6a8f9467308308''',
+]

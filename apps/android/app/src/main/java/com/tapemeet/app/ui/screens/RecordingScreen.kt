@@ -1,5 +1,9 @@
 package com.tapemeet.app.ui.screens
 
+import android.app.Activity
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +74,18 @@ fun RecordingScreen(
 ) {
     val haptic = LocalHapticFeedback.current
     var showStopConfirm by remember { mutableStateOf(false) }
+
+    // Switch status-bar icons to light while the dark-violet recording surface is active.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val prevLight = controller?.isAppearanceLightStatusBars ?: true
+        controller?.isAppearanceLightStatusBars = false
+        onDispose {
+            controller?.isAppearanceLightStatusBars = prevLight
+        }
+    }
 
     Box(
         modifier = modifier

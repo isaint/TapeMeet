@@ -21,6 +21,10 @@ class TapeMeetCoreTests {
     fun gateway_base_normalizes_pasted_urls() {
         assertEquals("https://gw.contoso.example", ModelClassifier.normalizeGatewayBase("gw.contoso.example/v1/chat/completions"))
         assertEquals("https://gw.contoso.example", ModelClassifier.normalizeGatewayBase("https://gw.contoso.example/openai/v1/"))
+        assertEquals("http://127.0.0.1:11434", ModelClassifier.normalizeGatewayBase("127.0.0.1:11434/api/tags"))
+        assertEquals("http://192.168.1.10:8000", ModelClassifier.normalizeGatewayBase("192.168.1.10:8000/v1"))
+        assertTrue(ModelClassifier.isLocalAddress("http://localhost:8000"))
+        assertFalse(ModelClassifier.isLocalAddress("https://gw.contoso.example"))
         assertEquals("", ModelClassifier.normalizeGatewayBase("   "))
     }
 
@@ -120,5 +124,62 @@ class TapeMeetCoreTests {
         assertTrue(md.contains("- [ ] 完成 Android MVP（我），截止：本周"))
         assertTrue(md.contains("## 会中重点标记"))
         assertTrue(md.contains("## 全文"))
+    }
+
+    @Test
+    fun shared_azure_discovery_parity_fixture_matches_macos_and_windows() {
+        val fixtureFile = listOf(
+            java.io.File("../../../tests/fixtures/azure_discovery_parity.json"),
+            java.io.File("../../tests/fixtures/azure_discovery_parity.json"),
+        ).firstOrNull { it.exists() } ?: error("Shared parity fixture not found")
+
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val root = json.parseToJsonElement(fixtureFile.readText(Charsets.UTF_8)).let { it as kotlinx.serialization.json.JsonObject }
+        val deploymentsByAccount = root["deployments"] as kotlinx.serialization.json.JsonObject
+        val expected = root["expected"] as kotlinx.serialization.json.JsonObject
+
+        val aiText = mutableSetOf<String>()
+        val aiVision = mutableSetOf<String>()
+        val filtered = mutableMapOf<String, String>()
+
+        for ((_, accBlock) in deploymentsByAccount) {
+            val values = (accBlock as kotlinx.serialization.json.JsonObject)["value"] as kotlinx.serialization.json.JsonArray
+            for (itemEl in values) {
+                val item = itemEl as kotlinx.serialization.json.JsonObject
+                val depName = (item["name"] as kotlinx.serialization.json.JsonPrimitive).content
+                val skuName = ((item["sku"] as? kotlinx.serialization.json.JsonObject)?.get("name") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+                val props = item["properties"] as kotlinx.serialization.json.JsonObject
+                val provState = (props["provisioningState"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "Succeeded"
+                val model = props["model"] as kotlinx.serialization.json.JsonObject
+                val modelName = (model["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: depName
+                val format = (model["format"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+                val capsObj = props["capabilities"] as? kotlinx.serialization.json.JsonObject
+                val caps = capsObj?.mapValues { (_, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty() }.orEmpty()
+
+                val (matches, reason) = ModelClassifier.classifyOne(
+                    deploymentId = depName,
+                    modelName = modelName,
+                    format = format,
+                    capabilities = caps,
+                    provisioningState = provState,
+                    skuName = skuName,
+                )
+                if (reason != null) filtered[depName] = reason
+                for (m in matches) {
+                    if (m.bucket == CapabilityBucket.AI_TEXT) aiText.add(m.id)
+                    if (m.bucket == CapabilityBucket.AI_VISION) aiVision.add(m.id)
+                }
+            }
+        }
+
+        val expectedText = (expected["aiTextModels"] as kotlinx.serialization.json.JsonArray).map { (it as kotlinx.serialization.json.JsonPrimitive).content }.toSet()
+        val expectedVision = (expected["aiVisionModels"] as kotlinx.serialization.json.JsonArray).map { (it as kotlinx.serialization.json.JsonPrimitive).content }.toSet()
+        val expectedFiltered = (expected["filteredDeployments"] as kotlinx.serialization.json.JsonObject).mapValues { (_, v) -> (v as kotlinx.serialization.json.JsonPrimitive).content }
+
+        assertEquals(expectedText, aiText)
+        assertEquals(expectedVision, aiVision)
+        for ((name, expectedReason) in expectedFiltered) {
+            assertEquals("Filter mismatch for $name", expectedReason, filtered[name])
+        }
     }
 }

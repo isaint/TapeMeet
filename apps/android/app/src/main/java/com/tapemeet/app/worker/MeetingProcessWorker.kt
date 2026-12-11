@@ -45,7 +45,8 @@ class MeetingProcessWorker(
         val config = creds.loadConfig()
         val apiKey = creds.loadApiKey()
 
-        if (apiKey.isBlank()) {
+        val isLocal = config.mode == com.tapemeet.app.data.model.ConnectionMode.LOCAL_AI
+        if (!isLocal && apiKey.isBlank()) {
             repo.updateStatus(stem, MeetingProcessingStatus.FAILED, "请先在「连接」页填写 API Key")
             return Result.failure()
         }

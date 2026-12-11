@@ -1349,7 +1349,7 @@ class IdentitySpaceTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.schemas = {name: json.loads(p.read_text()) for name, p in SCHEMA_PATHS.items()}
+        cls.schemas = {name: json.loads(p.read_text(encoding="utf-8")) for name, p in SCHEMA_PATHS.items()}
 
     def test_shape_cannot_distinguish_the_two_identity_spaces(self):
         """The reason prose is the only mechanism available at this layer.

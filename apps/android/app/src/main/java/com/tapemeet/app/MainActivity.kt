@@ -187,24 +187,36 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
                     onClick = { currentTab = 0 },
                     icon = { Icon(Icons.AutoMirrored.Rounded.LibraryBooks, contentDescription = "会议") },
                     label = { Text("会议") },
+                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                    ),
                 )
                 NavigationBarItem(
                     selected = currentTab == 1,
                     onClick = { currentTab = 1 },
                     icon = { Icon(Icons.Rounded.Cloud, contentDescription = "连接") },
                     label = { Text("连接") },
+                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                    ),
                 )
             }
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { requestRecordAndStart() },
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(60.dp),
-            ) {
-                Icon(Icons.Rounded.Mic, contentDescription = "开始录音", modifier = Modifier.size(28.dp))
+            if (currentTab == 0) {
+                FloatingActionButton(
+                    onClick = { requestRecordAndStart() },
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(60.dp),
+                ) {
+                    Icon(Icons.Rounded.Mic, contentDescription = "开始录音", modifier = Modifier.size(28.dp))
+                }
             }
         },
     ) { innerPadding ->
@@ -213,7 +225,7 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
                 MeetingsScreen(
                     meetings = meetings,
                     searchQuery = searchQuery,
-                    hasConnection = connection.hasSavedKey,
+                    hasConnection = connection.hasSavedKey || connection.config.mode == com.tapemeet.app.data.model.ConnectionMode.LOCAL_AI,
                     onSearchChange = { viewModel.updateSearch(it) },
                     onImportClick = { audioPicker.launch(arrayOf("audio/*")) },
                     onOpenConnection = { currentTab = 1 },
@@ -225,7 +237,7 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
             } else {
                 ConnectionScreen(
                     state = connection,
-                    onDiscoverGateway = { ep, key -> viewModel.discoverGateway(ep, key) },
+                    onDiscoverGateway = { ep, key, reqKey -> viewModel.discoverGateway(ep, key, reqKey) },
                     onSave = { cfg, key -> viewModel.saveConnection(cfg, key) },
                     onClearKey = { viewModel.clearSavedKey() },
                 )
