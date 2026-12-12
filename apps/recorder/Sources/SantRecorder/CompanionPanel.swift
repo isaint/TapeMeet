@@ -746,19 +746,15 @@ struct MindBoard: View {
 /// 只用一个蓝色系，不再彩虹：根是实心蓝块，一级话题浅蓝底深色字，下面的要点是纯文字；
 /// 连线是浅灰蓝的圆角折线（从父节点右边伸出一根竖向主干，再圆角拐到每个子节点）。
 enum MindStyle {
-    static func rgb(_ v: Int, _ a: CGFloat = 1) -> NSColor {
-        NSColor(srgbRed: CGFloat(v >> 16 & 0xFF) / 255, green: CGFloat(v >> 8 & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: a)
-    }
-    static func adaptive(_ light: NSColor, _ dark: NSColor) -> Color {
-        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light })
-    }
-    static let rootFill = adaptive(rgb(0x5B3DB8), rgb(0x7C5CFF))
-    static let topicFill = adaptive(rgb(0xEEE9FC), rgb(0x5B3DB8, 0.24))
-    static let topicStroke = adaptive(rgb(0xC7BDDF), rgb(0xA78BFA, 0.45))
-    static let topicText = adaptive(rgb(0x19142B), rgb(0xEFEBF9))
-    static let leafText = adaptive(rgb(0x19142B), rgb(0xDDD8EB))
-    static let line = adaptive(rgb(0xB4A4E3), rgb(0x6D5E99))
-    static let paper = adaptive(rgb(0xFFFFFF), rgb(0x1B1826))
+    static func rgb(_ v: Int, _ a: CGFloat = 1) -> NSColor { BrandTheme.rgb(v, a) }
+    static func adaptive(_ light: NSColor, _ dark: NSColor) -> Color { BrandTheme.adaptive(light, dark) }
+    static let rootFill = BrandTheme.Mind.rootFill
+    static let topicFill = BrandTheme.Mind.topicFill
+    static let topicStroke = BrandTheme.Mind.topicStroke
+    static let topicText = BrandTheme.Mind.topicText
+    static let leafText = BrandTheme.Mind.leafText
+    static let line = BrandTheme.Mind.line
+    static let paper = BrandTheme.Mind.paper
 
     static func font(_ depth: Int) -> NSFont {
         switch depth {
@@ -906,17 +902,14 @@ enum BoardStyle {
     static let line = c(0xDEE0E3, 0x3A3C42)
     static let text = c(0x1F2329, 0xE6E7EA)
     static let sub = c(0x646A73, 0xA3A6AD)
-    /// 话题色（TapeMeet 皇家紫领衔的和谐画板色）：(色头底, 深色字 / 圆点, 暗色色头底)
-    static let sets: [(Int, Int, Int)] = [
-        (0xEEE9FC, 0x5B3DB8, 0x2F2258), (0xD9F5EE, 0x0B7A61, 0x173F37), (0xFEEAD2, 0xB35A00, 0x4A3220),
-        (0xE1EAFF, 0x245BDB, 0x22315A), (0xFBE1EC, 0xB3215D, 0x4A2233), (0xFFF5C2, 0x8F6A00, 0x473F1C),
-    ]
+    /// 话题色（由 `BrandTheme.Board.topics` 统一提供）：(色头底, 深色字 / 圆点, 暗色色头底)
+    static let sets: [(Int, Int, Int)] = BrandTheme.Board.topics.map { ($0.bg, $0.accent, $0.darkBg) }
     static func bar(_ tone: Int) -> Color {
         switch tone {
-        case BoardLayout.header: return c(0x5B3DB8, 0x432B8C)
+        case BoardLayout.header: return BrandTheme.Board.headerFill
         case BoardLayout.decided: return c(0xD9F5EE, 0x173F37)
-        case BoardLayout.open: return c(0xFEEAD2, 0x4A3220)
-        case BoardLayout.todo: return c(0xEEE9FC, 0x2F2258)
+        case BoardLayout.open: return BrandTheme.Board.openFill
+        case BoardLayout.todo: return BrandTheme.Board.todoFill
         default: let s = sets[tone % sets.count]; return c(s.0, s.2)
         }
     }
@@ -924,8 +917,8 @@ enum BoardStyle {
         switch tone {
         case BoardLayout.header: return c(0xFFFFFF, 0xFFFFFF)
         case BoardLayout.decided: return c(0x0B7A61, 0x5FD1B4)
-        case BoardLayout.open: return c(0xB35A00, 0xF2A65A)
-        case BoardLayout.todo: return c(0x5B3DB8, 0xA78BFA)
+        case BoardLayout.open: return BrandTheme.Board.openAccent
+        case BoardLayout.todo: return BrandTheme.Board.todoAccent
         default: let v = sets[tone % sets.count].1; return MindStyle.adaptive(MindStyle.rgb(v), MindStyle.rgb(v).blended(withFraction: 0.5, of: .white) ?? MindStyle.rgb(v))
         }
     }
@@ -1773,18 +1766,17 @@ private struct NewDot: View {
     }
 }
 
-/// 总结页配色（飞书 UD 色：蓝 3370FF、绿 2EA121、橙 DE7802、紫 7F3BF5）。
+/// 总结页配色（统一引用 `BrandTheme.Recap`）。
 private enum Recap {
-    // 对齐 TapeMeet 品牌皇家紫（与 Windows BrandTheme.cs #5B3DB8 / #EEE9FC 保持一致）
-    static let blue = MindStyle.adaptive(MindStyle.rgb(0x5B3DB8), MindStyle.rgb(0xA78BFA))
-    static let green = MindStyle.adaptive(MindStyle.rgb(0x10B981), MindStyle.rgb(0x34D399))
-    static let orange = MindStyle.adaptive(MindStyle.rgb(0xD97706), MindStyle.rgb(0xF5A04B))
-    static let violet = MindStyle.adaptive(MindStyle.rgb(0x7C5CFF), MindStyle.rgb(0xA98BF8))
+    static let blue = BrandTheme.Recap.blue
+    static let green = BrandTheme.Recap.green
+    static let orange = BrandTheme.Recap.orange
+    static let violet = BrandTheme.Recap.violet
     static let red = MindStyle.adaptive(MindStyle.rgb(0xDC2626), MindStyle.rgb(0xF76964))
-    static let blueBg = MindStyle.adaptive(MindStyle.rgb(0xEEE9FC), MindStyle.rgb(0x7C5CFF, 0.20))
-    static let greenBg = MindStyle.adaptive(MindStyle.rgb(0xE6F9F1), MindStyle.rgb(0x10B981, 0.16))
-    static let orangeBg = MindStyle.adaptive(MindStyle.rgb(0xFEF3C7), MindStyle.rgb(0xD97706, 0.16))
-    static let violetBg = MindStyle.adaptive(MindStyle.rgb(0xEFE6FE), MindStyle.rgb(0x7C5CFF, 0.20))
+    static let blueBg = BrandTheme.Recap.blueBg
+    static let greenBg = BrandTheme.Recap.greenBg
+    static let orangeBg = BrandTheme.Recap.orangeBg
+    static let violetBg = BrandTheme.Recap.violetBg
 }
 
 @MainActor
@@ -2190,7 +2182,7 @@ final class GlobalHotKey {
             guard st == noErr else { return nil }
         }
         id = GlobalHotKey.nextID; GlobalHotKey.nextID += 1
-        let hid = EventHotKeyID(signature: OSType(0x5450_4D54), id: id)     // 'TPMT'
+        let hid = EventHotKeyID(signature: BrandTheme.Identity.hotKeySignature, id: id)
         guard RegisterEventHotKey(keyCode, modifiers, hid, GetApplicationEventTarget(), 0, &ref) == noErr else { return nil }
         GlobalHotKey.actions[id] = action
     }

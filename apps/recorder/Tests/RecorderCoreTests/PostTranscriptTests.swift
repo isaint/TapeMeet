@@ -134,6 +134,7 @@ final class PostTranscriptTests: XCTestCase {
         XCTAssertNil(PostTranscript.best(phrases: [], connection: Connection(mode: .key, endpoint: "https://gw.example.org", key: nil, azAvailable: true), defaults: d))
         XCTAssertNil(PostTranscript.best(phrases: [], connection: Connection(mode: .auto, endpoint: "", key: nil, azAvailable: true), defaults: d), "未配置 Azure host 时返回 nil")
         d.set("demo-speech.cognitiveservices.azure.com", forKey: "postAzureHost")
+        XCTAssertNil(PostTranscript.best(phrases: [], connection: Connection(mode: .key, endpoint: "https://gw.example.org", key: nil, azAvailable: true), defaults: d), "显式选择 Key 模式且缺 Key 时绝不静默回退 Azure")
         XCTAssertNotNil(PostTranscript.best(phrases: [], connection: Connection(mode: .auto, endpoint: "", key: nil, azAvailable: true), defaults: d))
         XCTAssertNotNil(PostTranscript.best(phrases: [], connection: Connection(mode: .key, endpoint: "https://gw.example.org", key: "k", azAvailable: true), defaults: d))
     }

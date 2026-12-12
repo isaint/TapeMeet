@@ -345,7 +345,7 @@ public enum PostTranscript {
             let g25 = gateway25(endpoint: base, key: k, model: chosenModel, phrases: phrases, options: o ?? AzureOptions(), timeout: 300)
             return preferring(g25, fallback: old)
         }
-        guard !connection.usesKey, connection.azAvailable else { return gw }
+        guard connection.mode != .key, !connection.usesKey, connection.azAvailable else { return gw }
         if let role = RoleSelectionStore.load(.fastTranscription, scope: .azure, defaults), role.isConfigured {
             let sub = RoleSelectionStore.subscription(defaults)
             if role.wireFormat == .openaiAudio {

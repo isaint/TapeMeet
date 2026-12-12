@@ -20,7 +20,7 @@ public enum ScreenBlindReason: String, Codable, Sendable, Equatable {
         case .hidden: return "看不到：会议软件被隐藏了（⌘H）"
         case .covered: return "看不到：会议窗口被完全挡住，画面不更新（露出一角就行）"
         case .offscreen: return "看不到：会议窗口拖出了屏幕，画面不更新（留一角在屏幕里）"
-        case .permissionDenied: return "未授予屏幕录制权限：请在系统设置 → 隐私与安全性 → 录屏与系统录音中开启 TapeMeet"
+        case .permissionDenied: return "未授予屏幕录制权限：请在系统设置 → 隐私与安全性 → 录屏与系统录音中开启 \(BuildFlavor.current.displayName)"
         }
     }
 
@@ -31,7 +31,7 @@ public enum ScreenBlindReason: String, Codable, Sendable, Equatable {
         case .hidden: return ("会议软件被隐藏了，看不到共享屏幕", "⌘H 隐藏后系统不给画面。缩小窗口放一边就行。")
         case .covered: return ("会议窗口被完全挡住了", "Teams / 飞书被完全挡住时画面不更新，翻页会漏。让它露出一角就行。")
         case .offscreen: return ("会议窗口拖出了屏幕", "整个拖出屏幕后画面不更新，翻页会漏。留一角在屏幕里就行。")
-        case .permissionDenied: return ("未授予屏幕录制权限", "请在系统设置 → 隐私与安全性 → 录屏与系统录音中允许 TapeMeet，然后点「重试」看共享屏幕。")
+        case .permissionDenied: return ("未授予屏幕录制权限", "请在系统设置 → 隐私与安全性 → 录屏与系统录音中允许 \(BuildFlavor.current.displayName)，然后点「重试」看共享屏幕。")
         }
     }
 

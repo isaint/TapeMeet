@@ -59,7 +59,7 @@ final class MenuHeaderView: NSView {
         dev.textColor = .white
         dev.drawsBackground = false
         dev.wantsLayer = true
-        dev.layer?.backgroundColor = NSColor(srgbRed: 0.357, green: 0.239, blue: 0.722, alpha: 1).cgColor
+        dev.layer?.backgroundColor = BrandTheme.MenuHeader.devBadgeNS.cgColor
         dev.layer?.cornerRadius = 4
         dev.alignment = .center
 
@@ -134,7 +134,7 @@ final class MenuHeaderView: NSView {
     static func fraction(_ db: Double) -> CGFloat { CGFloat(max(0, min(1, (db + 60) / 60))) }
 }
 
-/// TapeMeet 品牌电平条：浅槽 + 蓝绿→皇家紫渐变填充（削顶 > 0.85 时转为暖琥珀提醒）。
+/// 品牌电平条：浅槽 + 品牌渐变填充（削顶 > 0.85 时转为暖琥珀提醒；色值由 `BrandTheme.MenuHeader` 提供）。
 @MainActor
 final class LevelBar: NSView {
     var level: CGFloat = 0 { didSet { needsDisplay = true } }
@@ -147,15 +147,15 @@ final class LevelBar: NSView {
         var f = r; f.size.width = max(6.5, r.width * level)
         let path = NSBezierPath(roundedRect: f, xRadius: 3.25, yRadius: 3.25)
         if level > 0.85 {
-            NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1).setFill() // #F59E0B
+            BrandTheme.MenuHeader.levelBarClipNS.setFill()
             path.fill()
         } else if let grad = NSGradient(
-            starting: NSColor(srgbRed: 0.176, green: 0.831, blue: 0.749, alpha: 1), // #2DD4BF
-            ending: NSColor(srgbRed: 0.486, green: 0.361, blue: 1.000, alpha: 1)    // #7C5CFF
+            starting: BrandTheme.MenuHeader.levelBarStartNS,
+            ending: BrandTheme.MenuHeader.levelBarEndNS
         ) {
             grad.draw(in: path, angle: 0)
         } else {
-            NSColor(srgbRed: 0.176, green: 0.831, blue: 0.749, alpha: 1).setFill()
+            BrandTheme.MenuHeader.levelBarStartNS.setFill()
             path.fill()
         }
     }

@@ -104,12 +104,12 @@ def main() -> int:
         if kotlin_hex.upper() not in android_theme_upper:
             errors.append(f"Android Theme.kt missing canonical color {kotlin_hex}")
 
-    # macOS SettingsWindow.swift checks
-    mac_theme = (root / "apps/recorder/Sources/SantRecorder/SettingsWindow.swift").read_text(encoding="utf-8")
+    # macOS BrandTheme.swift checks (single-file brand token source, parallel to Windows BrandTheme.cs & Android Theme.kt)
+    mac_theme = (root / "apps/recorder/Sources/SantRecorder/BrandTheme.swift").read_text(encoding="utf-8")
     checks_run += 1
     for marker in ("#5B3DB8", "#A78BFA", "#14B8A6", "#2DD4BF"):
         if marker not in mac_theme:
-            errors.append(f"macOS SettingsWindow.swift missing canonical token marker {marker}")
+            errors.append(f"macOS BrandTheme.swift missing canonical token marker {marker}")
 
     # Assert we genuinely measured all expected invariants
     assert checks_run == 9, f"Expected 9 consistency checks, ran {checks_run}"

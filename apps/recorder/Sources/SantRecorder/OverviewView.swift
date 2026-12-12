@@ -13,14 +13,7 @@ struct OverviewView: View {
     /// 2.28：谁说了多少（分不出人时 nil，不画这一条）。只是参考，不决定结构。
     var share: SpeakerShare? = nil
 
-    private static let tints: [(ink: Int, bg: Int, line: Int, icon: String)] = [
-        (0x5B3DB8, 0xEEE9FC, 0xC7BDDF, "lightbulb.fill"),
-        (0xD18B00, 0xFFF9E6, 0xF5DFA0, "chart.bar.fill"),
-        (0x0D9488, 0xE6FAF7, 0xA8E6DD, "person.2.fill"),
-        (0x7C5CFF, 0xF4F0FF, 0xD4C5FC, "flag.fill"),
-        (0xE0592A, 0xFFF3EE, 0xF8CDBD, "bolt.fill"),
-        (0x2563EB, 0xEFF6FF, 0xBFDBFE, "bubble.left.and.bubble.right.fill"),
-    ]
+    private static let tints = BrandTheme.Overview.tints
     private static func c(_ v: Int, _ a: CGFloat = 1) -> NSColor { MindStyle.rgb(v, a) }
     private static func ink(_ i: Int) -> Color { let t = tints[i % tints.count]; return MindStyle.adaptive(c(t.ink), c(t.ink).blended(withFraction: 0.35, of: .white) ?? c(t.ink)) }
     private static func bg(_ i: Int) -> Color { let t = tints[i % tints.count]; return MindStyle.adaptive(c(t.bg), c(t.ink, 0.12)) }
@@ -43,7 +36,7 @@ struct OverviewView: View {
             }
             HStack {
                 Spacer()
-                Text("TapeMeet 会中助手 · AI 生成，待核对").font(.system(size: 13, weight: .medium)).foregroundStyle(Self.sub.opacity(0.7))
+                Text("\(BuildFlavor.current.displayName) 会中助手 · AI 生成，待核对").font(.system(size: 13, weight: .medium)).foregroundStyle(Self.sub.opacity(0.7))
             }
         }
         .padding(36)

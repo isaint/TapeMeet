@@ -19,61 +19,7 @@ final class SettingsModel: ObservableObject {
     }
 }
 
-// MARK: 品牌色彩与共用组件
-
-enum BrandPalette {
-    static let primary = Color(red: 0.357, green: 0.239, blue: 0.722)    // #5B3DB8 (synced with Windows & Android)
-    /// 自适应青绿强调色：浅色 #14B8A6（保证浅底对比度），深色 #2DD4BF（同步 Android/设计规范）。
-    static let secondary = Color(nsColor: NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark
-            ? NSColor(red: 0.176, green: 0.831, blue: 0.749, alpha: 1.0) // #2DD4BF
-            : NSColor(red: 0.078, green: 0.722, blue: 0.651, alpha: 1.0) // #14B8A6
-    })
-    static let deep = Color(red: 0.118, green: 0.067, blue: 0.271)       // #1E1145
-    /// 自适应主色：浅色模式下用皇家紫 #5B3DB8，深色模式下提亮为柔和紫罗兰 #A78BFA 以保证 WCAG AA 对比度。
-    static let adaptiveAccent = Color(nsColor: NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark
-            ? NSColor(red: 0.655, green: 0.545, blue: 0.980, alpha: 1.0) // #A78BFA
-            : NSColor(red: 0.357, green: 0.239, blue: 0.722, alpha: 1.0) // #5B3DB8
-    })
-    /// 选中态 / 柔底填充色（浅色 #EEE9FC，深色 #7C5CFF @ 20%）。
-    static let adaptiveSoftFill = Color(nsColor: NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark
-            ? NSColor(red: 0.486, green: 0.361, blue: 1.000, alpha: 0.20)
-            : NSColor(red: 0.933, green: 0.914, blue: 0.988, alpha: 1.0)  // #EEE9FC
-    })
-    static let adaptiveSoftBorder = Color(nsColor: NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark
-            ? NSColor(red: 0.655, green: 0.545, blue: 0.980, alpha: 0.32)
-            : NSColor(red: 0.357, green: 0.239, blue: 0.722, alpha: 0.24)
-    })
-    static let gradient = LinearGradient(
-        colors: [primary, deep],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-
-    /// 定位应用资源文件：优先读取 `.app` Bundle；开发裸跑（`.build/debug/SantRecorder`）时向上查找 `Resources/` 目录。
-    static func resourceURL(name: String, ext: String) -> URL? {
-        if let u = Bundle.main.url(forResource: name, withExtension: ext) { return u }
-        let fm = FileManager.default
-        if let exec = Bundle.main.executableURL?.resolvingSymlinksInPath() {
-            var dir = exec.deletingLastPathComponent()
-            for _ in 0 ..< 6 {
-                let candidate = dir.appendingPathComponent("Resources/\(name).\(ext)")
-                if fm.fileExists(atPath: candidate.path) { return candidate }
-                let parent = dir.deletingLastPathComponent()
-                if parent.path == dir.path { break }
-                dir = parent
-            }
-        }
-        return nil
-    }
-}
+// MARK: 品牌色彩与共用组件（色板 Token 统一定义在 `BrandTheme.swift`）
 
 /// TapeMeet 统一字号与排版阶梯（中英文混排清晰易读，避免 10pt 挤压感）。
 enum BrandType {
@@ -1810,16 +1756,16 @@ private struct CaptionsTab: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(Color(red: 0.655, green: 0.545, blue: 0.980))
+                    .fill(BrandTheme.Caption.previewRimColor)
                     .frame(width: 6.5, height: 6.5)
                 Text("TapeMeet 悬浮字幕条预览 · \(Int(captionFontSize))pt · 背景 \(Int((captionBgOpacity * 100).rounded()))%")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Color(red: 0.914, green: 0.890, blue: 0.996).opacity(0.82))
+                    .foregroundStyle(BrandTheme.Caption.previewHeaderColor)
                 Spacer()
                 if captionLocked {
                     Label("已锁定", systemImage: "lock.fill")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Color(red: 0.655, green: 0.545, blue: 0.980))
+                        .foregroundStyle(BrandTheme.Caption.previewRimColor)
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1852,11 +1798,11 @@ private struct CaptionsTab: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(red: 0.075, green: 0.051, blue: 0.149).opacity(glassAlpha))
+                .fill(BrandTheme.Caption.previewGlassColor(alpha: glassAlpha))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color(red: 0.655, green: 0.545, blue: 0.980).opacity(captionBgOpacity < 0.05 ? 0.35 : 0.32), lineWidth: 1)
+                .stroke(BrandTheme.Caption.previewRimColor.opacity(captionBgOpacity < 0.05 ? 0.35 : 0.32), lineWidth: 1)
         )
         .padding(.vertical, 2)
     }
@@ -2238,7 +2184,7 @@ private struct AboutTab: View {
                         .font(.title.weight(.bold))
                     HStack(spacing: 8) {
                         Badge(versionText, BrandPalette.adaptiveAccent)
-                        Badge(flavor.isDev ? "Dev Build" : "Public Release", flavor.isDev ? .orange : .green)
+                        Badge(flavor.isDev ? "Dev Build" : BrandTheme.Identity.editionBadge, flavor.isDev ? .orange : .green)
                     }
                     Text("本地优先、跨平台的会议录音、实时双语字幕、共享屏幕解读与 AI 会议纪要助手")
                         .font(.callout)
