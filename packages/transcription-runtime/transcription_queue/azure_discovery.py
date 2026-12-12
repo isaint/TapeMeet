@@ -939,33 +939,9 @@ def classify_azure(
             t_prio = (0 if account["kind"].lower() == "texttranslation" else 10) + priv_penalty
             translator_candidates.append((t_prio, endpoint))
         deps = deployments_by_account.get(account["id"], [])
-        has_deployed_mai_streaming = any(
-            str(d.get("provisioningState") or "Succeeded").lower() in ("", "succeeded", "accepted", "updating")
-            and "batch" not in str(d.get("skuName") or "").lower()
-            and (
-                (
-                    ("mai-transcribe" in f"{d.get('name', '')} {d.get('modelName', '')}".lower()
-                     or "mai_transcribe" in f"{d.get('name', '')} {d.get('modelName', '')}".lower())
-                    and "stream" in f"{d.get('name', '')} {d.get('modelName', '')}".lower()
-                )
-                or (
-                    _cap_flag(d.get("capabilities"), "realtimeTranscription") is True
-                    and "mai" in f"{d.get('name', '')} {d.get('modelName', '')}".lower()
-                )
-            )
-            for d in deps
-        )
-        if _supports_mai_realtime(account) and not has_deployed_mai_streaming:
-            buckets["speechStreaming"].append(_option(
-                "speechStreaming", "maiRealtime", 12 + priv_penalty,
-                display=f"MAI-Transcribe-2-Streaming（{tag}）",
-                detail=f"{account['kind']} · MAI Realtime WebSocket · 免部署",
-                endpoint=_ai_foundry_endpoint(account), model="mai-transcribe-2-streaming",
-                model_name="mai-transcribe-2-streaming",
-                account=account, group="MAI 流式转写（免部署）",
-                private_only=private_only,
-                tags=["免部署"] + (["仅内网"] if private_only else []),
-            ))
+        # MAI-Transcribe-2-Streaming on Azure AI Foundry `/mai/v1/realtime` requires an actual
+        # deployment; synthesizing a deployment-free entry from properties.endpoints alone causes
+        # DeploymentNotFound on audio commit. Only emit maiRealtime from real deployments below.
         if _supports_speech(account):
             speech_prio = (28 if account["kind"].lower() == "speechservices" else 30) + priv_penalty
             buckets["speechStreaming"].append(_option(

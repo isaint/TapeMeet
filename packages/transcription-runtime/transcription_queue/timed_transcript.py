@@ -384,6 +384,61 @@ def srt_from_segments(segments: Sequence[Mapping[str, Any]]) -> str:
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
+def _vtt_timestamp(milliseconds: int) -> str:
+    """WebVTT timestamps use a decimal point before milliseconds."""
+    value = max(0, milliseconds)
+    hours, rem = divmod(value, 3_600_000)
+    minutes, rem = divmod(rem, 60_000)
+    seconds, millis = divmod(rem, 1000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}"
+
+
+def _escape_vtt(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("-->", "--&gt;")
+    )
+
+
+def _vtt_cue_text(segment: Mapping[str, Any]) -> str:
+    raw = segment.get("text")
+    if not isinstance(raw, str):
+        return ""
+    lines = [_escape_vtt(line.strip()) for line in raw.replace("\r", "\n").split("\n") if line.strip()]
+    if not lines:
+        return ""
+    label = _srt_speaker_label(segment.get("speaker_tag"))
+    if label:
+        lines[0] = f"<v {_escape_vtt(label)}>{lines[0]}"
+    return "\n".join(lines)
+
+
+def vtt_from_segments(segments: Sequence[Mapping[str, Any]]) -> str:
+    """Render authoritative timed transcript segments as WebVTT text.
+
+    Mirrors ``srt_from_segments`` validation rules (skip missing, negative, zero,
+    or inverted spans) while emitting standards-compliant ``WEBVTT`` headers,
+    decimal millisecond timestamps, and ``<v Speaker N>`` voice spans.
+    """
+    blocks: list[str] = []
+    for segment in segments:
+        if not isinstance(segment, Mapping):
+            continue
+        start = _srt_milliseconds(segment.get("start_ms"))
+        end = _srt_milliseconds(segment.get("end_ms"))
+        if start is None or end is None or start < 0 or end <= start:
+            continue
+        text = _vtt_cue_text(segment)
+        if not text:
+            continue
+        blocks.append(f"{_vtt_timestamp(start)} --> {_vtt_timestamp(end)}\n{text}")
+    if not blocks:
+        return "WEBVTT\n"
+    return "WEBVTT\n\n" + "\n\n".join(blocks) + "\n"
+
+
 def segments_json(segments: list[dict[str, Any]]) -> str:
     """The sidecar's on-disk form: a JSON array, newline-terminated."""
     return json.dumps(segments, ensure_ascii=False, indent=2) + "\n"

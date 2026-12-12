@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "brand": "TapeMeet",
   "description": "Single source of truth for TapeMeet v3 visual tokens shared by macOS (SwiftUI), Windows (.NET WinForms), and Android (Jetpack Compose Material 3).",
   "colors": {

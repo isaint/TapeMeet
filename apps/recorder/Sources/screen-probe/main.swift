@@ -68,7 +68,7 @@ let mock: ScreenReader.Look = { _, t, _ in
 var raw: ScreenReader.Look?
 if model == "mock" { raw = mock }
 else if model != "none" { raw = ScreenReader.look(model: model, translation: tr) }
-let look: ScreenReader.Look? = raw.map { f in { s, t, j in
+let look: ScreenReader.Look? = raw.map { f in { @Sendable s, t, j in
     let t0 = Date()
     do { let r = try await f(s, t, j); let img = ScreenReader.image(j)
     print(String(format: "  [look %.1fs, %d KB, %dx%d]", Date().timeIntervalSince(t0), j.count / 1024, img?.width ?? 0, img?.height ?? 0)); return r }

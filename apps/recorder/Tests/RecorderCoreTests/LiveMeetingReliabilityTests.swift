@@ -64,12 +64,12 @@ final class LiveMeetingReliabilityTests: XCTestCase {
             deploymentsByAccount: [:]
         )
 
-        // 公网原生 MAI-Transcribe-2-Streaming 应排第一，其次公网 Speech Universal v2，所有 privateOnly 排在后面
-        XCTAssertGreaterThanOrEqual(catalog.speechStreaming.count, 4)
+        // 未部署 MAI-Transcribe-2-Streaming 的资源不得伪造免部署 maiRealtime（实测会触发 DeploymentNotFound），
+        // 应稳定回落到公网 Azure Speech Universal v2，且所有 privateOnly 排在公网资源之后。
+        XCTAssertFalse(catalog.speechStreaming.contains { $0.wireFormat == .maiRealtime }, "无真实部署时不应合成免部署 MAI Realtime")
+        XCTAssertGreaterThanOrEqual(catalog.speechStreaming.count, 2)
         XCTAssertEqual(catalog.speechStreaming.first?.accountName, "demo-pub")
-        XCTAssertEqual(catalog.speechStreaming.first?.wireFormat, .maiRealtime)
-        XCTAssertEqual(catalog.speechStreaming.first?.model, "mai-transcribe-2-streaming")
-        XCTAssertEqual(catalog.speechStreaming.first?.toBinding().realtimeHost, "demo-pub.services.ai.azure.com")
+        XCTAssertEqual(catalog.speechStreaming.first?.wireFormat, .speechUniversalV2)
 
         let firstPrivateIdx = catalog.speechStreaming.firstIndex { $0.privateOnly } ?? -1
         let lastPublicIdx = catalog.speechStreaming.lastIndex { !$0.privateOnly } ?? -1
@@ -347,6 +347,47 @@ final class LiveMeetingReliabilityTests: XCTestCase {
         )
     }
 
+    // MARK: 4. Realtime Protocol Hardening & Cross-Platform Subtitle Exports
+
+    func testRealtimeNegotiatedRateAndFatalFailoverCodes() {
+        let ev16k: [String: Any] = ["type": "session.created", "session": ["audio": ["input": ["format": ["type": "audio/pcm", "rate": 16000]]]]]
+        let ev24k: [String: Any] = ["type": "session.created", "session": ["audio": ["input": ["format": ["type": "audio/pcm", "rate": 24000]]]]]
+        let evWeird: [String: Any] = ["type": "session.created", "session": ["audio": ["input": ["format": ["type": "audio/pcm", "rate": 8000]]]]]
+        XCTAssertEqual(RealtimeLane.negotiatedRate(from: ev16k, fallback: 24000), 16000)
+        XCTAssertEqual(RealtimeLane.negotiatedRate(from: ev24k, fallback: 16000), 24000)
+        XCTAssertEqual(RealtimeLane.negotiatedRate(from: evWeird, fallback: 24000), 24000)
+        XCTAssertEqual(RealtimeLane.negotiatedRate(from: [:], fallback: 24000), 24000)
+
+        XCTAssertTrue(RealtimeLane.isFatalTranscriptionError(code: "DeploymentNotFound"))
+        XCTAssertTrue(RealtimeLane.isFatalTranscriptionError(code: "InvalidDeployment"))
+        XCTAssertTrue(RealtimeLane.isFatalTranscriptionError(code: "model_not_found"))
+        XCTAssertTrue(RealtimeLane.isFatalTranscriptionError(code: "authentication_error"))
+        XCTAssertTrue(RealtimeLane.isFatalTranscriptionError(code: "unauthorized"))
+        XCTAssertFalse(RealtimeLane.isFatalTranscriptionError(code: "rate_limit_exceeded"))
+        XCTAssertFalse(RealtimeLane.isFatalTranscriptionError(code: ""))
+    }
+
+    func testMeetingSummarySubtitleExportsSrtAndVtt() {
+        let post = [
+            PostTranscript.Segment(at: 1.5, me: true, who: "我", text: "今天先对齐 Q2 路线图"),
+            PostTranscript.Segment(at: 5.0, me: false, who: "Speaker 1", text: "A & B <测试> --> 已确认"),
+        ]
+        let srt = MeetingSummary.srt(post: post, live: [], me: "我")
+        XCTAssertTrue(srt.hasPrefix("1\n00:00:01,500 --> 00:00:03,"))
+        XCTAssertTrue(srt.contains("我: 今天先对齐 Q2 路线图"))
+        XCTAssertTrue(srt.contains("2\n00:00:05,000 --> "))
+        XCTAssertTrue(srt.contains("Speaker 1: A & B <测试> --> 已确认"))
+
+        let vtt = MeetingSummary.vtt(post: post, live: [], me: "我")
+        XCTAssertTrue(vtt.hasPrefix("WEBVTT\n\n"))
+        XCTAssertTrue(vtt.contains("00:00:01.500 --> 00:00:03."))
+        XCTAssertTrue(vtt.contains("<v 我>今天先对齐 Q2 路线图"))
+        XCTAssertTrue(vtt.contains("<v Speaker 1>A &amp; B &lt;测试&gt; --&gt; 已确认"))
+
+        XCTAssertEqual(MeetingSummary.srt(post: nil, live: []), "")
+        XCTAssertEqual(MeetingSummary.vtt(post: nil, live: []), "WEBVTT\n")
+    }
+
     /// 真实订阅 MAI & 音频流式/快转部署逐一实测（仅 AIME_LIVE_AZ_SMOKE=1 执行；只打印模型类别/协议/状态码，不打印任何账号或资源名）。
     func testLiveDeployedMAIAndAudioModelsSmoke() async throws {
         guard ProcessInfo.processInfo.environment["AIME_LIVE_AZ_SMOKE"] == "1" else {
@@ -369,7 +410,6 @@ final class LiveMeetingReliabilityTests: XCTestCase {
             }
         }
         addFirst(.speechStreaming) { $0.wireFormat == .maiRealtime && $0.tags.contains("已部署") }
-        addFirst(.speechStreaming) { $0.wireFormat == .maiRealtime && $0.tags.contains("免部署") }
         addFirst(.speechStreaming) { $0.wireFormat == .openaiRealtime && $0.model.lowercased().contains("whisper") }
         addFirst(.speechStreaming) { $0.wireFormat == .openaiRealtime && $0.model.lowercased().contains("live-transcribe") }
         addFirst(.speechStreaming) { $0.wireFormat == .speechUniversalV2 }

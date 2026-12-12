@@ -115,6 +115,31 @@ final class CompanionModel: ObservableObject {
 
     static func who(_ me: Bool, _ speaker: String?) -> String { me && speaker == nil ? "我" : (speaker ?? "对方") }
 
+    /// 将当前面板里的定稿字幕转回 `[Caption]`（供一键复制 Markdown 与导出 `.srt` / `.vtt` 字幕）。
+    func liveCaptions() -> [Caption] {
+        live.map {
+            Caption(source: $0.source, text: $0.text, isFinal: true, seconds: $0.at,
+                    speaker: $0.me ? nil : $0.who, voice: $0.voice)
+        }
+    }
+
+    /// 一键生成可直接粘贴到 Notion / Obsidian / 飞书 / GitHub 的会议纪要 Markdown。
+    func exportMarkdown() -> String {
+        let captions = liveCaptions()
+        let body = MeetingSummary.recapBody(state: state, mentions: mentions)
+        guard !body.isEmpty || !captions.isEmpty else { return "" }
+        return MeetingSummary.markdown(
+            title: title.isEmpty ? "会议纪要" : title,
+            app: "TapeMeet",
+            started: startedAt ?? Date(),
+            stem: title.isEmpty ? "meeting" : title,
+            body: body,
+            post: nil,
+            live: captions,
+            overview: false
+        )
+    }
+
     /// 2.30：某句的译文到了。
     func setTranslation(_ tr: String, line id: Int) {
         guard let i = live.lastIndex(where: { $0.id == id }) else { return }
@@ -1422,6 +1447,7 @@ private struct RecapView: View {
     /// 章节多时，前面的只露时间 + 标题（钉钉「隐藏章节详情」/ Teams「Expand all」）。
     @State private var expandAll = false
     @State private var expanded: Set<String> = []
+    @State private var copiedMD = false
     var scroll = true
     var body: some View {
         if scroll { ScrollView { content }.animation(.easeOut(duration: 0.25), value: m.state) } else { content }
@@ -1469,6 +1495,20 @@ private struct RecapView: View {
                 }
             }
             Spacer()
+            if !m.live.isEmpty || m.state.lines > 0 || !m.state.chapters.isEmpty {
+                Button {
+                    let md = m.exportMarkdown()
+                    guard !md.isEmpty else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(md, forType: .string)
+                    copiedMD = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedMD = false }
+                } label: {
+                    Label(copiedMD ? "已复制" : "复制 Markdown", systemImage: copiedMD ? "checkmark" : "doc.on.doc")
+                }
+                .controlSize(.small)
+                .help("复制完整会议纪要 Markdown（可直接粘贴到 Obsidian / Notion / 飞书）")
+            }
             // 2.46：一图流 / 更新挪到助手顶上的常用按钮条
         }
     }

@@ -291,10 +291,11 @@ struct OverviewView: View {
     }
 }
 
-/// 一图流窗口：可滚动看，存 PNG / 复制图片。
+/// 一图流窗口：可滚动看，存 PNG / 复制图片 / 复制 Markdown / 导出字幕。
 struct OverviewWindowView: View {
     @ObservedObject var m: CompanionModel
     @State private var copied = false
+    @State private var copiedMD = false
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
@@ -302,6 +303,15 @@ struct OverviewWindowView: View {
                 Text(m.title).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 if m.updating { ProgressView().controlSize(.small) }
+                Button(copiedMD ? "已复制 Markdown" : "复制 Markdown") { copyMarkdown() }
+                    .disabled(m.state.chapters.isEmpty && m.live.isEmpty)
+                Menu("导出字幕…") {
+                    Button("导出 SRT 字幕 (.srt)") { exportSubtitles(ext: "srt") }
+                    Button("导出 WebVTT 字幕 (.vtt)") { exportSubtitles(ext: "vtt") }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(m.live.isEmpty)
                 Button(copied ? "已复制" : "复制图片") { copy() }.disabled(m.state.chapters.isEmpty)
                 Button("存为图片…") { save() }.disabled(m.state.chapters.isEmpty)
             }
@@ -328,6 +338,26 @@ struct OverviewWindowView: View {
         NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects([img])
         copied = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+    }
+    private func copyMarkdown() {
+        let md = m.exportMarkdown()
+        guard !md.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(md, forType: .string)
+        copiedMD = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedMD = false }
+    }
+    private func exportSubtitles(ext: String) {
+        let captions = m.liveCaptions()
+        let content = ext == "vtt"
+            ? MeetingSummary.vtt(post: nil, live: captions)
+            : MeetingSummary.srt(post: nil, live: captions)
+        guard !content.isEmpty else { return }
+        let p = NSSavePanel()
+        p.nameFieldStringValue = (m.title.isEmpty ? "会议" : m.title) + ".\(ext)"
+        if p.runModal() == .OK, let u = p.url {
+            try? content.write(to: u, atomically: true, encoding: .utf8)
+        }
     }
     private func save() {
         guard let d = data() else { return }

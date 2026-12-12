@@ -1114,36 +1114,9 @@ public enum AzureResourceDiscovery {
                 translatorCandidates.append((ep, prio))
             }
 
-            // 1a) 资源原生 MAI-Transcribe-2-Streaming（AI Foundry 含 Azure MAI Realtime API v1.0，Entra ID 免部署直连）
-            // 若该资源下已显式部署 MAI-Transcribe-*-Streaming，则以真实部署为准，避免同资源出现两条重复选项。
-            let accountDeps = deploymentsByAccount[acc.id] ?? []
-            let hasDeployedMAIStreaming = accountDeps.contains { dep in
-                guard dep.isReady, !dep.skuName.lowercased().contains("batch") else { return false }
-                let low = "\(dep.modelName) \(dep.name)".lowercased()
-                return isMAIStreaming(low) || (dep.capFlag("realtimeTranscription") == true && low.contains("mai"))
-            }
-            if acc.supportsMAIRealtime && !hasDeployedMAIStreaming {
-                let privateNote = acc.isPrivateOnly ? " · 仅内网" : ""
-                let tags = ["免部署", "低延迟", "中间临时字幕"] + privateTags
-                speech.append(DiscoveredOption(
-                    bucket: .speechStreaming,
-                    displayName: "MAI-Transcribe-2-Streaming（\(regionTag)\(privateNote)）",
-                    detail: ([acc.kind, "MAI Realtime WebSocket", "免部署 · 低延迟"] + privateTags).joined(separator: " · "),
-                    endpoint: ep,
-                    model: "mai-transcribe-2-streaming",
-                    modelName: "mai-transcribe-2-streaming",
-                    wireFormat: .maiRealtime,
-                    accountName: acc.name,
-                    accountKind: acc.kind,
-                    location: acc.location,
-                    priority: 12 + privatePenalty,
-                    group: "MAI 流式转写（免部署）",
-                    skuName: acc.skuName,
-                    tags: tags,
-                    supportsDiarization: false,
-                    privateOnly: acc.isPrivateOnly
-                ))
-            }
+            // 1a) MAI-Transcribe-2-Streaming 在 Azure AI Foundry `/mai/v1/realtime` 上必须依赖真实模型部署；
+            // 仅凭 `properties.endpoints` 出现 "Azure MAI Realtime API v1.0" 合成「免部署」选项会在音频 commit 时触发 DeploymentNotFound。
+            // 因此仅在下方部署遍历中为已部署的 MAI-*-Streaming 生成 `.maiRealtime`；未部署时由下方 Speech Universal v2 稳定兜底。
 
             // 1b) 资源原生 Speech Universal v2（严格依据 endpoints 能力）
             if acc.supportsSpeechUniversalV2 {

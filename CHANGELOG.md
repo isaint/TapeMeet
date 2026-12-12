@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.2] - 2026-12-12
+
+### Realtime & Local Speech Reliability, Cross-Platform Subtitle Exports & Clean Builds
+
+- **macOS Realtime & On-Device Speech Reliability (`apps/recorder`)**:
+  - `AzureResourceDiscovery` (macOS + Windows Python): stop synthesizing deployment-free `MAI-Transcribe-2-Streaming` entries from ARM `properties.endpoints` alone (live audio commit probing proved Azure AI Foundry `/mai/v1/realtime` requires a real deployment and otherwise returns `DeploymentNotFound`), cleanly falling back to native `Azure Speech Universal v2`.
+  - `RealtimeCaptioner`: gracefully flush trailing audio and commit (`input_audio_buffer.append` + `commit` + 1.5s drain with 2.5s watchdog) on stop instead of immediately cancelling the loop and dropping the last utterance.
+  - `RealtimeCaptioner`: negotiate PCM16 input sample rate (`16000` / `24000`) dynamically from `session.created` and trigger immediate failover on fatal deployment/auth codes (`DeploymentNotFound`, `InvalidDeployment`, `model_not_found`, `invalid_model`, `authentication_error`, `unauthorized`, `forbidden`).
+  - `LiveCaptioner` (macOS 26 `SpeechAnalyzer`): auto-prepare missing locale assets with `en-US` fallback, surface explicit `CaptionError.connect` instead of silently starting with zero lanes, and drain trailing final results briefly before cancelling tasks on stop.
+  - Eliminate Swift 6 `@Sendable` compiler warnings in `ab-probe` and `screen-probe`.
+- **Cross-Platform Subtitle Export (`.srt` / `.vtt`) & One-Click Markdown Copy**:
+  - **macOS**: add `MeetingSummary.srt()`, `MeetingSummary.vtt()` (standards-compliant WebVTT with `<v Speaker>` voice spans and HTML entity escaping), `MeetingSummary.recapBody()`, one-click **Copy Markdown** in both the Recap panel and Overview window, and **Export Subtitles (.srt / .vtt)** in the Overview window.
+  - **Windows / Python (`packages/transcription-runtime`)**: add `vtt_from_segments()` alongside `srt_from_segments()` with full HTML/arrow escaping and invalid-span filtering.
+  - **Android (`apps/android`)**: add `MarkdownSummaryFormatter.renderSrt()` and `MarkdownSummaryFormatter.renderVtt()` with unit tests matching desktop conventions.
+
+---
+
 ## [3.0.1] - 2026-12-11
 
 ### MAI, Screen-Share, Live Captions & Cross-Platform Parity Fixes

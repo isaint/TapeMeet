@@ -118,4 +118,74 @@ object MarkdownSummaryFormatter {
             }
         }
     }
+
+    /**
+     * Renders timed transcript segments as SubRip (`.srt`), matching macOS / Windows conventions.
+     */
+    fun renderSrt(segments: List<TranscriptSegment>): String {
+        val clean = segments.filter { it.text.isNotBlank() }
+        if (clean.isEmpty()) return ""
+        val blocks = mutableListOf<String>()
+        for (i in clean.indices) {
+            val seg = clean[i]
+            val startMs = (seg.offsetSeconds.coerceAtLeast(0.0) * 1000.0).toLong()
+            val endMs = resolveEndMs(clean, i, startMs)
+            val body = cleanCueLines(seg.text).let { text ->
+                if (seg.speaker.isNotBlank()) "${seg.speaker.trim()}: $text" else text
+            }
+            blocks += "${blocks.size + 1}\n${formatSubtitleTime(startMs, ',')} --> ${formatSubtitleTime(endMs, ',')}\n$body"
+        }
+        return blocks.joinToString("\n\n") + "\n"
+    }
+
+    /**
+     * Renders timed transcript segments as WebVTT (`.vtt`) with `<v Speaker>` voice tags.
+     */
+    fun renderVtt(segments: List<TranscriptSegment>): String {
+        val clean = segments.filter { it.text.isNotBlank() }
+        if (clean.isEmpty()) return "WEBVTT\n"
+        val blocks = mutableListOf<String>()
+        for (i in clean.indices) {
+            val seg = clean[i]
+            val startMs = (seg.offsetSeconds.coerceAtLeast(0.0) * 1000.0).toLong()
+            val endMs = resolveEndMs(clean, i, startMs)
+            val safeText = escapeVtt(cleanCueLines(seg.text))
+            val body = if (seg.speaker.isNotBlank()) "<v ${escapeVtt(seg.speaker.trim())}>${safeText}" else safeText
+            blocks += "${formatSubtitleTime(startMs, '.')} --> ${formatSubtitleTime(endMs, '.')}\n$body"
+        }
+        return "WEBVTT\n\n" + blocks.joinToString("\n\n") + "\n"
+    }
+
+    private fun resolveEndMs(segments: List<TranscriptSegment>, index: Int, startMs: Long): Long {
+        val seg = segments[index]
+        val estMs = (seg.text.length * 160L).coerceIn(1500L, 8000L)
+        var endMs = startMs + estMs
+        if (index + 1 < segments.size) {
+            val nextMs = (segments[index + 1].offsetSeconds.coerceAtLeast(0.0) * 1000.0).toLong()
+            if (nextMs > startMs + 250L) endMs = minOf(endMs, nextMs)
+        }
+        return if (endMs > startMs) endMs else startMs + 1500L
+    }
+
+    private fun cleanCueLines(raw: String): String =
+        raw.replace("\r\n", "\n").replace("\r", "\n")
+            .split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+
+    private fun escapeVtt(text: String): String =
+        text.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("-->", "--&gt;")
+
+    private fun formatSubtitleTime(millis: Long, sep: Char): String {
+        val v = millis.coerceAtLeast(0L)
+        val h = v / 3_600_000L
+        val m = (v % 3_600_000L) / 60_000L
+        val s = (v % 60_000L) / 1000L
+        val ms = v % 1000L
+        return String.format(Locale.US, "%02d:%02d:%02d%c%03d", h, m, s, sep, ms)
+    }
 }

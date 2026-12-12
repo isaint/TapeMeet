@@ -2161,8 +2161,8 @@ private struct AboutTab: View {
     @State private var resetDone = false
 
     private var versionText: String {
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.0.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "30000"
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.0.2"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "30002"
         return "v\(ver) (Build \(build))"
     }
 
@@ -2330,7 +2330,7 @@ struct SettingsView: View {
     var onRecordingsDirChanged: (URL) -> Void
 
     private var versionString: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.0.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.0.2"
     }
 
     var body: some View {

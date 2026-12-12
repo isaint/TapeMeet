@@ -244,8 +244,10 @@ class AzureDiscoveryTests(unittest.TestCase):
         mai_east = [o for o in cat["speechStreaming"] if o["accountName"] == "demo-east" and o["wireFormat"] == "maiRealtime"]
         self.assertEqual(len(mai_east), 1)
         self.assertEqual(mai_east[0]["model"], "MAI-Transcribe-2-Streaming")
+        # demo-sweden has no MAI-Transcribe-2-Streaming deployment, so it must NOT synthesize a broken maiRealtime entry
         mai_sweden = [o for o in cat["speechStreaming"] if o["accountName"] == "demo-sweden" and o["wireFormat"] == "maiRealtime"]
-        self.assertEqual(len(mai_sweden), 1)
+        self.assertEqual(len(mai_sweden), 0)
+        self.assertTrue(any(o["accountName"] == "demo-sweden" and o["wireFormat"] == "speechUniversalV2" for o in cat["speechStreaming"]))
         self.assertIn("MAI-Thinking-1", [o["model"] for o in cat["aiText"]])
         self.assertIn("gpt-4o-transcribe", [o["model"] for o in cat["fastTranscription"]])
 

@@ -22,6 +22,7 @@ final class Log: @unchecked Sendable {
 let log = Log()
 let base = Connection.normalize(WebIQ.defaultEndpoint)
 
+@Sendable
 func parse(_ data: Data) -> String {
     guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
     if let c = j["combinedPhrases"] as? [[String: Any]] {

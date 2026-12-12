@@ -16,8 +16,9 @@
 | ARM `audioTranscriptions=true` + `realtime=true` 双标志消歧 | ✅ 已落地 | ✅ Python 已落地 | ✅ `ModelClassifier.kt` 已落地 | 必做：先匹配音频转写，再过滤对话 Realtime |
 | Azure Speech 区域直连 WS + `aad#<resourceId>#<token>` | ✅ 已落地 | ✅ 区域 WS 已支持 | ⬜ 仅会后转写 | 必做：避免自定义域名 WS 404 |
 | 单能力桶独立实测 + 4 桶并发验证 + 详细错误诊断 | ✅ 已落地 | 🔶 仅整套「应用并测试」 | 🔶 仅网关发现 | 建议：给每个能力桶加独立「实测」按钮 |
-| 本机离线兜底（`$0` Local AI + 离线语音切换） | ✅ 已落地 | 🔶 Python 可配，C# 连接页待加 Local AI 选项卡 | ✅ Local AI 模式已落地 | 必做：OpenAI-only 订阅也应能选本机离线字幕 |
+| 本机离线兜底（`$0` Local AI + 离线语音切换） | ✅ 已落地（含 `SpeechAnalyzer` 语言包自动准备与 `en-US` 回退） | 🔶 Python 可配，C# 连接页待加 Local AI 选项卡 | ✅ Local AI 模式已落地 | 必做：OpenAI-only 订阅也应能选本机离线字幕 |
 | 屏幕共享识别（窗口打分 + 录屏权限拒绝对话引导） | ✅ 已落地 | ✅ `ScreenWatch.cs`（多进程共享窗优先打分 + DirectComposition 防黑屏回退 + 5s 首帧抓拍） | ⬜ 移动端聚焦线下录音 | — |
+| 通用字幕与纪要导出（`.srt` / `.vtt` WebVTT + 一键复制 Markdown） | ✅ 已落地（`MeetingSummary.srt/vtt` + 一图流/总结面板一键操作） | ✅ Python `srt_from_segments` + `vtt_from_segments` 已落地 | ✅ `MarkdownSummaryFormatter.renderSrt/renderVtt` 已落地 | 必做：统一保留 `<v Speaker>` 与 HTML 实体转义 |
 | 隐私门禁（零 PII / 零真实订阅名 / 密钥仅存系统凭据库） | ✅ CI 强制扫描 | ✅ CI 强制扫描 | ✅ CI 强制扫描 | 必做：新仓库第一天接入 `scan_public_source.py` |
 
 ---
@@ -37,10 +38,10 @@
 
 ### 坑 2：MAI 模型家族的 4 个协议与分类坑
 
-1. **`MAI-Transcribe-2-Streaming` 资源原生 vs 已部署重复 & 区域 404**
-   - **坑 A（区域 404）**：部分 `AIServices` 资源（例如 `polandcentral`）在 `properties.endpoints` 里暴露了 `"Azure MAI Realtime API v1.0"`，但该区域并不提供 Speech STT 服务，连上去直接 `404`。
-   - **修复**：资源原生免部署 MAI Realtime 必须**同时满足**存在 `"Azure MAI Realtime API v1.0"` endpoint **且**该资源支持 Speech STT（存在 `Speech Services Speech to Text*` endpoint）。
-   - **坑 B（采样率必须 24,000 Hz）**：MAI Realtime WebSocket（`wss://<subdomain>.services.ai.azure.com/mai/realtime?api-version=2025-10-01-preview&model=MAI-Transcribe-2-Streaming`）要求 **24 kHz PCM16 单声道**；送 16 kHz 会报错或识别乱码。
+1. **`MAI-Transcribe-2-Streaming` 必须依赖真实模型部署（严禁按端点合成「免部署」）**
+   - **坑 A（合成免部署触发 `DeploymentNotFound`）**：部分 `AIServices` 资源在 `properties.endpoints` 里暴露了 `"Azure MAI Realtime API v1.0"`（即使同时具备 Speech STT 端点），WebSocket 握手和 `session.update` 甚至也会返回 `session.updated`；但只要资源下**没有真实部署** `MAI-Transcribe-2-Streaming`，发送音频 + `input_audio_buffer.commit` 时会立即返回 `DeploymentNotFound`。
+   - **修复**：**绝不合成免部署 MAI Realtime 选项**；仅当 ARM `/deployments` 列表中真实存在 `MAI-*-Streaming`（或 `capabilities.realtimeTranscription=true` 的 MAI 部署）时才暴露 `.maiRealtime`（优先级 `8`）。未部署该模型的资源自动回落到真正免部署的 `Azure Speech Universal v2`（`101` 实测通过）与 `MAI-Transcribe-2.5` 增强快转（`200` 实测通过）。
+   - **坑 B（采样率协商与收尾丢句）**：MAI Realtime WebSocket（`wss://<subdomain>.services.ai.azure.com/mai/v1/realtime?intent=transcription`，最长 1 小时会话）支持 16 kHz / 24 kHz 单声道 PCM16。客户端必须在收到 `session.created` 后读取服务端协商采样率再发 `session.update`；停录时先关闭音频流、追加剩余 buffer、发送 `input_audio_buffer.commit` 并短暂等待（1.5s）刷出尾句，再取消后台任务（避免直接 `cancel()` 丢掉最后一句）。遇到 `DeploymentNotFound` / `InvalidDeployment` / `model_not_found` / `authentication_error` / `unauthorized` / `forbidden` 等不可恢复错误码时立即触发兜底切换。
    - **坑 C（已部署 vs 免部署重复）**：同一账号既有已部署的 `MAI-Transcribe-2-Streaming`（`capabilities.realtimeTranscription=true`，优先级 `8`），又可由资源原生免部署合成（优先级 `12`）。必须在同资源内去重，**保留已部署项**（支持配额与自定义部署别名）。
 
 2. **`MAI-Transcribe-2.5`（Fast Transcription Enhanced Mode）**

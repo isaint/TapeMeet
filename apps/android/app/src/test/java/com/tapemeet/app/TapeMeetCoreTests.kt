@@ -234,4 +234,25 @@ class TapeMeetCoreTests {
         assertEquals("json", client.openAIAudioResponseFormat("gpt-transcribe"))
         assertEquals("verbose_json", client.openAIAudioResponseFormat("whisper-1"))
     }
+
+    @Test
+    fun subtitleExportsRenderValidSrtAndVtt() {
+        val segs = listOf(
+            TranscriptSegment(speaker = "Speaker 1", text = "Hello & <team>", offsetSeconds = 1.5),
+            TranscriptSegment(speaker = "Speaker 2", text = "Next --> step", offsetSeconds = 4.0)
+        )
+        val srt = MarkdownSummaryFormatter.renderSrt(segs)
+        assertTrue(srt.startsWith("1\n00:00:01,500 --> "))
+        assertTrue(srt.contains("Speaker 1: Hello & <team>"))
+        assertTrue(srt.contains("2\n00:00:04,000 --> "))
+
+        val vtt = MarkdownSummaryFormatter.renderVtt(segs)
+        assertTrue(vtt.startsWith("WEBVTT\n\n"))
+        assertTrue(vtt.contains("00:00:01.500 --> "))
+        assertTrue(vtt.contains("<v Speaker 1>Hello &amp; &lt;team&gt;"))
+        assertTrue(vtt.contains("<v Speaker 2>Next --&gt; step"))
+
+        assertEquals("", MarkdownSummaryFormatter.renderSrt(emptyList()))
+        assertEquals("WEBVTT\n", MarkdownSummaryFormatter.renderVtt(emptyList()))
+    }
 }

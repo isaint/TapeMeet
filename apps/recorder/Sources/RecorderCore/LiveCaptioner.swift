@@ -95,10 +95,29 @@ public final class LiveCaptioner: @unchecked Sendable {
     }
 
     public func start() async throws {
+        var effectiveLocale = locale
+        var probe = SpeechTranscriber(locale: effectiveLocale, preset: .progressiveTranscription)
+        var fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [probe])
+        if fmt == nil {
+            // 语言包尚未就绪时先尝试按需准备一次；仍不可用且非英文则回退 en-US
+            _ = await Self.prepare(locale: effectiveLocale)
+            fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [probe])
+            if fmt == nil, effectiveLocale.identifier(.bcp47).lowercased() != "en-us" {
+                let fallback = Locale(identifier: "en-US")
+                let fbProbe = SpeechTranscriber(locale: fallback, preset: .progressiveTranscription)
+                if let fbFmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [fbProbe]) {
+                    effectiveLocale = fallback
+                    probe = fbProbe
+                    fmt = fbFmt
+                    logger.notice("local speech fallback locale -> en-US")
+                }
+            }
+        }
+        guard let resolvedFmt = fmt else {
+            throw CaptionError.connect("本机 Apple 离线语音语言包未就绪（\(effectiveLocale.identifier(.bcp47))）")
+        }
         for source in [Caption.Source.remote, .me] {
-            let probe = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
-            guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [probe]) else { continue }
-            let lane = Lane(source: source, locale: locale, format: fmt)
+            let lane = Lane(source: source, locale: effectiveLocale, format: resolvedFmt)
             let handler = handler
             let t0 = started
             lane.tasks.append(Task.detached(priority: .utility) {
@@ -141,6 +160,8 @@ public final class LiveCaptioner: @unchecked Sendable {
             lane.continuation.finish()
             try? await lane.analyzer.finalizeAndFinishThroughEndOfInput()
         }
+        // 给 results 消费者短暂窗口接收最后一句 isFinal 后再取消
+        try? await Task.sleep(nanoseconds: 300_000_000)
         for lane in lanes.values { for t in lane.tasks { t.cancel() } }
         lanes.removeAll()
     }

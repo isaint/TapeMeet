@@ -101,15 +101,44 @@ final class RealtimeLane: @unchecked Sendable {
     private let policy: CommitPolicy
     private var lastLevelAt = Date()
 
+    private var activeRate: Int
+    private var stopWatchdog: Task<Void, Never>?
+
     init(source: Caption.Source, settings: RealtimeSettings, started: Date,
          handler: @escaping @Sendable (Caption) -> Void, onGiveUp: @escaping @Sendable (Error) -> Void) {
         self.source = source
         s = settings
+        activeRate = settings.rate
         self.started = started
         self.handler = handler
         self.onGiveUp = onGiveUp
         policy = CommitPolicy(maxSeconds: settings.commitSeconds)
         (stream, input) = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .bufferingNewest(400))
+    }
+
+    /// 从服务端 `session.created` 事件协商 PCM16 采样率（仅接受 16000 / 24000，其他情况沿用本地配置）。
+    static func negotiatedRate(from sessionCreated: [String: Any], fallback: Int) -> Int {
+        if let session = sessionCreated["session"] as? [String: Any],
+           let audio = session["audio"] as? [String: Any],
+           let inp = audio["input"] as? [String: Any],
+           let fmt = inp["format"] as? [String: Any],
+           let rate = fmt["rate"] as? Int,
+           (rate == 16000 || rate == 24000) {
+            return rate
+        }
+        return fallback
+    }
+
+    /// 哪些转写失败错误码属于不可恢复的部署/鉴权错误，应立即切换兜底引擎而不是保持静默。
+    static func isFatalTranscriptionError(code: String) -> Bool {
+        let low = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return low == "deploymentnotfound"
+            || low == "invaliddeployment"
+            || low == "model_not_found"
+            || low == "invalid_model"
+            || low == "authentication_error"
+            || low == "unauthorized"
+            || low == "forbidden"
     }
 
     /// 2.31：成本统计用的引擎名（价格表 CostMeter.audioPerHour）
@@ -119,12 +148,23 @@ final class RealtimeLane: @unchecked Sendable {
 
     func feed(_ buf: LiveAudioBuffer) {
         guard buf.sampleRate > 0, !buf.samples.isEmpty else { return }
+        let targetRate = activeRate
         let mono = Recorder.downmix(buf.samples, channels: max(1, buf.channelCount))
-        input.yield(buf.sampleRate == s.rate ? mono : AudioMixer.resample(mono, from: buf.sampleRate, to: s.rate))
+        input.yield(buf.sampleRate == targetRate ? mono : AudioMixer.resample(mono, from: buf.sampleRate, to: targetRate))
     }
 
     func start() { task = Task.detached(priority: .utility) { [self] in await run() } }
-    func stop() { input.finish(); task?.cancel(); nextSession?.cancel() }
+    func stop() {
+        // 先关闭音频输入流，让 run() 有 1.5s 优雅提交并刷出最后一句；仅设置 2.5s 安全兜底取消。
+        input.finish()
+        nextSession?.cancel()
+        stopWatchdog?.cancel()
+        let t = task
+        stopWatchdog = Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            t?.cancel()
+        }
+    }
 
     private func connect() async throws -> URLSessionWebSocketTask {
         let token: String
@@ -156,17 +196,19 @@ final class RealtimeLane: @unchecked Sendable {
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
-    /// 建好一个可用的会话（连接 + session.update 确认）。
+    /// 建好一个可用的会话（连接 + session.created 采样率协商 + session.update 确认）。
     private func openSession() async throws -> URLSessionWebSocketTask {
         let ws = try await connect()
-        _ = try await recvJSON(ws)                              // session.created
+        let created = try await recvJSON(ws)                    // session.created
+        let rate = Self.negotiatedRate(from: created, fallback: s.rate)
+        activeRate = rate
         var tr: [String: Any] = ["model": s.model]
         if let l = s.language { tr["language"] = l }
         if let d = s.delay { tr["delay"] = d }
         if !s.phrases.isEmpty, s.path.hasPrefix("/openai/") { tr["prompt"] = "专有名词：" + s.phrases.prefix(60).joined(separator: "、") }
         try await sendJSON(ws, ["type": "session.update", "session": [
             "type": "transcription",
-            "audio": ["input": ["format": ["type": "audio/pcm", "rate": s.rate],
+            "audio": ["input": ["format": ["type": "audio/pcm", "rate": rate],
                                 "transcription": tr, "turn_detection": NSNull()]]]])
         for _ in 0..<20 {
             let ev = try await recvJSON(ws)
@@ -202,18 +244,24 @@ final class RealtimeLane: @unchecked Sendable {
             var pending: [Float] = []
             var sinceCommit = 0.0
             var silentFor = 0.0
-            let chunk = s.rate / 10                       // 100 ms
+            let chunk = activeRate / 10                   // 100 ms
             do {
                 while Date().timeIntervalSince(opened) < 55 * 60 {
                     if nextSession == nil, Date().timeIntervalSince(opened) > 54 * 60 {
                         nextSession = Task.detached { [self] in try? await openSession() }
                     }
                     guard let samples = await it.next() else {
+                        if !pending.isEmpty {
+                            try? await sendJSON(ws, ["type": "input_audio_buffer.append",
+                                                     "audio": AzureSpeechUSP.pcm16(pending).base64EncodedString()])
+                            pending.removeAll()
+                        }
                         try? await sendJSON(ws, ["type": "input_audio_buffer.commit"])
-                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
                         emitFinal(text.flushAll())
                         ws.cancel(with: .normalClosure, reason: nil)
                         receiver.cancel()
+                        stopWatchdog?.cancel()
                         return
                     }
                     pending += samples
@@ -284,10 +332,10 @@ final class RealtimeLane: @unchecked Sendable {
                 let errCode = errObj?["code"] as? String ?? ""
                 let errMsg = errObj?["message"] as? String ?? String(describing: ev["error"])
                 logger.error("\(self.source.rawValue, privacy: .public) transcription failed (\(errCode, privacy: .public)): \(errMsg, privacy: .public)")
-                if errCode == "DeploymentNotFound" {
-                    // Deployment doesn't exist on this resource — immediately fail over to Azure Speech / fallback instead of staying silent.
+                if Self.isFatalTranscriptionError(code: errCode) {
+                    // Deployment doesn't exist or auth failed on this resource — immediately fail over instead of staying silent.
                     ws.cancel(with: .normalClosure, reason: nil)
-                    onGiveUp(CaptionError.connect("未找到流式转写部署 \(self.s.model)（DeploymentNotFound）"))
+                    onGiveUp(CaptionError.connect("流式转写不可用（\(self.s.model) · \(errCode)）"))
                     return
                 }
             case "error":

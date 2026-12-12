@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/isaint/TapeMeet/actions/workflows/ci.yml"><img src="https://github.com/isaint/TapeMeet/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5B3DB8.svg" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-3.0.1-14B8A6.svg" alt="Version 3.0.1" />
+  <img src="https://img.shields.io/badge/version-3.0.2-14B8A6.svg" alt="Version 3.0.2" />
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Android-21124A.svg" alt="Platforms" />
 </p>
 
@@ -27,7 +27,7 @@
 
 - **100% 本地优先与数据主权**：双轨录音（`.flac` / `.m4a`）、共享屏幕截图、逐字稿与结构化 Markdown 会议纪要（`<录音名>_summary.md`）全部保存在你的本地目录（默认 `~/Documents/TapeMeet`）。零遥测、零厂商绑定。
 - **自带云模型，也支持 100% 本机离线运行（$0 成本）**：原生支持 **Microsoft Entra ID（Azure CLI / AAD，免 API Key）**、任意 **OpenAI 兼容 API 网关**，以及 **本机离线模型模式**（直连本机 Whisper / Qwen-ASR / SenseVoice 与 Ollama / LM Studio / mlx-lm，音频与纪要绝不出本机，详见 [`docs/LOCAL_MODELS.md`](docs/LOCAL_MODELS.md)）。
-- **三端统一标准**：macOS、Windows、Android 共用 TapeMeet v3 品牌色系与字体阶梯（[`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)）、共用 JSON Schema 契约（[`packages/contracts`](packages/contracts)）、共用 Azure 4 闸门 / 4 能力桶测试基线，并由根目录单一 `VERSION`（`3.0.1`）统一发版。
+- **三端统一标准**：macOS、Windows、Android 共用 TapeMeet v3 品牌色系与字体阶梯（[`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)）、共用 JSON Schema 契约（[`packages/contracts`](packages/contracts)）、共用 Azure 4 闸门 / 4 能力桶测试基线，并由根目录单一 `VERSION`（`3.0.2`）统一发版。
 
 ---
 
@@ -35,7 +35,7 @@
 
 | 能力维度 | macOS (`apps/recorder`) | Windows (`apps/windows`) | Android (`apps/android`) |
 |---|---|---|---|
-| **当前阶段** | 正式版 (`3.0.1`) | 正式版 (`3.0.1`) | Phase 1 MVP (`3.0.1`) |
+| **当前阶段** | 正式版 (`3.0.2`) | 正式版 (`3.0.2`) | Phase 1 MVP (`3.0.2`) |
 | **技术栈** | Swift 6 / SwiftUI / ScreenCaptureKit / WebRTC AEC3 | .NET 9 WinForms / WASAPI / 内嵌 Python 3.12 + LGPL FFmpeg | Kotlin 2.0 / Jetpack Compose / Material 3 (`minSdk 29 / targetSdk 35`) |
 | **音频采集** | 系统音 + 麦克风双轨录制 + 自动会议检测 | WASAPI 环回 + 麦克风双轨录制 + 自动检测 | 前台服务麦克风录制（16 kHz AAC）+ 外部音频导入 / 分享接收 |
 | **实时字幕与双语翻译** | Azure Speech Universal v2、MAI Streaming、OpenAI Realtime、本机兜底 + 大模型精译 + 字幕设计栏 | Azure Speech Universal v2 + 悬浮双语字幕 | Phase 2（Azure Speech WS + CameraX 拍白板/PPT 识图） |
@@ -51,7 +51,7 @@
 
 ```text
 .
-├── VERSION                              # 三端唯一版本号源（3.0.1）
+├── VERSION                              # 三端唯一版本号源（3.0.2）
 ├── apps/
 │   ├── recorder/                        # macOS 菜单栏原生应用（Swift / SwiftUI）
 │   ├── windows/                         # Windows 原生应用与安装包脚本（.NET 9 + Inno Setup）
@@ -72,19 +72,19 @@
 
 ### 1. macOS（Apple Silicon / macOS 14.2+）
 
-从 [GitHub Releases](https://github.com/isaint/TapeMeet/releases) 下载 `TapeMeet-3.0.1-macOS-arm64.dmg`，或源码构建：
+从 [GitHub Releases](https://github.com/isaint/TapeMeet/releases) 下载 `TapeMeet-3.0.2-macOS-arm64.dmg`，或源码构建：
 
 ```bash
 cd apps/recorder
 swift test
-./package.sh              # 自动同步根 VERSION，产出 dist/TapeMeet-3.0.1.dmg + .sha256
+./package.sh              # 自动同步根 VERSION，产出 dist/TapeMeet-3.0.2.dmg + .sha256
 ```
 
 ### 2. Windows（Windows 10/11 x64）
 
 从 [GitHub Releases](https://github.com/isaint/TapeMeet/releases) 下载：
-- **标准安装包（推荐）**：`TapeMeet-Setup-3.0.1-x64.exe`（默认当前用户安装，无需管理员权限；支持从旧版 AIMeet / AIMeetings 无缝覆盖升级并保留录音与凭据）。
-- **便携版**：`TapeMeet-3.0.1-x64-Portable.zip`（解压即运行 `TapeMeet\app\TapeMeet.exe`）。
+- **标准安装包（推荐）**：`TapeMeet-Setup-3.0.2-x64.exe`（默认当前用户安装，无需管理员权限；支持从旧版 AIMeet / AIMeetings 无缝覆盖升级并保留录音与凭据）。
+- **便携版**：`TapeMeet-3.0.2-x64-Portable.zip`（解压即运行 `TapeMeet\app\TapeMeet.exe`）。
 
 源码构建说明见 [BUILD-WINDOWS.md](BUILD-WINDOWS.md)：
 ```powershell
@@ -93,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build_installer.ps
 
 ### 3. Android（Android 10+ / API 29–35）
 
-从 [GitHub Releases](https://github.com/isaint/TapeMeet/releases) 下载 `TapeMeet-3.0.1-android-preview.apk`，或本地用 JDK 17 + Android SDK 35 构建：
+从 [GitHub Releases](https://github.com/isaint/TapeMeet/releases) 下载 `TapeMeet-3.0.2-android-preview.apk`，或本地用 JDK 17 + Android SDK 35 构建：
 
 ```bash
 cd apps/android

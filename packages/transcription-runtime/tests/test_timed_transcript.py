@@ -446,6 +446,42 @@ class SRTExportTests(unittest.TestCase):
         )
 
 
+class VTTExportTests(unittest.TestCase):
+    def test_vtt_format_uses_dot_timestamps_voice_spans_and_escapes_html(self):
+        from transcription_queue.timed_transcript import vtt_from_segments
+
+        segments = _segments({
+            "phrases": [
+                {"speaker": 7, "offsetMilliseconds": 3_661_234,
+                 "durationMilliseconds": 1500, "text": "第一行 & <tag>\n\n第二行 --> ok"},
+                {"speaker": 8, "offsetMilliseconds": 3_663_000,
+                 "durationMilliseconds": 250, "text": "好的。"},
+            ],
+        })
+
+        self.assertEqual(
+            vtt_from_segments(segments),
+            "WEBVTT\n\n"
+            "01:01:01.234 --> 01:01:02.734\n"
+            "<v Speaker 1>第一行 &amp; &lt;tag&gt;\n第二行 --&gt; ok\n\n"
+            "01:01:03.000 --> 01:01:03.250\n"
+            "<v Speaker 2>好的。\n",
+        )
+
+    def test_vtt_skips_invalid_spans_and_handles_empty(self):
+        from transcription_queue.timed_transcript import vtt_from_segments
+
+        self.assertEqual(vtt_from_segments([]), "WEBVTT\n")
+        self.assertEqual(
+            vtt_from_segments([
+                {"start_ms": -10, "end_ms": 500, "text": "neg"},
+                {"start_ms": 1000, "end_ms": 1000, "text": "zero"},
+                {"start_ms": 2000, "end_ms": 2500, "text": "valid"},
+            ]),
+            "WEBVTT\n\n00:00:02.000 --> 00:00:02.500\nvalid\n",
+        )
+
+
 class SidecarSerialisationTests(unittest.TestCase):
     def test_sidecar_is_a_json_array_of_contract_objects(self):
         from transcription_queue.timed_transcript import segments_json

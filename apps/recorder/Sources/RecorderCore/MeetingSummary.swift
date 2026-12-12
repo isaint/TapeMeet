@@ -62,6 +62,123 @@ public enum MeetingSummary {
         return segs.isEmpty ? nil : segs
     }
 
+    /// 将会中 `MeetingState` 整理成 Markdown 正文（供面板 / 一图流「一键复制 Markdown」复用）。
+    public static func recapBody(state: MeetingState, mentions: [Mention] = []) -> String {
+        var out: [String] = []
+        if !state.topic.isEmpty { out += ["## 当前议题", "", state.topic, ""] }
+        if !state.decided.isEmpty {
+            out += ["## 已定", ""]
+            out += state.decided.map { "- \($0)" }
+            out.append("")
+        }
+        if !state.open.isEmpty {
+            out += ["## 未定", ""]
+            out += state.open.map { "- \($0)" }
+            out.append("")
+        }
+        if !state.todos.isEmpty {
+            out += ["## 待办", ""]
+            for t in state.todos {
+                let owner = t.who.isEmpty ? "" : "（\(t.who)）"
+                let due = t.due.isEmpty ? "" : "，截止：\(t.due)"
+                out.append("- [ ] \(t.what)\(owner)\(due)")
+            }
+            out.append("")
+        }
+        if !state.chapters.isEmpty {
+            out += ["## 章节", ""]
+            for ch in state.chapters {
+                out.append("### \(ch.at.isEmpty ? "" : "`\(ch.at)` ")\(ch.title)")
+                if !ch.summary.isEmpty { out.append(ch.summary) }
+                out.append("")
+            }
+        } else if !state.points.isEmpty {
+            out += ["## 要点", ""]
+            out += state.points.map { "- \($0.at.isEmpty ? "" : "`\($0.at)` ")\($0.text)" }
+            out.append("")
+        }
+        if let review = state.review {
+            out += review.markdown(heading: "## ")
+        }
+        let shown = mentions.filter(\.shown)
+        if !shown.isEmpty {
+            out += ["## 问我的", ""]
+            for m in shown {
+                out.append("- \(m.answered ? "✅" : "❓") \(m.who) `\(clock(m.at))` \(m.verb)：\(m.ask)")
+            }
+            out.append("")
+        }
+        return out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 导出标准 SubRip (`.srt`) 字幕，对齐 Windows / Python `srt_from_segments` 的 `Speaker: text` 规范。
+    public static func srt(post: [PostTranscript.Segment]?, live: [Caption], me: String = "我") -> String {
+        let cues = timedCues(post: post, live: live, me: me)
+        guard !cues.isEmpty else { return "" }
+        return cues.enumerated().map { idx, cue in
+            let body = cue.who.isEmpty ? cue.text : "\(cue.who): \(cue.text)"
+            return "\(idx + 1)\n\(subtitleTimestamp(cue.start, sep: ",")) --> \(subtitleTimestamp(cue.end, sep: ","))\n\(body)"
+        }.joined(separator: "\n\n") + "\n"
+    }
+
+    /// 导出标准 WebVTT (`.vtt`) 字幕（带 `<v Speaker>` 说话人标签，兼容浏览器 / Notion / 剪映 / Premiere）。
+    public static func vtt(post: [PostTranscript.Segment]?, live: [Caption], me: String = "我") -> String {
+        let cues = timedCues(post: post, live: live, me: me)
+        guard !cues.isEmpty else { return "WEBVTT\n" }
+        let blocks = cues.map { cue -> String in
+            let safeText = escapeVTT(cue.text)
+            let body = cue.who.isEmpty ? safeText : "<v \(escapeVTT(cue.who))>\(safeText)"
+            return "\(subtitleTimestamp(cue.start, sep: ".")) --> \(subtitleTimestamp(cue.end, sep: "."))\n\(body)"
+        }
+        return "WEBVTT\n\n" + blocks.joined(separator: "\n\n") + "\n"
+    }
+
+    private struct TimedCue { let start: Double; let end: Double; let who: String; let text: String }
+
+    private static func timedCues(post: [PostTranscript.Segment]?, live: [Caption], me: String) -> [TimedCue] {
+        let lines = (post.map(captions) ?? live).filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !lines.isEmpty else { return [] }
+        var out: [TimedCue] = []
+        out.reserveCapacity(lines.count)
+        for i in lines.indices {
+            let c = lines[i]
+            let start = max(0, c.seconds)
+            let nextStart = i + 1 < lines.count ? max(start, lines[i + 1].seconds) : nil
+            let est = min(8.0, max(1.5, Double(c.text.count) * 0.16))
+            var end = start + est
+            if let ns = nextStart, ns > start + 0.25 {
+                end = min(end, ns)
+            }
+            if end <= start { end = start + 1.5 }
+            let who = c.isMe ? me : (c.speaker ?? c.source.rawValue)
+            let clean = c.text.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .split(separator: "\n", omittingEmptySubsequences: true)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            guard !clean.isEmpty else { continue }
+            out.append(TimedCue(start: start, end: end, who: who, text: clean))
+        }
+        return out
+    }
+
+    static func subtitleTimestamp(_ seconds: Double, sep: String) -> String {
+        let ms = max(0, Int((seconds * 1000).rounded()))
+        let h = ms / 3_600_000
+        let m = (ms % 3_600_000) / 60_000
+        let s = (ms % 60_000) / 1000
+        let frac = ms % 1000
+        return String(format: "%02d:%02d:%02d%@%03d", h, m, s, sep, frac)
+    }
+
+    private static func escapeVTT(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "-->", with: "--&gt;")
+    }
+
     static func clock(_ s: Double) -> String {
         let t = Int(s)
         return String(format: "%02d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60)
