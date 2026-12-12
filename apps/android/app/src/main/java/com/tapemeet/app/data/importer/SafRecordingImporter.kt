@@ -34,9 +34,9 @@ object RecorderFilenameParser {
     )
 
     val VENDOR_PRESETS: List<VendorPreset> = listOf(
-        VendorPreset("vivo / iQOO", "Recordings 或 vivo/Recorder", "Recordings/Record/Call"),
-        VendorPreset("小米 / Redmi", "MIUI/sound_recorder", "MIUI/sound_recorder/call_rec", "HyperOS 私有目录请用系统分享导入"),
-        VendorPreset("OPPO / 一加", "Recordings", "Recordings/Call 或 Record/Call"),
+        VendorPreset("vivo / iQOO（含微信/飞书应用通话）", "Recordings 或 vivo/Recorder", "Recordings/Record/Call 与 .../App", "OriginOS 支持「应用通话录音」，可直录微信/飞书双端语音！绑定该目录即可自动提取转写"),
+        VendorPreset("小米 / Redmi", "MIUI/sound_recorder", "MIUI/sound_recorder/call_rec 与 app_rec", "HyperOS 私有目录请用系统分享导入"),
+        VendorPreset("OPPO / 一加", "Recordings", "Recordings/Call 或 Record/Call", "ColorOS 通话与第三方语音录音目录"),
         VendorPreset("三星 Samsung", "Recordings", "Recordings/Call"),
         VendorPreset("华为 / 荣耀", "Sounds", "Sounds/CallRecord", "HarmonyOS 5+ 请通过录音机分享导入"),
         VendorPreset("原生 Android / Pixel", "Recordings", "—"),

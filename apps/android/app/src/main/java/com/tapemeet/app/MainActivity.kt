@@ -131,6 +131,14 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
         if (uri != null) viewModel.addWatchedFolder(uri)
     }
 
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == android.app.Activity.RESULT_OK && res.data != null) {
+            val t = pendingRecordTitle
+            pendingRecordTitle = ""
+            viewModel.startRecording(t, res.resultCode, res.data)
+        }
+    }
+
     val calendarPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -150,6 +158,28 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
                 viewModel.startRecording(t)
             }
         }
+    }
+
+    fun requestSystemAudioRecord(customTitle: String = "") {
+        val mpm = context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+        val needed = buildList {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (needed.isNotEmpty()) {
+            pendingQuickNoteStart = false
+            pendingRecordTitle = customTitle
+            permissionLauncher.launch(needed.toTypedArray())
+            return
+        }
+        pendingRecordTitle = customTitle
+        mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
     }
 
     fun requestRecordAndStart(customTitle: String = "") {
@@ -292,6 +322,7 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
                     hasConnection = connection.hasSavedKey || connection.config.mode == com.tapemeet.app.data.model.ConnectionMode.LOCAL_AI,
                     onSearchChange = { viewModel.updateSearch(it) },
                     onImportClick = { audioPicker.launch(arrayOf("audio/*")) },
+                    onSystemAudioRecordClick = { requestSystemAudioRecord() },
                     onOpenConnection = { currentTab = 3 },
                     onOpenMeeting = { stem ->
                         openStem = stem

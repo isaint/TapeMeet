@@ -63,6 +63,50 @@ public sealed class RecordingCoordinatorTests
     [Fact] public async Task Automatic_recording_warns_when_app_audio_is_silent() { using var f = Fixture.Create(); f.Detector.RaiseStarted(Meeting()); await Eventually(() => f.Sessions.Count == 1); f.Sessions[0].RaiseSilence(new SilenceState(false, true, false)); Assert.True(f.Coordinator.SilenceWarningActive); }
     [Fact] public async Task Toggle_starts_and_stops() { using var f = Fixture.Create(); await f.Coordinator.ToggleManualAsync(); Assert.Equal(RecordingCoordinatorState.Recording, f.Coordinator.State); f.Clock.Advance(20); await f.Coordinator.ToggleManualAsync(); Assert.Equal(RecordingCoordinatorState.Idle, f.Coordinator.State); }
     [Fact] public async Task Poll_sets_meeting_detected() { using var f = Fixture.Create(); f.Detector.CurrentMeeting = Meeting(); await f.Coordinator.PollOnceAsync(); Assert.Equal(RecordingCoordinatorState.MeetingDetected, f.Coordinator.State); }
+
+    [Fact]
+    public async Task Adaptive_poll_interval_scales_on_battery_and_lock_screen()
+    {
+        using var d = TestDir.Create();
+        var paths = new AppPaths(d.Path);
+        var settings = AppSettings.Defaults(paths);
+        var det = new FakeDetector();
+        var onBattery = false;
+        var locked = false;
+        await using var coord = new RecordingCoordinator(
+            paths, settings, det, new FakeClock(),
+            o => new FakeSession(o, []),
+            pollInterval: TimeSpan.FromSeconds(3),
+            isOnBattery: () => onBattery,
+            isSessionLocked: () => locked);
+
+        Assert.Equal(TimeSpan.FromSeconds(3), coord.EffectivePollInterval());
+        onBattery = true;
+        Assert.Equal(TimeSpan.FromSeconds(8), coord.EffectivePollInterval());
+        locked = true;
+        Assert.Equal(TimeSpan.FromSeconds(15), coord.EffectivePollInterval());
+
+        // While actively recording, always restore responsive base interval
+        await coord.StartManualAsync();
+        Assert.Equal(TimeSpan.FromSeconds(3), coord.EffectivePollInterval());
+        await coord.FlushForSystemSuspendAsync();
+        Assert.Equal(RecordingCoordinatorState.Idle, coord.State);
+    }
+
+    [Fact]
+    public void Active_session_breadcrumb_round_trips_and_deletes_cleanly()
+    {
+        using var d = TestDir.Create();
+        var stem = "20261212_153000";
+        var started = new DateTimeOffset(2026, 12, 12, 15, 30, 0, TimeSpan.FromHours(8));
+        ActiveSessionBreadcrumb.Write(d.Path, new ActiveSessionBreadcrumb(stem, "飞书语音沟通", "Feishu", started));
+        var read = ActiveSessionBreadcrumb.TryRead(d.Path, stem);
+        Assert.NotNull(read);
+        Assert.Equal("飞书语音沟通", read!.Title);
+        Assert.Equal("Feishu", read.AppName);
+        ActiveSessionBreadcrumb.Delete(d.Path, stem);
+        Assert.Null(ActiveSessionBreadcrumb.TryRead(d.Path, stem));
+    }
 }
 
 public sealed class QueueControlClientTests

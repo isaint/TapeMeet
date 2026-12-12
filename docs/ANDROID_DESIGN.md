@@ -211,6 +211,18 @@ Android 端直接产出与桌面端同构的文件集合，做到「手机录、
    - 录音页除了「一键标重点（3 秒防误触去抖）」，还提供**「随手记一笔」**输入框，用户的只言片语带时间戳融入会后 AI 纪要。
    - 会议详情页顶部内置吸顶音频播放器（播放/暂停、进度条拖动、`1.0x / 1.25x / 1.5x / 2.0x` 倍速），点击逐字稿任意一句即可跳转回听原声。
 4. **原子会话落盘与崩溃自动恢复（S1 `MeetingLog` + `RecordingRecovery` 手机化改造）**：
-   - 开录、切换模板、每次打重点标记时，原子写入 `_active_session.json`；若录音中途被系统低内存强杀或意外崩溃，下次打开 App 自动检测并抢救完整音频与已打标记，不丢会议。
+   - 开录、切换模板、每次打重点标记时，原子写入 `_active_session.json`；若录音中途被系统低内存强杀或意外崩溃，下次打开 App 自动检测并抢救完整音频（含双轨 WAV 原地 O(1) 修头）与已打标记，不丢会议。
+
+### 7.6 手机端系统音频与微信 / 飞书语音捕获的三层真实方案
+针对「抓系统声音（网课 / 线上会议 / 微信 / 飞书语音）」的需求，明确区分 Android OS 安全边界并给出完整闭环：
+1. **第一层：Android 10–15 官方 `AudioPlaybackCapture` 双轨内录（已落地 `DualSourceAudioRecorder`）**
+   - 首页顶部「内录+麦」按钮触发系统 `MediaProjection` 单次授权 → 严格遵循 Android 14+ 顺序（先启动 `microphone|mediaProjection` 前台服务，再调用 `getMediaProjection()`）→ 并行采集麦克风原声与系统音频（`USAGE_MEDIA` / `USAGE_GAME` / `USAGE_UNKNOWN`）实时软限幅混音并每 10 秒 `fsync` 落盘 WAV。
+   - 若用户从快捷开关撤销令牌，自动无缝降级为麦克风继续录，绝不崩盘；若检测到「麦克风有声但系统音轨持续数字静音」，实时弹出温和提示卡片说明原因与对策。
+2. **第二层：微信 / 飞书 / 蜂窝双向通话的最佳落地路径——厂商「应用通话录音」+ SAF 自动提取（已落地 `SafRecordingImporter`）**
+   - **OS 硬限制（必须坦诚）**：Android 10+ 内核级禁止非系统应用通过 `AudioPlaybackCapture` 捕获 `USAGE_VOICE_COMMUNICATION`（电话、微信/飞书听筒语音），且应用可通过 `allowAudioPlaybackCapture="false"` 拒绝内录——任何无 Root 第三方 App 都无法绕过。
+   - **真机零门槛解法**：vivo OriginOS（`Recordings/Record/App` + `Call`）、小米（`MIUI/sound_recorder/app_rec` + `call_rec`）、OPPO ColorOS（`Recordings/Call`）等主流国产系统自带**系统级「应用通话录音」**（拥有特权签名，能无损双端录制微信/飞书/Teams 语音）。在 TapeMeet「同步」页用 SAF 绑定该目录后，`FolderImportWorker` 自动去重提取、匹配日程标题并云端转写总结。
+3. **第三层：通用手机免提兜底**
+   - 在不支持系统应用通话录音的机型上（如 Pixel / 国际版三星），通话切免提时使用 `VOICE_RECOGNITION` 原声录制 + 云端说话人分离，同样可产出清晰双人纪要。
+
 
 

@@ -124,7 +124,11 @@ fun RecordingScreen(
                             .background(if (state.isPaused) TapeAmber else Color(0xFFEF4444)),
                     )
                     Text(
-                        text = if (state.isPaused) "录音已暂停" else "正在录音 · 后台保活中",
+                        text = when {
+                            state.isPaused -> "录音已暂停"
+                            state.systemAudioEnabled -> "双轨录音（系统音 + 麦克风）· 后台保活"
+                            else -> "正在录音（麦克风原声）· 后台保活中"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
                     )
@@ -167,6 +171,24 @@ fun RecordingScreen(
                 style = MaterialTheme.typography.displaySmall,
                 color = Color.White,
             )
+
+            if (state.systemAudioBlockedHint && !state.isPaused) {
+                Spacer(Modifier.height(8.dp))
+                Surface(shape = RoundedCornerShape(12.dp), color = Color(0x33F59E0B)) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = TapeAmber, modifier = Modifier.size(18.dp))
+                        Text(
+                            "系统音轨暂无声音：Android 系统会屏蔽微信/飞书 VoIP 听筒通道；可开免提收音，或在「同步」页绑定手机「应用通话录音」目录自动提取。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFDE68A),
+                        )
+                    }
+                }
+            }
 
             if (state.silenceSeconds >= 20 && !state.isPaused) {
                 Spacer(Modifier.height(10.dp))

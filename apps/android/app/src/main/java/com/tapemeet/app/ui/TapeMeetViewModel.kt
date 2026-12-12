@@ -187,18 +187,27 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
         _searchQuery.value = query
     }
 
-    fun startRecording(customTitle: String = "") {
+    fun startRecording(
+        customTitle: String = "",
+        projectionResultCode: Int = android.app.Activity.RESULT_CANCELED,
+        projectionData: Intent? = null,
+    ) {
         val ctx = getApplication<Application>()
         val stem = repo.newStem()
         val label = customTitle.ifBlank {
-            "现场会议 " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date())
+            if (projectionData != null) "系统音+麦克风 " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date())
+            else "现场会议 " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date())
         }
-        val outFile = repo.audioFile(stem)
+        val outFile = repo.audioFile(stem, if (projectionData != null) "$stem.wav" else "$stem.m4a")
         val intent = Intent(ctx, RecordingForegroundService::class.java).apply {
             action = RecordingForegroundService.ACTION_START
             putExtra(RecordingForegroundService.EXTRA_STEM, stem)
             putExtra(RecordingForegroundService.EXTRA_TITLE, label)
             putExtra(RecordingForegroundService.EXTRA_OUTPUT_PATH, outFile.absolutePath)
+            if (projectionData != null) {
+                putExtra(RecordingForegroundService.EXTRA_PROJECTION_RESULT_CODE, projectionResultCode)
+                putExtra(RecordingForegroundService.EXTRA_PROJECTION_DATA, projectionData)
+            }
         }
         ctx.startForegroundService(intent)
     }

@@ -79,6 +79,11 @@ object RecordingCrashRecovery {
             return@withContext null
         }
 
+        // Repair unclosed WAV header in-place (O(1), zero heap load) for dual-source captures
+        if (audio.name.endsWith(".wav", ignoreCase = true)) {
+            DualSourceAudioRecorder.repairWavHeaderIfNeeded(audio)
+        }
+
         // Wait until the file is no longer actively modified (symmetric 5s guard against clock skew)
         val age = kotlin.math.abs(nowMs - audio.lastModified())
         if (age < 5_000L && RecordingSessionBus.state.value.isRecording) {

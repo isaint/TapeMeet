@@ -15,6 +15,7 @@ import com.tapemeet.app.data.quicknote.QuickNoteEndpointer
 import com.tapemeet.app.data.quicknote.QuickNoteTidyParser
 import com.tapemeet.app.data.schedule.ScheduleAnalytics
 import com.tapemeet.app.data.sync.OneDriveGraphClient
+import com.tapemeet.app.recording.DualSourceAudioRecorder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -170,5 +171,28 @@ class WorkspaceCapabilitiesTests {
 
         val unmatched = ScheduleAnalytics.matchRecordingToEvent(base + 2 * h + 600_000L, 45 * 60_000L, listOf(ev1, ev2))
         assertNull(unmatched)
+    }
+
+    @Test
+    fun dual_source_mixer_soft_clips_and_wav_header_repairs_in_place() {
+        assertEquals(32767, DualSourceAudioRecorder.mixSample(25000, 20000))
+        assertEquals(-32768, DualSourceAudioRecorder.mixSample(-25000, -20000))
+        assertEquals(500, DualSourceAudioRecorder.mixSample(300, 200))
+
+        val tmp = File.createTempFile("tapemeet-wav-repair", ".wav")
+        try {
+            // Simulate a crashed WAV: 44-byte header with dataSize=0 + 3201 bytes (with 1 torn trailing byte)
+            val payload = ByteArray(3201) { 0x12 }
+            tmp.outputStream().use { out ->
+                out.write(DualSourceAudioRecorder.buildWavHeader(0L))
+                out.write(payload)
+            }
+            assertTrue(DualSourceAudioRecorder.repairWavHeaderIfNeeded(tmp))
+            assertEquals(44L + 3200L, tmp.length())
+            // Second pass is a no-op because header already matches actual data size
+            assertFalse(DualSourceAudioRecorder.repairWavHeaderIfNeeded(tmp))
+        } finally {
+            tmp.delete()
+        }
     }
 }

@@ -38,6 +38,8 @@ public sealed class RecordingCoordinator : IAsyncDisposable
     private readonly Func<RecordingSessionOptions, IRecordingSession> _sessionFactory;
     private readonly IAppLogger _logger;
     private readonly TimeSpan _pollInterval;
+    private readonly Func<bool> _isOnBattery;
+    private readonly Func<bool> _isSessionLocked;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private CancellationTokenSource? _pollCts;
     private Task? _pollTask;
@@ -58,8 +60,10 @@ public sealed class RecordingCoordinator : IAsyncDisposable
         IClock? clock = null,
         Func<RecordingSessionOptions, IRecordingSession>? sessionFactory = null,
         IAppLogger? logger = null,
-        TimeSpan? pollInterval = null)
-        : this(paths, settings, new MeetingDetectorAdapter(new MeetingDetector(windows, microphone, new MeetingDetectorOptions { Patterns = settings.SelectedPatterns() })), clock, sessionFactory, logger, pollInterval)
+        TimeSpan? pollInterval = null,
+        Func<bool>? isOnBattery = null,
+        Func<bool>? isSessionLocked = null)
+        : this(paths, settings, new MeetingDetectorAdapter(new MeetingDetector(windows, microphone, new MeetingDetectorOptions { Patterns = settings.SelectedPatterns() })), clock, sessionFactory, logger, pollInterval, isOnBattery, isSessionLocked)
     {
     }
 
@@ -70,7 +74,9 @@ public sealed class RecordingCoordinator : IAsyncDisposable
         IClock? clock = null,
         Func<RecordingSessionOptions, IRecordingSession>? sessionFactory = null,
         IAppLogger? logger = null,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        Func<bool>? isOnBattery = null,
+        Func<bool>? isSessionLocked = null)
     {
         _paths = paths;
         _settings = settings;
@@ -79,11 +85,35 @@ public sealed class RecordingCoordinator : IAsyncDisposable
         _sessionFactory = sessionFactory ?? (options => new RecordingSession(options));
         _logger = logger ?? new NullLogger();
         _pollInterval = pollInterval ?? WatchdogPolicy.PollInterval;
+        _isOnBattery = isOnBattery ?? DefaultIsOnBattery;
+        _isSessionLocked = isSessionLocked ?? (() => false);
         _watchdog = new RecordingWatchdog(
             silenceAutoStop: TimeSpan.FromSeconds(settings.SilenceAutoStopSeconds),
             maxRecording: TimeSpan.FromSeconds(settings.MaxRecordingSeconds));
         _detector.MeetingStarted += OnMeetingStarted;
         _detector.MeetingEnded += OnMeetingEnded;
+    }
+
+    /// <summary>
+    /// Adaptive battery-aware polling interval so idle background detection does not prevent
+    /// laptop Modern Standby / CPU C-states:
+    /// - Recording or meeting detected: base interval (3 s) for responsive stop/watchdog
+    /// - Screen locked &amp; idle: 15 s
+    /// - Running on laptop battery &amp; idle: 8 s (saves ~62% idle wakeups)
+    /// - Plugged in &amp; idle: base interval (3 s)
+    /// </summary>
+    public TimeSpan EffectivePollInterval()
+    {
+        if (State != RecordingCoordinatorState.Idle) return _pollInterval;
+        if (_isSessionLocked()) return TimeSpan.FromMilliseconds(Math.Max(_pollInterval.TotalMilliseconds, 15_000));
+        if (_isOnBattery()) return TimeSpan.FromMilliseconds(Math.Max(_pollInterval.TotalMilliseconds, 8_000));
+        return _pollInterval;
+    }
+
+    private static bool DefaultIsOnBattery()
+    {
+        try { return System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline; }
+        catch (Exception) { return false; }
     }
 
     public RecordingCoordinatorState State { get; private set; }
@@ -178,13 +208,23 @@ public sealed class RecordingCoordinator : IAsyncDisposable
         else await StartManualAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Flush and cleanly finalize an active recording before Windows enters Sleep / Suspend / Shutdown
+    /// so audio is never truncated or left corrupted on lid close.
+    /// </summary>
+    public async Task FlushForSystemSuspendAsync(CancellationToken cancellationToken = default)
+    {
+        if (State != RecordingCoordinatorState.Recording) return;
+        _logger.Info("System suspending or shutting down: finalizing active recording safely.");
+        await StopRecordingAsync(manualStop: false, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task PollLoopAsync(CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(_pollInterval);
         while (!cancellationToken.IsCancellationRequested)
         {
             await PollOnceAsync().ConfigureAwait(false);
-            try { if (!await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false)) break; }
+            try { await Task.Delay(EffectivePollInterval(), cancellationToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
         }
     }
@@ -236,6 +276,9 @@ public sealed class RecordingCoordinator : IAsyncDisposable
             _session.LevelUpdated += OnAudioLevel;
             if (_settings.LiveCaptions || _settings.LiveBoardEnabled) _session.FrameCaptured += OnSessionFrame;
             await _session.StartAsync(cancellationToken).ConfigureAwait(false);
+            ActiveSessionBreadcrumb.Write(
+                _settings.RecordingsDirectory,
+                new ActiveSessionBreadcrumb(options.Stem!, meeting.Title, meeting.AppName, _startedAt));
             _logger.Info("Recording started.");
             SetState(RecordingCoordinatorState.Recording);
             RecordingStarted?.Invoke(this, meeting);
@@ -275,6 +318,8 @@ public sealed class RecordingCoordinator : IAsyncDisposable
             finally
             {
                 await session.DisposeAsync().ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(CurrentStem))
+                    ActiveSessionBreadcrumb.Delete(_settings.RecordingsDirectory, CurrentStem);
             }
             _recordingMeeting = null;
             SilenceWarningActive = false;
