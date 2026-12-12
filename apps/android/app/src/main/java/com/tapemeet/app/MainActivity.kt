@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.FloatingActionButton
@@ -48,7 +50,9 @@ import com.tapemeet.app.ui.UiEvent
 import com.tapemeet.app.ui.screens.ConnectionScreen
 import com.tapemeet.app.ui.screens.MeetingDetailScreen
 import com.tapemeet.app.ui.screens.MeetingsScreen
+import com.tapemeet.app.ui.screens.QuickNotesScreen
 import com.tapemeet.app.ui.screens.RecordingScreen
+import com.tapemeet.app.ui.screens.ScheduleScreen
 import com.tapemeet.app.ui.theme.TapeMeetTheme
 
 class MainActivity : ComponentActivity() {
@@ -89,6 +93,13 @@ class MainActivity : ComponentActivity() {
 private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
     val context = LocalContext.current
     val meetings by viewModel.meetings.collectAsStateWithLifecycle()
+    val quickNotes by viewModel.quickNotes.collectAsStateWithLifecycle()
+    val quickNoteRec by viewModel.quickNoteRecorder.collectAsStateWithLifecycle()
+    val scheduleEvents by viewModel.scheduleEvents.collectAsStateWithLifecycle()
+    val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+    val hasCalendarPerm by viewModel.hasCalendarPermission.collectAsStateWithLifecycle()
+    val autoImport by viewModel.autoImport.collectAsStateWithLifecycle()
+    val oneDrive by viewModel.oneDrive.collectAsStateWithLifecycle()
     val recording by viewModel.recording.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val connection by viewModel.connection.collectAsStateWithLifecycle()
@@ -96,6 +107,8 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
 
     var currentTab by remember { mutableIntStateOf(0) }
     var openStem by remember { mutableStateOf<String?>(null) }
+    var pendingRecordTitle by remember { mutableStateOf("") }
+    var pendingQuickNoteStart by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
@@ -114,15 +127,32 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
         if (uri != null) viewModel.importAudioUri(uri)
     }
 
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) viewModel.addWatchedFolder(uri)
+    }
+
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.refreshSchedule()
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         if (grants[Manifest.permission.RECORD_AUDIO] == true) {
-            viewModel.startRecording()
+            if (pendingQuickNoteStart) {
+                pendingQuickNoteStart = false
+                viewModel.toggleVoiceQuickNote()
+            } else {
+                val t = pendingRecordTitle
+                pendingRecordTitle = ""
+                viewModel.startRecording(t)
+            }
         }
     }
 
-    fun requestRecordAndStart() {
+    fun requestRecordAndStart(customTitle: String = "") {
         val needed = buildList {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 add(Manifest.permission.RECORD_AUDIO)
@@ -133,8 +163,21 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        if (needed.isEmpty()) viewModel.startRecording()
-        else permissionLauncher.launch(needed.toTypedArray())
+        if (needed.isEmpty()) viewModel.startRecording(customTitle)
+        else {
+            pendingQuickNoteStart = false
+            pendingRecordTitle = customTitle
+            permissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    fun requestQuickNoteRecord() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.toggleVoiceQuickNote()
+        } else {
+            pendingQuickNoteStart = true
+            permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+        }
     }
 
     // Active recording takes over full screen cleanly
@@ -188,28 +231,39 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
+            val navColors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedIconColor = MaterialTheme.colorScheme.primary,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+            )
             NavigationBar {
                 NavigationBarItem(
                     selected = currentTab == 0,
                     onClick = { currentTab = 0 },
                     icon = { Icon(Icons.AutoMirrored.Rounded.LibraryBooks, contentDescription = "会议") },
                     label = { Text("会议") },
-                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                    ),
+                    colors = navColors,
                 )
                 NavigationBarItem(
                     selected = currentTab == 1,
                     onClick = { currentTab = 1 },
-                    icon = { Icon(Icons.Rounded.Cloud, contentDescription = "连接") },
-                    label = { Text("连接") },
-                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                    ),
+                    icon = { Icon(Icons.Rounded.Bolt, contentDescription = "速记") },
+                    label = { Text("速记") },
+                    colors = navColors,
+                )
+                NavigationBarItem(
+                    selected = currentTab == 2,
+                    onClick = { currentTab = 2; viewModel.refreshSchedule() },
+                    icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = "日程") },
+                    label = { Text("日程") },
+                    colors = navColors,
+                )
+                NavigationBarItem(
+                    selected = currentTab == 3,
+                    onClick = { currentTab = 3 },
+                    icon = { Icon(Icons.Rounded.Cloud, contentDescription = "连接与同步") },
+                    label = { Text("同步") },
+                    colors = navColors,
                 )
             }
         },
@@ -222,31 +276,65 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(60.dp),
                 ) {
-                    Icon(Icons.Rounded.Mic, contentDescription = "开始录音", modifier = Modifier.size(28.dp))
+                    Icon(Icons.Rounded.Mic, contentDescription = "开始长录音", modifier = Modifier.size(28.dp))
                 }
             }
         },
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            if (currentTab == 0) {
-                MeetingsScreen(
+            when (currentTab) {
+                0 -> MeetingsScreen(
                     meetings = meetings,
                     searchQuery = searchQuery,
                     hasConnection = connection.hasSavedKey || connection.config.mode == com.tapemeet.app.data.model.ConnectionMode.LOCAL_AI,
                     onSearchChange = { viewModel.updateSearch(it) },
                     onImportClick = { audioPicker.launch(arrayOf("audio/*")) },
-                    onOpenConnection = { currentTab = 1 },
+                    onOpenConnection = { currentTab = 3 },
                     onOpenMeeting = { stem ->
                         openStem = stem
                         viewModel.loadMeetingDetail(stem)
                     },
                 )
-            } else {
-                ConnectionScreen(
+                1 -> QuickNotesScreen(
+                    notes = quickNotes,
+                    isRecordingQuickNote = quickNoteRec.isRecording,
+                    quickNoteSeconds = quickNoteRec.elapsedSeconds,
+                    onToggleVoiceQuickNote = { requestQuickNoteRecord() },
+                    onAddTextQuickNote = { viewModel.addTextQuickNote(it) },
+                    onToggleDone = { viewModel.toggleQuickNoteDone(it) },
+                    onDeleteNote = { viewModel.deleteQuickNote(it) },
+                )
+                2 -> ScheduleScreen(
+                    events = scheduleEvents,
+                    reminders = reminders,
+                    quickNoteTodos = quickNotes,
+                    hasCalendarPermission = hasCalendarPerm,
+                    onRequestCalendarPermission = { calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR) },
+                    onRefreshCalendar = { viewModel.refreshSchedule() },
+                    onRecordForEvent = { title -> requestRecordAndStart(title) },
+                    onAddReminder = { title, due -> viewModel.addReminder(title, due) },
+                    onToggleReminder = { viewModel.toggleReminder(it) },
+                    onDeleteReminder = { viewModel.deleteReminder(it) },
+                    onToggleQuickNoteTodo = { viewModel.toggleQuickNoteDone(it) },
+                )
+                else -> ConnectionScreen(
                     state = connection,
+                    autoImport = autoImport,
+                    oneDrive = oneDrive,
                     onDiscoverGateway = { ep, key, reqKey -> viewModel.discoverGateway(ep, key, reqKey) },
                     onSave = { cfg, key -> viewModel.saveConnection(cfg, key) },
                     onClearKey = { viewModel.clearSavedKey() },
+                    onPickWatchFolder = { folderPicker.launch(null) },
+                    onRemoveWatchFolder = { viewModel.removeWatchedFolder(it) },
+                    onUpdateAutoImport = { en, wifi, mins -> viewModel.updateAutoImportSettings(en, wifi, mins) },
+                    onScanFoldersNow = { viewModel.scanWatchedFoldersNow() },
+                    onStartOneDriveBind = { viewModel.startOneDriveBinding(it) },
+                    onOpenVerificationUrl = { url ->
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    },
+                    onDisconnectOneDrive = { viewModel.disconnectOneDrive() },
+                    onUpdateOneDriveRules = { viewModel.updateOneDriveRules(it) },
+                    onSyncOneDriveNow = { viewModel.syncOneDriveNow() },
                 )
             }
         }

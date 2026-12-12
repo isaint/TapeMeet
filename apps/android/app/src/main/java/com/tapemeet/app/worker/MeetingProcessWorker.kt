@@ -97,6 +97,10 @@ class MeetingProcessWorker(
                     highlightCount = highlights.size,
                 )
             )
+            val syncRules = creds.loadOneDriveRules()
+            if (syncRules.enabled && syncRules.autoSyncAfterProcess && creds.hasOneDriveToken()) {
+                OneDriveSyncWorker.runNow(applicationContext, wifiOnly = syncRules.wifiOnly)
+            }
             Result.success()
         } catch (ex: Exception) {
             val msg = ex.message ?: ex.javaClass.simpleName

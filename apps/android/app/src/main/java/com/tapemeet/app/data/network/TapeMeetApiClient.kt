@@ -357,6 +357,61 @@ class TapeMeetApiClient(
         }
     }
 
+    suspend fun tidyQuickNote(
+        config: ConnectionConfig,
+        apiKey: String,
+        transcript: String,
+        todayIso: String,
+        knownTags: List<String>,
+    ): com.tapemeet.app.data.quicknote.QuickNoteTidyParser.Tidied = withContext(Dispatchers.IO) {
+        val model = config.aiModel.trim()
+        val rawEndpoint = config.aiEndpoint.ifBlank { config.gatewayEndpoint }
+        val base = ModelClassifier.normalizeGatewayBase(rawEndpoint)
+        if (model.isEmpty() || base.isEmpty()) {
+            return@withContext com.tapemeet.app.data.quicknote.QuickNoteTidyParser.parse("", transcript)
+        }
+        val anthropic = ModelClassifier.isAnthropicModel(model)
+        val url = when {
+            rawEndpoint.contains("/chat/completions") || rawEndpoint.contains("/messages") -> rawEndpoint.trim()
+            anthropic -> "$base/v1/messages"
+            else -> "$base/v1/chat/completions"
+        }
+        val systemPrompt = com.tapemeet.app.data.quicknote.QuickNoteTidyParser.buildPrompt(todayIso, knownTags)
+        val payload = if (anthropic) {
+            buildJsonObject {
+                put("model", model)
+                put("max_tokens", 800)
+                put("system", systemPrompt)
+                put("messages", buildJsonArray {
+                    add(buildJsonObject { put("role", "user"); put("content", transcript.take(6_000)) })
+                })
+                if (ModelClassifier.supportsTemperature(model)) put("temperature", 0.2)
+            }
+        } else {
+            buildJsonObject {
+                put("model", model)
+                put("messages", buildJsonArray {
+                    add(buildJsonObject { put("role", "system"); put("content", systemPrompt) })
+                    add(buildJsonObject { put("role", "user"); put("content", transcript.take(6_000)) })
+                })
+                if (ModelClassifier.supportsTemperature(model)) put("temperature", 0.2)
+            }
+        }
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMedia))
+        if (apiKey.isNotBlank()) reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
+        if (anthropic) reqBuilder.header("anthropic-version", "2023-06-01")
+        http.newCall(reqBuilder.build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                return@withContext com.tapemeet.app.data.quicknote.QuickNoteTidyParser.parse("", transcript)
+            }
+            com.tapemeet.app.data.quicknote.QuickNoteTidyParser.parse(extractCompletionText(raw), transcript)
+        }
+    }
+
     internal fun extractCompletionText(rawJson: String): String {
         val root = json.parseToJsonElement(rawJson).jsonObject
         // Anthropic `/v1/messages`
