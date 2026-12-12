@@ -30,6 +30,8 @@ public sealed class MeetingDetectorOptions
     /// than the start threshold on purpose: apps briefly retitle their window during
     /// screen share and layout changes, and a spurious stop truncates a recording,
     /// which cannot be undone.
+    /// Note: With a 3s poll interval, 6 consecutive misses ≈ 18s debounce, preventing
+    /// premature stops during Teams/Feishu/Zoom window switches or transient freezes.
     /// </summary>
     public int StopConfirmations { get; init; } = 3;
 
@@ -43,8 +45,9 @@ public sealed class MeetingDetectorOptions
     /// Apps allowed to trigger on the microphone signal alone. Restricted by
     /// default, because "some app is using the mic" is otherwise far too broad —
     /// it would fire for voice assistants and dictation.
+    /// Includes WeChat &amp; Feishu/Lark voice calls whose floating call bar can carry weak titles.
     /// </summary>
-    public IReadOnlyList<string> MicrophoneFallbackApps { get; init; } = ["WeChat"];
+    public IReadOnlyList<string> MicrophoneFallbackApps { get; init; } = ["WeChat", "Feishu"];
 }
 
 /// <summary>

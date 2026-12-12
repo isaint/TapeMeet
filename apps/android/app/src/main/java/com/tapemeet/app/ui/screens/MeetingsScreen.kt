@@ -64,6 +64,7 @@ fun MeetingsScreen(
     hasConnection: Boolean,
     onSearchChange: (String) -> Unit,
     onImportClick: () -> Unit,
+    onSystemAudioRecordClick: () -> Unit,
     onOpenConnection: () -> Unit,
     onOpenMeeting: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -91,16 +92,36 @@ fun MeetingsScreen(
                     Text("TapeMeet", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
                     Text("本地优先 AI 会议助手", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    IconButton(onClick = onImportClick, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            Icons.Rounded.FileUpload,
-                            contentDescription = "导入外部音频",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        TextButton(
+                            onClick = onSystemAudioRecordClick,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = TapeTeal,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("内录+麦", style = MaterialTheme.typography.labelMedium, color = TapeTeal)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        IconButton(onClick = onImportClick, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Rounded.FileUpload,
+                                contentDescription = "导入外部音频",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }

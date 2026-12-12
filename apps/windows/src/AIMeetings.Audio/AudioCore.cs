@@ -499,6 +499,8 @@ public sealed class RecordingSession : IRecordingSession
     private WaveFileWriter? _micWriter;
     private DateTimeOffset? _firstApp;
     private DateTimeOffset? _firstMic;
+    private DateTimeOffset _lastFlushUtc = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastFsyncUtc = DateTimeOffset.MinValue;
     private string _stem = string.Empty;
     private bool _recording;
     private double _lastAppDbfs = double.NegativeInfinity;
@@ -521,8 +523,12 @@ public sealed class RecordingSession : IRecordingSession
         _stem = _options.Stem ?? RecordingFileSuffix.CreateStem(DateTimeOffset.Now);
         _app = _options.AppSource ?? CreateDefaultLoopback();
         _mic = _options.MicSource ?? CreateDefaultMic();
-        _appRaw = File.Create(Path.Combine(_options.OutputDirectory, $"{_stem}{RecordingFileSuffix.AppRaw}"));
+        _appRaw = new FileStream(
+            Path.Combine(_options.OutputDirectory, $"{_stem}{RecordingFileSuffix.AppRaw}"),
+            FileMode.Create, FileAccess.Write, FileShare.Read, bufferSize: 16384);
         _micWriter = new WaveFileWriter(Path.Combine(_options.OutputDirectory, RecordingFileSuffix.Build(_stem, RecordingRole.Mic, RecordingContainer.Wav)), _mic.WaveFormat);
+        _lastFlushUtc = DateTimeOffset.UtcNow;
+        _lastFsyncUtc = DateTimeOffset.UtcNow;
         _app.DataAvailable += OnAppData;
         _mic.DataAvailable += OnMicData;
         _recording = true;
@@ -599,6 +605,7 @@ public sealed class RecordingSession : IRecordingSession
             var bytes = new byte[resampled.Length * AudioConstants.BytesPerFloat];
             Buffer.BlockCopy(resampled, 0, bytes, 0, bytes.Length);
             _appRaw!.Write(bytes, 0, bytes.Length);
+            MaybeFlushDurable(e.Timestamp);
             PublishLevel(RecordingRole.App, resampled, e.Timestamp);
             PublishFrame(RecordingRole.App, resampled, e.Timestamp);
         }
@@ -610,6 +617,7 @@ public sealed class RecordingSession : IRecordingSession
         {
             _firstMic ??= e.Timestamp;
             _micWriter!.Write(e.Buffer, 0, e.BytesRecorded);
+            MaybeFlushDurable(e.Timestamp);
             var mono = AudioMath.BytesToMonoFloat(e.Buffer, e.BytesRecorded, _mic!.WaveFormat);
             PublishLevel(RecordingRole.Mic, mono, e.Timestamp);
             // The mic track is archived at its native rate and resampled once at the end,
@@ -618,6 +626,34 @@ public sealed class RecordingSession : IRecordingSession
             {
                 PublishFrame(RecordingRole.Mic, AudioMath.ResampleLinear(mono, _mic.WaveFormat.SampleRate, AudioConstants.TargetSampleRate), e.Timestamp);
             }
+        }
+    }
+
+    /// <summary>
+    /// Durable periodic flush (~1 s to OS page cache) + fsync (~10 s to disk) so sudden power loss,
+    /// BSOD, or process kill loses at most a few seconds of meeting audio (S1 06 §3.1 pattern).
+    /// </summary>
+    private void MaybeFlushDurable(DateTimeOffset now)
+    {
+        try
+        {
+            if ((now - _lastFsyncUtc).TotalSeconds >= 10.0)
+            {
+                _appRaw?.Flush(flushToDisk: true);
+                _micWriter?.Flush();
+                _lastFsyncUtc = now;
+                _lastFlushUtc = now;
+            }
+            else if ((now - _lastFlushUtc).TotalSeconds >= 1.0)
+            {
+                _appRaw?.Flush(flushToDisk: false);
+                _micWriter?.Flush();
+                _lastFlushUtc = now;
+            }
+        }
+        catch (IOException)
+        {
+            // Data remains in OS page cache; never abort a live recording on a transient fsync error.
         }
     }
 
@@ -813,6 +849,46 @@ public static class WavHeaderRepair
 
 public sealed record CrashRecoveryResult(string Stem, string MixPath, bool WavHeaderRepaired);
 
+/// <summary>
+/// Atomic live session breadcrumb (`&lt;stem&gt;_active.json`) written when recording starts and deleted
+/// on clean stop. If Windows crashes, reboots, or loses power mid-meeting, <see cref="CrashRecovery"/>
+/// restores the original meeting title, app name, and start timestamp instead of blank metadata.
+/// </summary>
+public sealed record ActiveSessionBreadcrumb(string Stem, string Title, string AppName, DateTimeOffset StartedAt)
+{
+    public const string Suffix = "_active.json";
+    public static string PathFor(string directory, string stem) => Path.Combine(directory, $"{stem}{Suffix}");
+
+    public static void Write(string directory, ActiveSessionBreadcrumb breadcrumb)
+    {
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var target = PathFor(directory, breadcrumb.Stem);
+            var tmp = target + ".tmp";
+            File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(breadcrumb), new UTF8Encoding(false));
+            File.Move(tmp, target, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    public static ActiveSessionBreadcrumb? TryRead(string directory, string stem)
+    {
+        try
+        {
+            var path = PathFor(directory, stem);
+            if (!File.Exists(path)) return null;
+            return System.Text.Json.JsonSerializer.Deserialize<ActiveSessionBreadcrumb>(File.ReadAllText(path, Encoding.UTF8));
+        }
+        catch (Exception) { return null; }
+    }
+
+    public static void Delete(string directory, string stem)
+    {
+        try { File.Delete(PathFor(directory, stem)); } catch (Exception) { }
+    }
+}
+
 public sealed class CrashRecovery
 {
     private readonly FlacArchiver _archiver;
@@ -822,14 +898,35 @@ public sealed class CrashRecovery
     {
         var names = Directory.Exists(directory) ? Directory.GetFileSystemEntries(directory).Select(Path.GetFileName).OfType<string>().ToArray() : [];
         var mixStems = names.Select(RecordingFileSuffix.Parse).Where(p => p?.Role == RecordingRole.Mix).Select(p => p!.Stem).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Recover both app-raw orphans AND mic-only WAV orphans (e.g. when loopback failed or app was killed early)
+        var rawStems = names.Select(RecordingFileSuffix.StripAppRaw).OfType<string>();
+        var micOnlyStems = names.Select(RecordingFileSuffix.Parse)
+            .Where(p => p is { Role: RecordingRole.Mic, Container: RecordingContainer.Wav })
+            .Select(p => p!.Stem);
+        var candidateStems = rawStems.Concat(micOnlyStems).Distinct(StringComparer.OrdinalIgnoreCase);
+
         var results = new List<CrashRecoveryResult>();
-        foreach (var stem in names.Select(RecordingFileSuffix.StripAppRaw).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var stem in candidateStems)
         {
             if (mixStems.Contains(stem)) continue;
             var micWav = Path.Combine(directory, RecordingFileSuffix.Build(stem, RecordingRole.Mic, RecordingContainer.Wav));
+            var appRaw = Path.Combine(directory, $"{stem}{RecordingFileSuffix.AppRaw}");
+            var hasMic = File.Exists(micWav) && new FileInfo(micWav).Length > 44;
+            var hasApp = File.Exists(appRaw) && new FileInfo(appRaw).Length > 0;
+            if (!hasMic && !hasApp)
+            {
+                ActiveSessionBreadcrumb.Delete(directory, stem);
+                continue;
+            }
             var repaired = File.Exists(micWav) && WavHeaderRepair.RepairIfNeeded(micWav);
+            var breadcrumb = ActiveSessionBreadcrumb.TryRead(directory, stem);
             var now = DateTimeOffset.UtcNow;
-            var result = await RecordingSession.BuildRecordingAsync(directory, stem, 0, new RecordingMetadata("", "", now, now), _archiver, cancellationToken).ConfigureAwait(false);
+            var meta = breadcrumb is not null
+                ? new RecordingMetadata($"{breadcrumb.Title}（崩溃恢复）", breadcrumb.AppName, breadcrumb.StartedAt, now)
+                : new RecordingMetadata("崩溃恢复录音", "", now, now);
+            var result = await RecordingSession.BuildRecordingAsync(directory, stem, 0, meta, _archiver, cancellationToken).ConfigureAwait(false);
+            ActiveSessionBreadcrumb.Delete(directory, stem);
             results.Add(new CrashRecoveryResult(stem, result.MixPath, repaired));
         }
         return results;

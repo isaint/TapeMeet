@@ -144,6 +144,28 @@ public sealed class MeetingBoardForm : Form
             Margin = BrandTheme.Pad(s, 8, 0, 0, 0)
         };
         export.Click += (_, _) => ExportPng();
+        var copyMd = new PillButton
+        {
+            Text = "复制 Markdown",
+            Variant = PillButtonVariant.Secondary,
+            CornerRadius = 9,
+            Size = BrandTheme.Sz(s, 128, 34),
+            Font = BrandTheme.Typography.Control(),
+            AccessibleName = "复制 Markdown 纪要",
+            Margin = BrandTheme.Pad(s, 8, 0, 0, 0)
+        };
+        copyMd.Click += async (_, _) => await CopyMarkdownAsync(copyMd);
+        var exportSub = new PillButton
+        {
+            Text = "导出字幕…",
+            Variant = PillButtonVariant.Secondary,
+            CornerRadius = 9,
+            Size = BrandTheme.Sz(s, 96, 34),
+            Font = BrandTheme.Typography.Control(),
+            AccessibleName = "导出 SRT 或 VTT 字幕",
+            Margin = BrandTheme.Pad(s, 8, 0, 0, 0)
+        };
+        exportSub.Click += (_, _) => ExportSubtitles();
         var refresh = new PillButton
         {
             Text = "刷新",
@@ -156,6 +178,8 @@ public sealed class MeetingBoardForm : Form
         };
         refresh.Click += (_, _) => RefreshNow();
         rightBtns.Controls.Add(export);
+        rightBtns.Controls.Add(copyMd);
+        rightBtns.Controls.Add(exportSub);
         rightBtns.Controls.Add(refresh);
         rightBtns.Controls.Add(_liveMarker);
 
@@ -270,6 +294,66 @@ public sealed class MeetingBoardForm : Form
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or JsonException)
         {
             MessageBox.Show(this, "暂时无法读取会议画板，请稍后再试。", "会议画板", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async Task CopyMarkdownAsync(PillButton button)
+    {
+        try
+        {
+            // Prefer the full sibling `<stem>_summary.md` when available, otherwise render from companion JSON.
+            var siblingMd = _companionPath.EndsWith("_companion.json", StringComparison.OrdinalIgnoreCase)
+                ? _companionPath[..^"_companion.json".Length] + "_summary.md"
+                : null;
+            var markdown = siblingMd is not null && File.Exists(siblingMd)
+                ? File.ReadAllText(siblingMd)
+                : _document.ToMarkdown();
+            Clipboard.SetText(markdown);
+            button.Text = "已复制 ✓";
+            button.Invalidate();
+            await Task.Delay(1600).ConfigureAwait(true);
+            if (!IsDisposed) { button.Text = "复制 Markdown"; button.Invalidate(); }
+        }
+        catch (Exception)
+        {
+            MessageBox.Show(this, "无法写入剪贴板，请稍后再试。", "会议画板", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void ExportSubtitles()
+    {
+        var postTranscript = _companionPath.EndsWith("_companion.json", StringComparison.OrdinalIgnoreCase)
+            ? _companionPath[..^"_companion.json".Length] + "_post_transcript.json"
+            : null;
+        if (postTranscript is null || !File.Exists(postTranscript))
+        {
+            MessageBox.Show(this, "当前会议尚未生成带时间戳的逐字稿（将在停录转写完成后自动可用）。", "导出字幕", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var stem = string.IsNullOrWhiteSpace(_document.Stem) ? "meeting" : _document.Stem;
+        using var dialog = new SaveFileDialog
+        {
+            Title = "导出会议字幕",
+            Filter = "SubRip 字幕 (*.srt)|*.srt|WebVTT 字幕 (*.vtt)|*.vtt",
+            DefaultExt = "srt",
+            AddExtension = true,
+            FileName = stem + ".srt"
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            var isVtt = dialog.FilterIndex == 2 || dialog.FileName.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase);
+            var content = MeetingCompanionDocument.RenderSubtitlesFromPostTranscript(postTranscript, webVtt: isVtt);
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                MessageBox.Show(this, "逐字稿中没有可导出的有效时间段。", "导出字幕", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            File.WriteAllText(dialog.FileName, content, System.Text.Encoding.UTF8);
+        }
+        catch (Exception)
+        {
+            MessageBox.Show(this, "无法导出字幕文件，请检查保存位置。", "导出字幕", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

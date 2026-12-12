@@ -197,7 +197,7 @@ public sealed class MainWindowForm : Form
             BackColor = BrandTheme.Sidebar
         };
         var ver = typeof(MainWindowForm).Assembly.GetName().Version;
-        var verLabel = ver is not null ? $"v{ver.Major}.{ver.Minor}" : "v3.0";
+        var verLabel = ver is not null ? $"v{ver.Major}.{ver.Minor}.{ver.Build}" : "v3.0.2";
         var brandSub = new Label
         {
             Text = $"会议助手 · {verLabel}",

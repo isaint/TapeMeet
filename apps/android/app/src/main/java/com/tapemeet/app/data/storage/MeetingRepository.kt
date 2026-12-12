@@ -51,6 +51,8 @@ class MeetingRepository(context: Context) {
     fun audioFile(stem: String, fileName: String = "$stem.m4a"): File = File(meetingDir(stem), fileName)
     fun companionFile(stem: String): File = File(meetingDir(stem), "${stem}_companion.json")
     fun summaryFile(stem: String): File = File(meetingDir(stem), "${stem}_summary.md")
+    fun srtFile(stem: String): File = File(meetingDir(stem), "${stem}.srt")
+    fun vttFile(stem: String): File = File(meetingDir(stem), "${stem}.vtt")
     private fun recordFile(stem: String): File = File(meetingDir(stem), "${stem}_record.json")
 
     suspend fun saveRecord(record: MeetingRecord) = withContext(Dispatchers.IO) {
@@ -71,6 +73,10 @@ class MeetingRepository(context: Context) {
         val compTarget = companionFile(doc.stem)
         compTarget.writeText(json.encodeToString(doc), Charsets.UTF_8)
         summaryFile(doc.stem).writeText(MarkdownSummaryFormatter.render(doc), Charsets.UTF_8)
+        if (doc.segments.isNotEmpty()) {
+            srtFile(doc.stem).writeText(MarkdownSummaryFormatter.renderSrt(doc.segments), Charsets.UTF_8)
+            vttFile(doc.stem).writeText(MarkdownSummaryFormatter.renderVtt(doc.segments), Charsets.UTF_8)
+        }
     }
 
     suspend fun loadCompanion(stem: String): MeetingCompanionDocument? = withContext(Dispatchers.IO) {

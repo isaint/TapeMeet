@@ -87,7 +87,8 @@ object MarkdownSummaryFormatter {
                     val mark = if (todo.done) "x" else " "
                     val owner = if (todo.owner.isNotBlank()) "（${todo.owner}）" else ""
                     val due = if (todo.due.isNotBlank()) "，截止：${todo.due}" else ""
-                    appendLine("- [$mark] ${todo.text}$owner$due")
+                    val quote = if (todo.quote.isNotBlank()) " —— 原话：「${todo.quote}」" else ""
+                    appendLine("- [$mark] ${todo.text}$owner$due$quote")
                 }
                 appendLine()
             }

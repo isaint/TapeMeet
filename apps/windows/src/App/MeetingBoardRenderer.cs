@@ -11,44 +11,45 @@ public enum MeetingBoardView { Board, Timeline, Mind }
 /// <summary>One full-canvas renderer for the window and offline CLI. No runtime, settings, audio or logging dependencies.</summary>
 public sealed class MeetingBoardRenderer : IDisposable
 {
-    public static readonly Color Surface = Color.FromArgb(0xf5, 0xf6, 0xf7);
-    public static readonly Color CardSurface = Color.FromArgb(0xff, 0xff, 0xff);
-    public static readonly Color Ink = Color.FromArgb(0x1f, 0x23, 0x29);
-    public static readonly Color SecondaryInk = Color.FromArgb(0x64, 0x6a, 0x73);
-    public static readonly Color Hairline = Color.FromArgb(0xde, 0xe0, 0xe3);
-    public static readonly Color Accent = Color.FromArgb(0x4C, 0x30, 0xA3);
-    public static readonly Color HeaderFill = Color.FromArgb(0x4C, 0x30, 0xA3);
+    // Synchronized with macOS `BrandTheme.Board` / `BrandTheme.Mind` and `packages/contracts/design-tokens-v1.json`
+    public static readonly Color Surface = BrandTheme.Canvas;
+    public static readonly Color CardSurface = BrandTheme.Surface;
+    public static readonly Color Ink = BrandTheme.TextPrimary;
+    public static readonly Color SecondaryInk = BrandTheme.TextSecondary;
+    public static readonly Color Hairline = BrandTheme.Border;
+    public static readonly Color Accent = BrandTheme.BrandBlue;
+    public static readonly Color HeaderFill = BrandTheme.BrandBlue;
     public static readonly Color HeaderInk = Color.FromArgb(0xff, 0xff, 0xff);
-    public static readonly Color HeaderSubtleInk = Color.FromArgb(0xdb, 0xe7, 0xff);
-    public static readonly Color MindLine = Color.FromArgb(0xa6, 0xbc, 0xf5);
-    public static readonly Color MindTopicFill = Color.FromArgb(0xe1, 0xea, 0xff);
-    public static readonly Color MindTopicStroke = Color.FromArgb(0xba, 0xce, 0xfd);
-    public static readonly Color Spine = Color.FromArgb(0xc9, 0xcd, 0xd4);
+    public static readonly Color HeaderSubtleInk = Color.FromArgb(0xE9, 0xE3, 0xFE);
+    public static readonly Color MindLine = Color.FromArgb(0xB4, 0xA4, 0xE3);
+    public static readonly Color MindTopicFill = BrandTheme.BrandBlueSoft;
+    public static readonly Color MindTopicStroke = BrandTheme.BorderHover;
+    public static readonly Color Spine = Color.FromArgb(0xC7, 0xBD, 0xDF);
     private static readonly (Color Bar, Color Ink, Color Card)[] TopicPalette =
     [
-        (Color.FromArgb(0xe1, 0xea, 0xff), Color.FromArgb(0x4C, 0x30, 0xA3), Color.FromArgb(0xf2, 0xf5, 0xff)),
-        (Color.FromArgb(0xd9, 0xf5, 0xee), Color.FromArgb(0x0b, 0x7a, 0x61), Color.FromArgb(0xee, 0xf8, 0xf5)),
-        (Color.FromArgb(0xfe, 0xea, 0xd2), Color.FromArgb(0xb3, 0x5a, 0x00), Color.FromArgb(0xfe, 0xf6, 0xee)),
-        (Color.FromArgb(0xfb, 0xe1, 0xec), Color.FromArgb(0xb3, 0x21, 0x5d), Color.FromArgb(0xfd, 0xf2, 0xf6)),
-        (Color.FromArgb(0xec, 0xe2, 0xfe), Color.FromArgb(0x6a, 0x3c, 0xc8), Color.FromArgb(0xf7, 0xf2, 0xfe)),
-        (Color.FromArgb(0xff, 0xf5, 0xc2), Color.FromArgb(0x8f, 0x6a, 0x00), Color.FromArgb(0xff, 0xfb, 0xe6)),
+        (Color.FromArgb(0xEE, 0xE9, 0xFC), Color.FromArgb(0x5B, 0x3D, 0xB8), Color.FromArgb(0xF8, 0xF6, 0xFE)),
+        (Color.FromArgb(0xD9, 0xF5, 0xEE), Color.FromArgb(0x0B, 0x7A, 0x61), Color.FromArgb(0xEE, 0xF8, 0xF5)),
+        (Color.FromArgb(0xFE, 0xEA, 0xD2), Color.FromArgb(0xB3, 0x5A, 0x00), Color.FromArgb(0xFE, 0xF6, 0xEE)),
+        (Color.FromArgb(0xE1, 0xEA, 0xFF), Color.FromArgb(0x24, 0x5B, 0xDB), Color.FromArgb(0xF2, 0xF5, 0xFF)),
+        (Color.FromArgb(0xFB, 0xE1, 0xEC), Color.FromArgb(0xB3, 0x21, 0x5D), Color.FromArgb(0xFD, 0xF2, 0xF6)),
+        (Color.FromArgb(0xFF, 0xF5, 0xC2), Color.FromArgb(0x8F, 0x6A, 0x00), Color.FromArgb(0xFF, 0xFB, 0xE6)),
     ];
     private static Color ToneBar(int tone) => tone switch
     {
         -1 => HeaderFill,
-        -2 => Color.FromArgb(0xd9, 0xf5, 0xee),
-        -3 => Color.FromArgb(0xfe, 0xea, 0xd2),
-        -4 => Color.FromArgb(0xe1, 0xea, 0xff),
-        -5 => Color.FromArgb(0xed, 0xef, 0xf2),
+        -2 => Color.FromArgb(0xD9, 0xF5, 0xEE),
+        -3 => Color.FromArgb(0xFE, 0xEA, 0xD2),
+        -4 => Color.FromArgb(0xEE, 0xE9, 0xFC),
+        -5 => Color.FromArgb(0xF1, 0xEE, 0xF8),
         _ => TopicPalette[Math.Abs(tone) % TopicPalette.Length].Bar
     };
     private static Color ToneInk(int tone) => tone switch
     {
         -1 => HeaderInk,
-        -2 => Color.FromArgb(0x0b, 0x7a, 0x61),
-        -3 => Color.FromArgb(0xb3, 0x5a, 0x00),
-        -4 => Color.FromArgb(0x4C, 0x30, 0xA3),
-        -5 => Color.FromArgb(0x3b, 0x42, 0x4d),
+        -2 => Color.FromArgb(0x0B, 0x7A, 0x61),
+        -3 => Color.FromArgb(0xB3, 0x5A, 0x00),
+        -4 => Color.FromArgb(0x5B, 0x3D, 0xB8),
+        -5 => BrandTheme.TextSecondary,
         _ => TopicPalette[Math.Abs(tone) % TopicPalette.Length].Ink
     };
     private static Color ToneCard(int tone) => tone < 0 ? CardSurface : TopicPalette[Math.Abs(tone) % TopicPalette.Length].Card;

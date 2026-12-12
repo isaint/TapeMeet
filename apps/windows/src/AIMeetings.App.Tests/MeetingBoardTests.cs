@@ -229,6 +229,39 @@ public sealed class CompanionParsingTests
         Assert.Equal(10, state.Keywords.Count); Assert.Equal(12, state.Chapters.Count); Assert.Equal(10, state.Todos.Count);
         Assert.Equal(20, state.Decided.Count); Assert.Equal(20, state.Open.Count); Assert.Equal(40, state.Points.Count);
     }
+
+    [Fact]
+    public void Companion_renders_markdown_and_srt_vtt_subtitles()
+    {
+        var doc = MeetingCompanionDocument.Parse(CompanionSamples.LongJson());
+        var md = doc.ToMarkdown();
+        Assert.Contains("# 上线安排", md);
+        Assert.Contains("## 已定", md);
+        Assert.Contains("## 待办", md);
+        Assert.Contains("- [ ] ", md);
+        Assert.Contains("## 未定", md);
+        Assert.Contains("## 发言占比", md);
+
+        using var dir = TestDir.Create();
+        var postPath = Path.Combine(dir.Path, "demo_post_transcript.json");
+        File.WriteAllText(postPath, """
+            {"segments":[
+              {"at":1.25,"me":true,"who":"我","text":"今天评审发布节奏"},
+              {"at":5.50,"me":false,"who":"说话人2","text":"收到，周四前完成回归"}
+            ]}
+            """);
+        var srt = MeetingCompanionDocument.RenderSubtitlesFromPostTranscript(postPath, webVtt: false);
+        Assert.NotNull(srt);
+        Assert.Contains("00:00:01,250 --> 00:00:05,500", srt);
+        Assert.Contains("我: 今天评审发布节奏", srt);
+        Assert.Contains("2\n00:00:05,500 --> 00:00:09,500", srt!.Replace("\r\n", "\n"));
+
+        var vtt = MeetingCompanionDocument.RenderSubtitlesFromPostTranscript(postPath, webVtt: true);
+        Assert.NotNull(vtt);
+        Assert.StartsWith("WEBVTT", vtt);
+        Assert.Contains("00:00:01.250 --> 00:00:05.500", vtt);
+        Assert.Contains("说话人2: 收到，周四前完成回归", vtt);
+    }
 }
 
 public sealed class OverviewRenderingTests

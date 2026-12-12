@@ -1,6 +1,7 @@
 using AIMeetings.Audio;
 using AIMeetings.Captions;
 using AIMeetings.Detection;
+using Microsoft.Win32;
 
 namespace AIMeetings.App;
 
@@ -30,6 +31,7 @@ public sealed class TrayApplicationContext : ApplicationContext
     private CaptionBoard _board;
     private CaptionsOverlayForm? _overlay;
     private bool _deviceWarning;
+    private volatile bool _sessionLocked;
 
     public TrayApplicationContext(
         AppPaths paths, AppSettings settings, FileAppLogger logger, IRuntimeSupervisor runtime, bool showMainWindowOnStart = true)
@@ -40,7 +42,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _runtime = runtime;
         _queue = new QueueControlClient(paths, settings, logger: logger, runtimeSupervisor: runtime);
-        _coordinator = new RecordingCoordinator(paths, settings, new Win32WindowEnumerator(), new MicrophoneUsageDetector(), logger: logger);
+        _coordinator = new RecordingCoordinator(paths, settings, new Win32WindowEnumerator(), new MicrophoneUsageDetector(), logger: logger, isSessionLocked: () => _sessionLocked);
         _captions = new LiveCaptionsController(settings, _queue, logger);
         _liveClient = new LiveBoardClient(() => _queue.BaseUri, () => LiveBoardClient.ReadToken(paths));
         _liveAudio = new LiveBoardUploader(_liveClient, settings, logger);
@@ -169,6 +171,8 @@ public sealed class TrayApplicationContext : ApplicationContext
         _coordinator.StateChanged += (_, _) =>
         {
             OnUi(UpdateIcon);
+            // Only tick the 1-second UI timer while actively recording so idle mode causes zero periodic UI wakeups.
+            OnUi(() => { _uiTimer.Enabled = _coordinator.State == RecordingCoordinatorState.Recording; });
             if (_coordinator.State != RecordingCoordinatorState.Recording)
             {
                 _ = StopCaptionsAsync();
@@ -225,9 +229,40 @@ public sealed class TrayApplicationContext : ApplicationContext
             await UiSafeAsync(ReconfigureRuntimeAsync);
         };
         _uiTimer.Tick += (_, _) => UpdateIcon();
-        _uiTimer.Start();
+        // Start _uiTimer only during active recordings (saves ~3600 idle UI wakeups/hour on laptops).
+        _uiTimer.Enabled = _coordinator.State == RecordingCoordinatorState.Recording;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.SessionEnding += OnSessionEnding;
         if (!_hotKey.Register()) _logger.Info("Ctrl+Alt+R hotkey is already in use.");
         _hotKey.Pressed += async (_, _) => await UiSafeAsync(() => _coordinator.ToggleManualAsync());
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend)
+        {
+            try { _coordinator.FlushForSystemSuspendAsync().GetAwaiter().GetResult(); }
+            catch (Exception ex) { _logger.Error("Failed to finalize recording on system suspend.", ex); }
+        }
+        else if (e.Mode == PowerModes.Resume)
+        {
+            _logger.Info("System resumed from sleep; re-checking audio devices.");
+            _deviceWarning = !HasAudioDevices();
+            OnUi(UpdateIcon);
+        }
+    }
+
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionLock) _sessionLocked = true;
+        else if (e.Reason == SessionSwitchReason.SessionUnlock) _sessionLocked = false;
+    }
+
+    private void OnSessionEnding(object? sender, SessionEndingEventArgs e)
+    {
+        try { _coordinator.FlushForSystemSuspendAsync().GetAwaiter().GetResult(); }
+        catch (Exception ex) { _logger.Error("Failed to finalize recording on session ending.", ex); }
     }
 
     private void ToggleCaptions()
@@ -392,6 +427,9 @@ public sealed class TrayApplicationContext : ApplicationContext
     {
         if (disposing)
         {
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            SystemEvents.SessionSwitch -= OnSessionSwitch;
+            SystemEvents.SessionEnding -= OnSessionEnding;
             _activateRegistration.Unregister(null);
             _activateEvent.Dispose();
             try { _settingsForm?.Close(); _settingsForm?.Dispose(); } catch (Exception) { }

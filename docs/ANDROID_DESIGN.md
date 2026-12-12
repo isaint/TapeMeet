@@ -143,3 +143,86 @@ Android 端直接产出与桌面端同构的文件集合，做到「手机录、
 | **Phase 1：录音 + 连接 + 会后闭环 MVP（2–3 周）** | Jetpack Compose 骨架 + TapeMeet 紫色主题 + 稳定后台麦克风录音（崩溃恢复）+ MSAL Entra ID / 网关 Key 连接页（4 桶发现）+ `MAI-Transcribe-2.5` 转写 + AI 纪要/一图流详情页 + 导入外部音频 | 1 小时连续锁屏录音 0 断录；真实 Azure AAD 跑通转写→总结→一图流 PNG 导出；Room FTS 搜索可用 |
 | **Phase 2：会中实时能力（2 周）** | Azure Speech Universal v2 WebSocket 实时字幕 + 实时翻译 + 录音中「标重点」与 CameraX「拍白板/PPT」视觉理解 + 桌面微件 / 快捷磁贴 1 秒开录 | 弱网断连自动重连；拍 PPT 10 秒内出识图摘要并融合进会中画板 |
 | **Phase 3：跨端协同与高级能力（2 周）** | 局域网/扫码配对桌面版（一键导入网关配置 + 录音推送至桌面 `intake/mobile`）+ 80 分钟超长录音跨段说话人对齐 + 可选 `AudioPlaybackCapture` 媒体内录 + 会议追问「问 AI」 | 手机录完自动出现在 TapeMeet Windows/Mac 的「最近会议」中 |
+
+---
+
+## 7. v3.1 个人工作流升级设计：速记 + 长录音 + 系统录音自动提取 + OneDrive 同步 + 日程管理
+
+结合 2026 移动端标杆产品（**Voicenotes / AudioPen / Plaud / Granola / 飞书妙记 / 通义听悟**）与硬件形态实践验证（**S1 端侧能力沉淀**），TapeMeet Android 从「单纯会议录音工具」升级为**全天候个人语音与日程工作台**，围绕 **4 Tab + 双态录控** 构建清晰低负担的信息架构：
+
+```
+[ 会议 ]   [ 速记 ]   ( ● 录音 / 速记 )   [ 日程 ]   [ 连接与同步 ]
+```
+
+### 7.1 速记（Quick Note）与长录音双模式分离
+行业痛点：传统会议 App 启动重、不适合 10 秒灵感/待办；纯备忘录 App 扛不住 2 小时会议。
+- **速记模式（5 秒～5 分钟，参考 Voicenotes + AudioPen + S1 `NoteEndpointer`/`NoteCleaner`/`NoteTidier`）**：
+  - **一键速记**：点击即录、说完静默 3 秒自动结束（或手动提前停止；< 0.3s 咳嗽/误触自动丢弃；最长 5 分钟）。
+  - **两阶段整理（离线可用 + 联网精修）**：
+    1. 本地零延迟 `NoteCleaner` 去除口语语气词（嗯/呃/那个/就是说/结巴重复，保留数字与「研究研究」等叠词）。
+    2. 联网调用 AI 生成结构化 JSON：`title`（≤16 字）、`text`（保留全部事实/人名/日期的干净书面语）、`kind`（`笔记` / `待办` / `想法`）、`due`（`yyyy-MM-dd`）、`time`（`HH:mm`）、`tags`（优先复用已有标签）、`summary`（超过 120 字附 1–3 条要点）。
+  - **待办自动联动日程**：若速记识别出 `kind == TODO` 且包含日期/时间，自动汇入「日程 → 待办」并可一键建本机闹钟提醒。
+- **长录音模式（10 分钟～4 小时，会议 / 讲座 / 客户拜访）**：
+  - 独立前台服务 `RecordingForegroundService`（16 kHz AAC-LC `.m4a`，带 `WAKE_LOCK`、通知栏常驻计时与暂停/标重点/停止）。
+  - 会中支持一键标重点、长按确认停录防误触；会后走 `MeetingProcessWorker` 自动转写 → 说话人占比 → 一图流 / 时间线 / 逐字稿 + 自动产出 `.md` / `.srt` / `.vtt`。
+
+### 7.2 手机自带录音自动文件夹监听与提取转录
+国产手机与原生 Android 的系统录音机、通话录音路径碎片化严重，必须兼顾**合规零敏感权限**与**厂商真实路径**：
+1. **双通道自动发现**：
+   - **SAF 持久化目录授权（主力，Android 10–15 全兼容）**：用户通过系统目录选择器（`ACTION_OPEN_DOCUMENT_TREE` + `takePersistableUriPermission`）选定本机录音文件夹（支持同时绑定多个目录，如「通话录音」+「系统录音机」+「录音笔导出目录」）。
+   - **MediaStore 公开目录预设向导**：内置主流厂商路径提示卡（vivo `Recordings/Record/Call` & `vivo/Recorder`、小米 `MIUI/sound_recorder/call_rec`、华为/荣耀 `Sounds/CallRecord`、OPPO/一加 `Recordings` / `Record/Call`、三星 `Recordings/Call`、原生 Android `Recordings/`），对 Android 11+ 受限私有目录（如新版 HyperOS `Android/data/com.android.soundrecorder/files`、HarmonyOS 5+）诚实提示用户用系统「分享 → TapeMeet」一键导入，不诱导无意义权限。
+2. **三层防重复与稳态防截断（借鉴 S1 `ImportLedger` + `RecorderLocations`）**：
+   - 扫描过滤音频后缀（`m4a/mp3/wav/aac/amr/ogg/flac/3gp`）与最小体积/稳定修改时间（跳过正在写入中的文件，修改时间距当前 < 10 秒暂缓）。
+   - **廉价前置去重**：先按 `saf:<uri>:<size>:<lastModified>` 查持久化 `ImportLedger`，避免周期扫描重复拷贝大文件；入库后再写 `sha256:<hash>` 内容指纹永久去重。
+   - **文件名语义解析**：自动从厂商常见文件名（如 `13800138000_20261212103000.m4a`、`2026-12-12 10-30-00.m4a`）提取真实录音开始时间（而非文件关闭时间）与通话标识，用于准确匹配同期日程标题。
+3. **周期后台任务**：`WorkManager` 周期扫描（可配 15/30/60 分钟或手动一键扫描），可选仅 Wi-Fi / 仅充电时自动触发云端转写。
+
+### 7.3 OneDrive 绑定与可配置同步规则
+面向公开版用户的通用云端互通方案，**严格遵循最小权限与不硬编码私密信息**：
+1. **零 Azure 资源门槛的个人 Microsoft 账号绑定（OAuth 2.0 Device Code Flow）**：
+   - 沿用 Microsoft Graph 公共客户端 Device Code 授权（默认只申请 `Files.ReadWrite.AppFolder offline_access`，可选按需扩展到指定文件夹），用户点击「绑定 OneDrive」获得短码 → 手机浏览器打开 `https://microsoft.com/devicelogin` 输入短码即可完成授权；Refresh Token 仅加密存入 **Android Keystore**，Access Token 仅驻内存自动轮换。
+   - 支持用户自定义 Client ID（面向企业 Entra ID / 自建应用注册场景）。
+2. **Microsoft Graph 分片断点续传**：
+   - 小文件（`< 4 MB`，如 `_summary.md`、`_companion.json`、`.srt`、`.vtt`、速记 JSON）走 `PUT /me/drive/special/approot:/<path>:/content` 直传；
+   - 大音频（`≥ 4 MB`）自动走 `createUploadSession` 5 MiB 分片断点续传（严格剥离分片 PUT 上的 `Authorization` 头，遵循 Graph 安全规范）。
+3. **可配置同步规则（Sync Rules）**：
+   - **同步范围**：独立开关控制「会议纪要与画板（Markdown + JSON）」「字幕文件（SRT/VTT）」「速记笔记（Markdown）」「原始音频（M4A，默认仅 Wi-Fi）」。
+   - **网络与电量条件**：仅 Wi-Fi（默认开启）/ 允许移动网络；仅充电时上传大音频；同步周期（手动 / 每 30 分钟 / 录音完成后即时）。
+   - **冲突与目录布局**：远端统一落盘 `TapeMeet/meetings/<stem>/` 与 `TapeMeet/quick-notes/YYYY-MM/`，按 `lastModified` / 内容哈希增量跳过已同步文件，与 Windows/macOS 桌面端目录命名 100% 互通。
+
+### 7.4 日程管理与会前/会后闭环
+结合 **Granola 会前上下文 + S1 日程工作台** 理念，让录音不再是孤岛：
+- **双源日程聚合**：
+  1. **系统日历只读同步**（可选授权 `READ_CALENDAR` 读取 Android `CalendarContract.Instances`，自动聚合手机上的 Outlook / Google / 飞书 / 本地日历）。
+  2. **本机日程与自定义提醒**（零权限离线可用，支持语音速记自动提取待办截止时间、一键添加提醒、勾选完成）。
+- **今天 / 明天 / 7 天视图 + 空档计算 + 下一场倒计时**：
+  - 顶部突出「下一场会议」倒计时卡片，带**「一键带标题开录」**按钮（自动把日程标题带入新录音，不再出现一堆「现场会议 12-12 10:00」）。
+  - 自动统计今日空闲时段，并把「会议待办 + 速记待办 + 本机提醒」汇总为统一待办清单，逾期自动置顶。
+- **录音 ↔ 日程自动关联评分**：
+  - 导入手机自带录音或手动录音后，按时间重叠度自动匹配同期日程（参考 S1 `AssociationScoring`，重叠度 ≥ 0.50 自动采用日程标题，否则保留原名待确认）。
+
+### 7.5 面向智能手机的音质、可信度与恢复设计（区别于 S1 专用硬件）
+智能手机（1–3 颗常规麦克风 + 系统音频 HAL）与 S1 8 麦阵列录音笔的硬件前提不同，本方案**只吸收 S1 经过实测验证、与硬件解耦的软件工程模式**，并结合 Plaud / Granola / Otter / 通义听悟的成熟手机端体验：
+1. **手机端原声优先采集**：优先使用 Android `AudioSource.VOICE_RECOGNITION`（绕过厂商激进通话降噪/AGC，保留清晰语音供云端 `MAI-Transcribe-2.5` 识别；S1 与 Plaud 实测均证明把降噪音频送识别会使字错率上升 4–6%），设备不支持时自动回退 `AudioSource.MIC`。
+2. **纪要原话核验与多模板（Plaud / Granola / S1 `MinutesEvidence`）**：
+   - 内置 6 套数据化纪要模板（通用 / 客户沟通 / 团队例会 / 1:1 / 访谈面试 / 课堂分享），按标题自动推荐、录音页支持随时切换。
+   - 会后先经确定性 `TranscriptHygiene` 清洗 Whisper/ASR 常见幻觉套话与重复循环；总结提示词强制「先摘原话 `quote` 再写待办，长文截断诚实告知模型」，会后零成本本地核验数字与原话锚点并在详情页展示「原话核验 %」徽章，同时为每条待办提供一键「× 不是待办」误报剔除。
+3. **会中随手记一笔 + 详情页吸顶播放器点字回听（Granola / Otter / 飞书妙记）**：
+   - 录音页除了「一键标重点（3 秒防误触去抖）」，还提供**「随手记一笔」**输入框，用户的只言片语带时间戳融入会后 AI 纪要。
+   - 会议详情页顶部内置吸顶音频播放器（播放/暂停、进度条拖动、`1.0x / 1.25x / 1.5x / 2.0x` 倍速），点击逐字稿任意一句即可跳转回听原声。
+4. **原子会话落盘与崩溃自动恢复（S1 `MeetingLog` + `RecordingRecovery` 手机化改造）**：
+   - 开录、切换模板、每次打重点标记时，原子写入 `_active_session.json`；若录音中途被系统低内存强杀或意外崩溃，下次打开 App 自动检测并抢救完整音频（含双轨 WAV 原地 O(1) 修头）与已打标记，不丢会议。
+
+### 7.6 手机端系统音频与微信 / 飞书语音捕获的三层真实方案
+针对「抓系统声音（网课 / 线上会议 / 微信 / 飞书语音）」的需求，明确区分 Android OS 安全边界并给出完整闭环：
+1. **第一层：Android 10–15 官方 `AudioPlaybackCapture` 双轨内录（已落地 `DualSourceAudioRecorder`）**
+   - 首页顶部「内录+麦」按钮触发系统 `MediaProjection` 单次授权 → 严格遵循 Android 14+ 顺序（先启动 `microphone|mediaProjection` 前台服务，再调用 `getMediaProjection()`）→ 并行采集麦克风原声与系统音频（`USAGE_MEDIA` / `USAGE_GAME` / `USAGE_UNKNOWN`）实时软限幅混音并每 10 秒 `fsync` 落盘 WAV。
+   - 若用户从快捷开关撤销令牌，自动无缝降级为麦克风继续录，绝不崩盘；若检测到「麦克风有声但系统音轨持续数字静音」，实时弹出温和提示卡片说明原因与对策。
+2. **第二层：微信 / 飞书 / 蜂窝双向通话的最佳落地路径——厂商「应用通话录音」+ SAF 自动提取（已落地 `SafRecordingImporter`）**
+   - **OS 硬限制（必须坦诚）**：Android 10+ 内核级禁止非系统应用通过 `AudioPlaybackCapture` 捕获 `USAGE_VOICE_COMMUNICATION`（电话、微信/飞书听筒语音），且应用可通过 `allowAudioPlaybackCapture="false"` 拒绝内录——任何无 Root 第三方 App 都无法绕过。
+   - **真机零门槛解法**：vivo OriginOS（`Recordings/Record/App` + `Call`）、小米（`MIUI/sound_recorder/app_rec` + `call_rec`）、OPPO ColorOS（`Recordings/Call`）等主流国产系统自带**系统级「应用通话录音」**（拥有特权签名，能无损双端录制微信/飞书/Teams 语音）。在 TapeMeet「同步」页用 SAF 绑定该目录后，`FolderImportWorker` 自动去重提取、匹配日程标题并云端转写总结。
+3. **第三层：通用手机免提兜底**
+   - 在不支持系统应用通话录音的机型上（如 Pixel / 国际版三星），通话切免提时使用 `VOICE_RECOGNITION` 原声录制 + 云端说话人分离，同样可产出清晰双人纪要。
+
+
+

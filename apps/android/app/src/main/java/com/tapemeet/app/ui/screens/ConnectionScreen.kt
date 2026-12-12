@@ -15,6 +15,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -23,9 +26,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,18 +42,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.tapemeet.app.data.importer.RecorderFilenameParser
+import com.tapemeet.app.data.model.AutoImportConfig
 import com.tapemeet.app.data.model.CapabilityBucket
 import com.tapemeet.app.data.model.ConnectionConfig
 import com.tapemeet.app.data.model.ConnectionMode
+import com.tapemeet.app.data.model.OneDriveSyncRules
 import com.tapemeet.app.ui.ConnectionUiState
+import com.tapemeet.app.ui.OneDriveUiState
 import com.tapemeet.app.ui.theme.TapeTeal
+import com.tapemeet.app.ui.theme.TapeViolet
 
 @Composable
 fun ConnectionScreen(
     state: ConnectionUiState,
+    autoImport: AutoImportConfig,
+    oneDrive: OneDriveUiState,
     onDiscoverGateway: (endpoint: String, key: String, requireKey: Boolean) -> Unit,
     onSave: (ConnectionConfig, String) -> Unit,
     onClearKey: () -> Unit,
+    onPickWatchFolder: () -> Unit,
+    onRemoveWatchFolder: (String) -> Unit,
+    onUpdateAutoImport: (enabled: Boolean, wifiOnly: Boolean, intervalMinutes: Int) -> Unit,
+    onScanFoldersNow: () -> Unit,
+    onStartOneDriveBind: (customClientId: String) -> Unit,
+    onOpenVerificationUrl: (String) -> Unit,
+    onDisconnectOneDrive: () -> Unit,
+    onUpdateOneDriveRules: (OneDriveSyncRules) -> Unit,
+    onSyncOneDriveNow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var mode by remember(state.config.mode) { mutableStateOf(state.config.mode) }
@@ -270,5 +291,174 @@ fun ConnectionScreen(
                 }
             }
         }
+
+        // System Recording Folder Auto-Import (SAF)
+        item {
+            val ruleChipColors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.primary,
+            )
+            Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = TapeViolet)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("手机自带录音自动提取", style = MaterialTheme.typography.titleMedium)
+                                Text("通过系统目录授权监听通话/系统录音，去重后自动转写", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Switch(
+                            checked = autoImport.enabled,
+                            onCheckedChange = { onUpdateAutoImport(it, autoImport.wifiOnlyTranscribe, autoImport.intervalMinutes) },
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onPickWatchFolder) { Text("添加录音文件夹") }
+                        if (autoImport.folders.isNotEmpty()) {
+                            OutlinedButton(onClick = onScanFoldersNow) { Text("立即扫描") }
+                        }
+                    }
+
+                    autoImport.folders.forEach { folder ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(folder.displayName, style = MaterialTheme.typography.bodyMedium)
+                                Text("已提取 ${folder.importedCount} 条", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { onRemoveWatchFolder(folder.treeUri) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "移除目录", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("扫描周期：", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        listOf(15, 30, 60).forEach { mins ->
+                            FilterChip(
+                                selected = autoImport.intervalMinutes == mins,
+                                onClick = { onUpdateAutoImport(autoImport.enabled, autoImport.wifiOnlyTranscribe, mins) },
+                                label = { Text("${mins}分钟") },
+                                colors = ruleChipColors,
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("常见机型录音路径参考（选择时可定位到此目录）：", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        RecorderFilenameParser.VENDOR_PRESETS.take(4).forEach { preset ->
+                            Text(
+                                "• ${preset.brand}：${preset.recorderPath} / ${preset.callPath}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // OneDrive Binding & Sync Rules
+        item {
+            var remoteRoot by remember(oneDrive.rules.remoteRoot) { mutableStateOf(oneDrive.rules.remoteRoot) }
+            Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = TapeTeal)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("OneDrive 云同步与规则", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    if (oneDrive.linked) "已绑定 AppFolder 最小权限（仅访问应用目录）" else "绑定个人 Microsoft 账号，自动同步纪要、字幕与速记",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (oneDrive.linked) {
+                            Switch(
+                                checked = oneDrive.rules.enabled,
+                                onCheckedChange = { onUpdateOneDriveRules(oneDrive.rules.copy(enabled = it)) },
+                            )
+                        }
+                    }
+
+                    if (!oneDrive.linked) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Button(
+                                onClick = { onStartOneDriveBind("") },
+                                enabled = !oneDrive.authBusy,
+                            ) {
+                                if (oneDrive.authBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text("绑定 OneDrive 账号")
+                            }
+                            if (!oneDrive.verificationUri.isNullOrBlank() && !oneDrive.deviceCode.isNullOrBlank()) {
+                                OutlinedButton(onClick = { onOpenVerificationUrl(oneDrive.verificationUri) }) {
+                                    Text("打开登录页 (${oneDrive.deviceCode})")
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = remoteRoot,
+                            onValueChange = {
+                                remoteRoot = it
+                                onUpdateOneDriveRules(oneDrive.rules.copy(remoteRoot = it.trim().ifBlank { "TapeMeet" }))
+                            },
+                            label = { Text("OneDrive 应用目录子路径") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SyncRuleSwitchRow("同步会议纪要与画板 (.md / .json)", oneDrive.rules.syncSummaries) {
+                            onUpdateOneDriveRules(oneDrive.rules.copy(syncSummaries = it))
+                        }
+                        SyncRuleSwitchRow("同步时间轴字幕 (.srt / .vtt)", oneDrive.rules.syncSubtitles) {
+                            onUpdateOneDriveRules(oneDrive.rules.copy(syncSubtitles = it))
+                        }
+                        SyncRuleSwitchRow("同步速记笔记 (.md)", oneDrive.rules.syncQuickNotes) {
+                            onUpdateOneDriveRules(oneDrive.rules.copy(syncQuickNotes = it))
+                        }
+                        SyncRuleSwitchRow("同步原始音频 (.m4a，大文件分片续传)", oneDrive.rules.syncAudio) {
+                            onUpdateOneDriveRules(oneDrive.rules.copy(syncAudio = it))
+                        }
+                        SyncRuleSwitchRow("仅 Wi-Fi 环境下同步", oneDrive.rules.wifiOnly) {
+                            onUpdateOneDriveRules(oneDrive.rules.copy(wifiOnly = it))
+                        }
+                        SyncRuleSwitchRow("转写 / 速记完成后自动触发同步", oneDrive.rules.autoSyncAfterProcess) {
+                            onUpdateOneDriveRules(oneDrive.rules.copy(autoSyncAfterProcess = it))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onSyncOneDriveNow) { Text("立即同步") }
+                            TextButton(onClick = onDisconnectOneDrive) { Text("解除绑定") }
+                        }
+                    }
+
+                    val msg = oneDrive.statusMessage.ifBlank { oneDrive.rules.lastSyncSummary }
+                    if (msg.isNotBlank()) {
+                        Text(msg, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncRuleSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
