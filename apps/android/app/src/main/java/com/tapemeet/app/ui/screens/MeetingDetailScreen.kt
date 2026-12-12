@@ -20,12 +20,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,16 +40,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tapemeet.app.data.model.MeetingCompanionDocument
 import com.tapemeet.app.data.model.MeetingRecord
@@ -66,17 +73,38 @@ fun MeetingDetailScreen(
     companion: MeetingCompanionDocument?,
     onBack: () -> Unit,
     onReprocess: () -> Unit,
+    onCopyMarkdown: () -> Unit,
     onShareMarkdown: () -> Unit,
+    onShareSrt: () -> Unit,
+    onShareVtt: () -> Unit,
     onDelete: () -> Unit,
     onToggleTodo: (Int) -> Unit,
 ) {
     var tab by remember { mutableIntStateOf(0) }
+    var showShareMenu by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     val tabs = listOf("一图流", "时间线", "逐字稿")
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除这场会议？") },
+            text = { Text("将同时删除本地音频、逐字稿与会议纪要，操作无法撤销。") },
+            confirmButton = {
+                TextButton(onClick = { showDeleteConfirm = false; onDelete() }) {
+                    Text("确认删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            },
+        )
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(record?.title ?: "会议详情", maxLines = 1) },
+                title = { Text(record?.title ?: "会议详情", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -86,10 +114,33 @@ fun MeetingDetailScreen(
                     IconButton(onClick = onReprocess) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "重新转写与总结")
                     }
-                    IconButton(onClick = onShareMarkdown) {
-                        Icon(Icons.Rounded.Share, contentDescription = "分享 Markdown 纪要")
+                    if (companion != null) {
+                        IconButton(onClick = onCopyMarkdown) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "复制 Markdown 纪要")
+                        }
+                        Box {
+                            IconButton(onClick = { showShareMenu = true }) {
+                                Icon(Icons.Rounded.Share, contentDescription = "导出与分享")
+                            }
+                            DropdownMenu(expanded = showShareMenu, onDismissRequest = { showShareMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("分享 Markdown 纪要 (.md)") },
+                                    onClick = { showShareMenu = false; onShareMarkdown() },
+                                )
+                                if (companion.segments.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("导出 SubRip 字幕 (.srt)") },
+                                        onClick = { showShareMenu = false; onShareSrt() },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("导出 WebVTT 字幕 (.vtt)") },
+                                        onClick = { showShareMenu = false; onShareVtt() },
+                                    )
+                                }
+                            }
+                        }
                     }
-                    IconButton(onClick = onDelete) {
+                    IconButton(onClick = { showDeleteConfirm = true }) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除会议")
                     }
                 },

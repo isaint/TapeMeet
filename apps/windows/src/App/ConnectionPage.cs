@@ -38,6 +38,7 @@ public sealed class ConnectionPage : UserControl
 
     private readonly Dictionary<string, ModernComboBox> _pickers = [];
     private readonly Dictionary<string, Label> _pickerNotes = [];
+    private readonly Dictionary<string, PillButton> _bucketProbeBtns = [];
     private readonly PillButton _apply;
     private readonly Label _status = new() { Dock = DockStyle.Fill, ForeColor = BrandTheme.TextSecondary, BackColor = BrandTheme.Surface, AutoEllipsis = true };
 
@@ -103,9 +104,10 @@ public sealed class ConnectionPage : UserControl
             Margin = Pad(0, 6, 0, 4)
         }, 0, 2);
 
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = Rows.Length * 2, BackColor = BrandTheme.Surface, Padding = Pad(0, 4, 0, 0) };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = Rows.Length * 2, BackColor = BrandTheme.Surface, Padding = Pad(0, 4, 0, 0) };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(98)));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(84)));
         for (var i = 0; i < Rows.Length; i++)
         {
             grid.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(40)));
@@ -115,12 +117,25 @@ public sealed class ConnectionPage : UserControl
             {
                 Anchor = AnchorStyles.Left | AnchorStyles.Right,
                 Font = BrandTheme.Typography.Body(),
-                Margin = Pad(0, 2, 0, 2),
+                Margin = Pad(0, 2, 8, 2),
                 Enabled = false
             };
             combo.Items.Add(NoChange);
             combo.SelectedIndex = 0;
             combo.SelectedIndexChanged += (_, _) => UpdatePickerNote(bucket);
+            var probeBtn = new PillButton
+            {
+                Text = "实测",
+                Variant = PillButtonVariant.Secondary,
+                Size = Sz(74, 32),
+                Font = BrandTheme.Typography.Caption(bold: true),
+                Anchor = AnchorStyles.Right,
+                Margin = Pad(0, 2, 0, 2),
+                Enabled = false,
+                AccessibleName = $"实测{label}"
+            };
+            var capturedBucket = bucket;
+            probeBtn.Click += async (_, _) => await RunAsync(() => ProbeBucketAsync(capturedBucket));
             var note = new Label
             {
                 Text = hint,
@@ -135,6 +150,7 @@ public sealed class ConnectionPage : UserControl
             };
             _pickers[bucket] = combo;
             _pickerNotes[bucket] = note;
+            _bucketProbeBtns[bucket] = probeBtn;
             grid.Controls.Add(new Label
             {
                 Text = label,
@@ -146,8 +162,10 @@ public sealed class ConnectionPage : UserControl
                 Margin = Pad(0, 0, 8, 0)
             }, 0, i * 2);
             grid.Controls.Add(combo, 1, i * 2);
+            grid.Controls.Add(probeBtn, 2, i * 2);
             grid.Controls.Add(new Panel { Height = 1, BackColor = BrandTheme.Surface }, 0, i * 2 + 1);
             grid.Controls.Add(note, 1, i * 2 + 1);
+            grid.SetColumnSpan(note, 2);
         }
         layout.Controls.Add(grid, 0, 3);
 
@@ -529,11 +547,72 @@ public sealed class ConnectionPage : UserControl
         {
             note.Text = option.SupportedOnWindows ? $"{option.Detail}" : "Windows 暂不支持这种协议，选它不会生效";
             note.ForeColor = option.SupportedOnWindows ? BrandTheme.TextMuted : BrandTheme.Warning;
+            if (_bucketProbeBtns.TryGetValue(bucket, out var btn)) btn.Enabled = option.SupportedOnWindows;
         }
         else
         {
             note.Text = count == 0 ? $"{hint} · 没有发现可用项" : hint;
             note.ForeColor = BrandTheme.TextMuted;
+            if (_bucketProbeBtns.TryGetValue(bucket, out var btn)) btn.Enabled = false;
+        }
+    }
+
+    /// <summary>Per-bucket live probe matching macOS SettingsWindow's single-bucket verify action.</summary>
+    private async Task ProbeBucketAsync(string bucket)
+    {
+        var scope = _azureMode ? "azure" : "gateway";
+        if (_catalogScope != scope || _pickers[bucket].SelectedItem is not DiscoveredOption { SupportedOnWindows: true } option)
+        {
+            Report("请先为该能力选择一个可用模型。");
+            return;
+        }
+        var note = _pickerNotes[bucket];
+        note.ForeColor = BrandTheme.BrandBlue;
+        note.Text = "正在应用并实测该能力…";
+        var selections = new Dictionary<string, DiscoveredOption> { [bucket] = option };
+        if (bucket == CapabilityBuckets.AiText && option.VisionCapable)
+            selections[CapabilityBuckets.AiVision] = option;
+
+        var started = DateTime.UtcNow;
+        var written = await _queue.ApplyConnectionAsync(scope, selections, _azureMode ? null : _gatewayKey.Text).ConfigureAwait(true);
+        if (written.Count > 0) _gatewayKey.Text = "";
+        _currentProviders = await _queue.ListProvidersAsync().ConfigureAwait(true);
+
+        if (bucket == CapabilityBuckets.SpeechStreaming)
+        {
+            try
+            {
+                var rt = await _queue.IssueRealtimeTokenAsync().ConfigureAwait(true);
+                var secs = (DateTime.UtcNow - started).TotalSeconds;
+                note.ForeColor = BrandTheme.SuccessText;
+                note.Text = $"✓ 实测通过 ({secs:0.1}s) · 实时令牌就绪（{rt.Region}）";
+                Report($"实时字幕实测通过 ✓（{rt.Region}，{secs:0.1}s）");
+            }
+            catch (QueueApiException ex)
+            {
+                note.ForeColor = BrandTheme.Danger;
+                note.Text = "✗ 实测失败：" + ex.Message;
+                Report("实时字幕实测失败：" + ex.Message);
+            }
+            return;
+        }
+
+        var providerName = bucket == CapabilityBuckets.AiText
+            ? "ai_draft"
+            : _currentProviders.FirstOrDefault(p => p.Kind == "transcription" && p.Active)?.Name ?? "azure_speech";
+        var res = await _queue.TestProviderAsync(providerName).ConfigureAwait(true);
+        var elapsed = (DateTime.UtcNow - started).TotalSeconds;
+        if (res.Ok)
+        {
+            note.ForeColor = BrandTheme.SuccessText;
+            note.Text = $"✓ 实测通过 ({elapsed:0.1}s) · {option.Detail}";
+            Report($"{Friendly(providerName)} 实测通过 ✓（{elapsed:0.1}s）");
+        }
+        else
+        {
+            note.ForeColor = BrandTheme.Danger;
+            note.Text = $"✗ 实测失败：{res.Detail ?? res.Endpoint}";
+            Report($"{Friendly(providerName)} 实测失败：{res.Detail ?? res.Endpoint}");
         }
     }
 
@@ -601,6 +680,8 @@ public sealed class ConnectionPage : UserControl
     private void SetBusy(bool busy)
     {
         foreach (var b in new[] { _cliConnect, _cliSwitch, _discoverGateway, _modeAzure, _modeGateway }) b.Enabled = !busy;
+        foreach (var (bucket, btn) in _bucketProbeBtns)
+            btn.Enabled = !busy && _pickers[bucket].SelectedItem is DiscoveredOption { SupportedOnWindows: true };
         _discoverAzure.Enabled = !busy && _loggedIn;
         _apply.Enabled = !busy && _catalog is not null && _catalogScope == (_azureMode ? "azure" : "gateway");
         _subscription.Enabled = !busy && _loggedIn && _subscription.Items.Count > 0;

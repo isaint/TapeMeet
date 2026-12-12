@@ -152,23 +152,30 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
     val detailStem = openStem
     if (detailStem != null) {
         val record = meetings.firstOrNull { it.stem == detailStem }
+        fun shareFile(file: java.io.File, mime: String, chooserTitle: String) {
+            if (!file.exists()) return
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(send, chooserTitle))
+        }
         MeetingDetailScreen(
             record = record,
             companion = selectedCompanion,
             onBack = { openStem = null },
             onReprocess = { viewModel.reprocessMeeting(detailStem) },
-            onShareMarkdown = {
-                val mdFile = viewModel.summaryFile(detailStem)
-                if (mdFile.exists()) {
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", mdFile)
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/markdown"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    context.startActivity(Intent.createChooser(send, "分享会议纪要"))
-                }
+            onCopyMarkdown = {
+                val doc = selectedCompanion ?: return@MeetingDetailScreen
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("TapeMeet Summary", com.tapemeet.app.data.storage.MarkdownSummaryFormatter.render(doc)))
+                android.widget.Toast.makeText(context, "已复制 Markdown 纪要", android.widget.Toast.LENGTH_SHORT).show()
             },
+            onShareMarkdown = { shareFile(viewModel.summaryFile(detailStem), "text/markdown", "分享 Markdown 纪要") },
+            onShareSrt = { shareFile(viewModel.srtFile(detailStem), "application/x-subrip", "导出 SubRip 字幕") },
+            onShareVtt = { shareFile(viewModel.vttFile(detailStem), "text/vtt", "导出 WebVTT 字幕") },
             onDelete = {
                 viewModel.deleteMeeting(detailStem)
                 openStem = null

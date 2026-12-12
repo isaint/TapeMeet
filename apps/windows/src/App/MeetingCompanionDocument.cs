@@ -46,6 +46,103 @@ public sealed class MeetingCompanionDocument
     public IReadOnlyList<MeetingSpeaker> Speakers { get; init; } = [];
     public bool Live { get; init; }
 
+    /// <summary>Renders a clean, copy-ready Markdown summary matching macOS OverviewView's one-click Copy Markdown.</summary>
+    public string ToMarkdown()
+    {
+        var sb = new System.Text.StringBuilder();
+        var heading = !string.IsNullOrWhiteSpace(State.Topic) ? State.Topic : (!string.IsNullOrWhiteSpace(Title) ? Title : Stem);
+        sb.AppendLine($"# {heading}");
+        var meta = string.Join(" · ", new[] { Started, App }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (meta.Length > 0) sb.AppendLine().AppendLine(meta);
+        if (!string.IsNullOrWhiteSpace(State.Brief)) sb.AppendLine().AppendLine($"> {State.Brief}");
+        if (State.Keywords.Count > 0) sb.AppendLine().AppendLine("关键词：" + string.Join(" · ", State.Keywords));
+        if (State.Decided.Count > 0)
+        {
+            sb.AppendLine().AppendLine("## 已定");
+            foreach (var d in State.Decided) sb.AppendLine($"- {d}");
+        }
+        if (State.Todos.Count > 0)
+        {
+            sb.AppendLine().AppendLine("## 待办");
+            foreach (var t in State.Todos) sb.AppendLine($"- [ ] {t.Display}");
+        }
+        if (State.Open.Count > 0)
+        {
+            sb.AppendLine().AppendLine("## 未定");
+            foreach (var o in State.Open) sb.AppendLine($"- {o}");
+        }
+        if (State.Chapters.Count > 0)
+        {
+            sb.AppendLine().AppendLine("## 章节脉络");
+            foreach (var c in State.Chapters)
+            {
+                var at = string.IsNullOrWhiteSpace(c.At) ? "" : $"`{c.At}` ";
+                sb.AppendLine($"- {at}**{c.Title}**：{c.Summary}");
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(State.Screen))
+            sb.AppendLine().AppendLine("## 共享屏幕要点").AppendLine(State.Screen);
+        if (Speakers.Count > 0)
+        {
+            sb.AppendLine().AppendLine("## 发言占比");
+            foreach (var sp in Speakers) sb.AppendLine($"- {sp.Name}：{Math.Round(sp.Share * 100):0}%（{sp.Lines} 句）");
+        }
+        return sb.ToString().TrimEnd() + "\n";
+    }
+
+    /// <summary>
+    /// Renders SubRip (.srt) or WebVTT (.vtt) subtitles from a sibling `&lt;stem&gt;_post_transcript.json`
+    /// produced by the transcription runtime (matching macOS `MeetingSummary.srt`/`vtt` and Android
+    /// `MarkdownSummaryFormatter.renderSrt`/`renderVtt`).
+    /// </summary>
+    public static string? RenderSubtitlesFromPostTranscript(string postTranscriptPath, bool webVtt)
+    {
+        if (string.IsNullOrWhiteSpace(postTranscriptPath) || !File.Exists(postTranscriptPath)) return null;
+        using var doc = JsonDocument.Parse(File.ReadAllText(postTranscriptPath));
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("segments", out var segs) ||
+            segs.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var rows = new List<(double At, string Who, string Text)>();
+        foreach (var item in segs.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var text = item.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString()?.Trim() ?? "" : "";
+            if (text.Length == 0) continue;
+            var at = item.TryGetProperty("at", out var a) && a.ValueKind == JsonValueKind.Number ? Math.Max(0, a.GetDouble()) : 0.0;
+            var who = item.TryGetProperty("who", out var w) && w.ValueKind == JsonValueKind.String ? w.GetString()?.Trim() ?? "" : "";
+            rows.Add((at, who, text));
+        }
+        if (rows.Count == 0) return null;
+
+        static string Fmt(double seconds, char sep)
+        {
+            var ms = (long)Math.Max(0, Math.Round(seconds * 1000.0));
+            var h = ms / 3_600_000;
+            var m = (ms % 3_600_000) / 60_000;
+            var s = (ms % 60_000) / 1000;
+            var r = ms % 1000;
+            return $"{h:00}:{m:00}:{s:00}{sep}{r:000}";
+        }
+
+        var sb = new System.Text.StringBuilder();
+        var sep = webVtt ? '.' : ',';
+        if (webVtt) sb.AppendLine("WEBVTT").AppendLine();
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var (at, who, text) = rows[i];
+            var nextAt = i + 1 < rows.Count ? rows[i + 1].At : at + 4.0;
+            var end = nextAt > at ? Math.Min(nextAt, at + 8.0) : at + 2.5;
+            if (!webVtt) sb.AppendLine((i + 1).ToString());
+            sb.AppendLine($"{Fmt(at, sep)} --> {Fmt(end, sep)}");
+            var cue = string.IsNullOrEmpty(who) ? text : $"{who}: {text}";
+            sb.AppendLine(cue.Replace("\r\n", "\n").Replace('\r', '\n'));
+            sb.AppendLine();
+        }
+        return sb.ToString().TrimEnd() + "\n";
+    }
+
     public static MeetingCompanionDocument Load(string path)
     {
         // Stream with a hard limit, including a file that grows while being read.

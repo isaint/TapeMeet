@@ -237,6 +237,8 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun summaryFile(stem: String): File = repo.summaryFile(stem)
+    fun srtFile(stem: String): File = repo.srtFile(stem)
+    fun vttFile(stem: String): File = repo.vttFile(stem)
 
     fun saveConnection(config: ConnectionConfig, newApiKey: String) {
         creds.saveConfig(config)
