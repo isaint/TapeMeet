@@ -33,6 +33,7 @@ import com.tapemeet.app.data.schedule.ScheduleRepository
 import com.tapemeet.app.data.storage.MeetingRepository
 import com.tapemeet.app.data.storage.SecureCredentialStore
 import com.tapemeet.app.data.sync.OneDriveDeviceAuth
+import com.tapemeet.app.recording.RecordingCrashRecovery
 import com.tapemeet.app.recording.RecordingForegroundService
 import com.tapemeet.app.recording.RecordingSessionBus
 import com.tapemeet.app.recording.RecordingUiState
@@ -127,6 +128,12 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
 
     init {
         viewModelScope.launch {
+            if (!RecordingSessionBus.state.value.isRecording) {
+                val rescued = RecordingCrashRecovery.recoverIfNeeded(getApplication(), repo)
+                if (rescued != null) {
+                    _events.send(UiEvent.Toast("已自动恢复异常中断的录音「${rescued.title}」"))
+                }
+            }
             repo.refresh()
             quickNoteRepo.refresh()
             scheduleRepo.refresh()
@@ -143,7 +150,7 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
             _autoImport.value = impCfg
             _oneDrive.value = _oneDrive.value.copy(linked = odLinked, rules = odRules)
         }
-        RecordingSessionBus.onRecordingFinished = { stem, title, audioPath, durationSec, highlights ->
+        RecordingSessionBus.onRecordingFinished = { stem, title, audioPath, durationSec, highlights, templateKey ->
             viewModelScope.launch {
                 val file = File(audioPath)
                 val record = MeetingRecord(
@@ -157,15 +164,14 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
                     highlightCount = highlights.size,
                 )
                 repo.saveRecord(record)
-                if (highlights.isNotEmpty()) {
-                    repo.saveCompanion(
-                        MeetingCompanionDocument(
-                            title = title,
-                            stem = stem,
-                            highlights = highlights,
-                        )
+                repo.saveCompanion(
+                    MeetingCompanionDocument(
+                        title = title,
+                        stem = stem,
+                        highlights = highlights,
+                        state = com.tapemeet.app.data.model.MeetingBoardState(templateKey = templateKey),
                     )
-                }
+                )
                 val ready = creds.hasApiKey() || creds.loadConfig().mode == com.tapemeet.app.data.model.ConnectionMode.LOCAL_AI
                 if (ready) {
                     MeetingProcessWorker.enqueue(getApplication(), stem)
@@ -212,6 +218,43 @@ class TapeMeetViewModel(application: Application) : AndroidViewModel(application
                 .putExtra(RecordingForegroundService.EXTRA_NOTE, note)
         )
     }
+
+    fun setRecordingTemplate(templateKey: String) {
+        val ctx = getApplication<Application>()
+        ctx.startService(
+            Intent(ctx, RecordingForegroundService::class.java)
+                .setAction(RecordingForegroundService.ACTION_SET_TEMPLATE)
+                .putExtra(RecordingForegroundService.EXTRA_TEMPLATE_KEY, templateKey)
+        )
+    }
+
+    fun dismissTodo(stem: String, index: Int) {
+        viewModelScope.launch {
+            val doc = repo.loadCompanion(stem) ?: return@launch
+            val list = doc.state.todos.toMutableList()
+            if (index !in list.indices) return@launch
+            list.removeAt(index)
+            val updated = doc.copy(state = doc.state.copy(todos = list))
+            repo.saveCompanion(updated)
+            _selectedCompanion.value = updated
+            _events.send(UiEvent.Toast("已移出误报待办"))
+        }
+    }
+
+    fun changeTemplateAndReprocess(stem: String, templateKey: String) {
+        viewModelScope.launch {
+            val doc = repo.loadCompanion(stem)
+            if (doc != null) {
+                val updated = doc.copy(state = doc.state.copy(templateKey = templateKey))
+                repo.saveCompanion(updated)
+                _selectedCompanion.value = updated
+            }
+            reprocessMeeting(stem)
+        }
+    }
+
+    fun audioFileFor(stem: String, fileName: String): File =
+        repo.audioFile(stem, fileName.ifBlank { "$stem.m4a" })
 
     fun stopRecording() {
         val ctx = getApplication<Application>()

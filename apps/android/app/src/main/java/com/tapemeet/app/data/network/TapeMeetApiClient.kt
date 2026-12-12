@@ -275,6 +275,7 @@ class TapeMeetApiClient(
         title: String,
         segments: List<TranscriptSegment>,
         highlights: List<MeetingHighlight>,
+        templateKey: String = "general",
     ): MeetingBoardState = withContext(Dispatchers.IO) {
         val model = config.aiModel.trim()
         if (model.isEmpty()) throw IOException("未配置 AI 文本模型")
@@ -289,10 +290,12 @@ class TapeMeetApiClient(
             else -> "$base/v1/chat/completions"
         }
 
-        val transcriptText = buildString {
+        val template = com.tapemeet.app.data.quality.MeetingTemplate.fromKey(templateKey)
+        val fullTranscript = buildString {
             appendLine("会议标题：$title")
+            appendLine("纪要模板：${template.label}（${template.focusPrompt}）")
             if (highlights.isNotEmpty()) {
-                appendLine("会中重点标记时间点：${highlights.joinToString(", ") { "${it.atSeconds.toInt()}s(${it.note.ifBlank { "重点" }})" }}")
+                appendLine("会中重点标记时间点（务必优先在纪要与待办中覆盖）：${highlights.joinToString(", ") { "${it.atSeconds.toInt()}s(${it.note.ifBlank { "重点" }})" }}")
             }
             appendLine()
             for (seg in segments) {
@@ -300,20 +303,29 @@ class TapeMeetApiClient(
                 val ss = (seg.offsetSeconds.toInt() % 60).toString().padStart(2, '0')
                 appendLine("[$mm:$ss] ${seg.speaker}: ${seg.text}")
             }
-        }.take(60_000)
+        }
+        // Honest truncation notice (S1 rule: never silently clip long transcripts without telling the model)
+        val transcriptText = if (fullTranscript.length > 60_000) {
+            val omitted = fullTranscript.length - 60_000
+            fullTranscript.take(60_000) + "\n\n[注：会议较长，后续约 $omitted 字符未完整传入，请勿编造未出现内容]"
+        } else fullTranscript
 
         val systemPrompt = """
             你是 TapeMeet 会议纪要助手。请严格输出一个合法 JSON 对象（不要用 markdown 代码块包裹），结构如下：
             {
-              "topic": "会议主题（15字以内）",
+              "topic": "会议主题（15字以内，禁止直接抄第一句原话）",
               "brief": "一句话核心结论（60字以内）",
               "keywords": ["关键词1", "关键词2"],
               "chapters": [{"at": "00:00", "title": "章节名", "summary": "本段要点"}],
-              "decisions": ["已达成决议1"],
+              "decisions": ["已达成决议1（仅保留最终定论；若后面推翻前面只写后者）"],
               "openQuestions": ["待确认事项1"],
-              "todos": [{"text": "待办事项", "owner": "负责人", "due": "截止时间"}],
+              "todos": [{"text": "明确承诺或对参会人的行动请求", "owner": "负责人（不清写待确认）", "due": "截止时间", "quote": "原话摘录(<=30字)", "at": "mm:ss"}],
               "points": [{"at": "00:00", "text": "关键观点"}]
             }
+            严格遵守事实可信度规则：
+            1. 模板侧重：${template.focusPrompt}
+            2. 待办只收「明确承诺」和「对他人的行动请求」，不要收录泛泛想法、客观叙述或无人认领的愿望；每条待办必须先摘出原话 quote（<=30字），抄不出原话就不写。
+            3. 数字、金额、人名、日期严格忠于转写原话，绝不猜测或补造。
         """.trimIndent()
 
         val payload = if (anthropic) {
@@ -459,6 +471,8 @@ class TapeMeetApiClient(
                     owner = el["owner"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     due = el["due"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     done = el["done"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    quote = el["quote"]?.jsonPrimitive?.contentOrNull.orEmpty().take(60),
+                    at = el["at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 ).takeIf { it.text.isNotBlank() }
                 is JsonPrimitive -> el.contentOrNull?.takeIf { it.isNotBlank() }?.let { TodoItem(text = it) }
                 else -> null

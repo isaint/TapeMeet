@@ -28,14 +28,21 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.tapemeet.app.data.quality.MeetingTemplate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,12 +75,14 @@ import com.tapemeet.app.ui.theme.TapeVioletDeep
 fun RecordingScreen(
     state: RecordingUiState,
     onTogglePause: () -> Unit,
-    onAddHighlight: () -> Unit,
+    onAddHighlight: (String) -> Unit,
+    onSelectTemplate: (String) -> Unit,
     onStopConfirmed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
     var showStopConfirm by remember { mutableStateOf(false) }
+    var noteDraft by remember { mutableStateOf("") }
 
     // Switch status-bar icons to light while the dark-violet recording surface is active.
     val view = LocalView.current
@@ -129,7 +138,30 @@ fun RecordingScreen(
                 color = Color.White,
             )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(12.dp))
+            // Data-driven meeting template selector (Plaud / Granola / S1 MinutesStandard)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MeetingTemplate.entries.forEach { tpl ->
+                    val selected = state.templateKey == tpl.key
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectTemplate(tpl.key) },
+                        label = { Text(tpl.label, color = if (selected) Color(0xFF1E1145) else Color(0xFFE6E1FA)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFFE9E3FE),
+                            containerColor = Color(0x24FFFFFF),
+                        ),
+                        border = null,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
             Text(
                 text = MarkdownSummaryFormatter.formatDuration(state.elapsedSeconds),
                 style = MaterialTheme.typography.displaySmall,
@@ -221,7 +253,42 @@ fun RecordingScreen(
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(10.dp))
+            // Granola-style in-meeting quick note input: attaches timestamped human context for AI summary
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = noteDraft,
+                    onValueChange = { noteDraft = it },
+                    placeholder = { Text("随手记一笔要点（自动打时间戳融入纪要）", color = Color(0xFFB5AEC9)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = TapeAmber,
+                        unfocusedBorderColor = Color(0x44FFFFFF),
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        if (noteDraft.isNotBlank()) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onAddHighlight(noteDraft.trim())
+                            noteDraft = ""
+                        }
+                    },
+                    enabled = noteDraft.isNotBlank(),
+                ) {
+                    Text("记下", color = if (noteDraft.isNotBlank()) TapeAmber else Color(0x66FFFFFF))
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
 
             // Bottom thumb-zone 3-button controls (>= 56dp touch targets)
             Row(
@@ -233,7 +300,7 @@ fun RecordingScreen(
                     FilledTonalIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onAddHighlight()
+                            onAddHighlight("")
                         },
                         modifier = Modifier.size(58.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(

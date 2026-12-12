@@ -15,8 +15,13 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 class QuickNoteEndpointer(
     private val noSpeechMs: Long = 8_000L,
-    private val silenceMs: Long = 3_000L,
+    private val silenceMs: Long = 2_000L,
+    private val hesitantSilenceMs: Long = 2_600L,
+    private val sentenceSilenceMs: Long = 1_500L,
+    private val confidentSpeechMs: Long = 1_500L,
+    private val resumeMs: Long = 90L,
     private val maxMs: Long = 5 * 60_000L,
+    private val sentenceDone: () -> Boolean = { false },
 ) {
     enum class Decision { CONTINUE, DONE, EMPTY, MAX }
 
@@ -24,6 +29,7 @@ class QuickNoteEndpointer(
         private set
     var speechMs: Long = 0L
         private set
+    private var runMs: Long = 0L
     private var silentRunMs: Long = 0L
 
     val hasSpeech: Boolean get() = speechMs >= MIN_SPEECH_MS
@@ -31,15 +37,26 @@ class QuickNoteEndpointer(
     fun feed(frameMs: Long, speech: Boolean): Decision {
         elapsedMs += frameMs
         if (speech) {
-            speechMs += frameMs
-            silentRunMs = 0L
+            runMs += frameMs
+            if (runMs >= resumeMs) {
+                speechMs += if (runMs - frameMs < resumeMs) runMs else frameMs
+                silentRunMs = 0L
+            } else {
+                silentRunMs += frameMs
+            }
         } else {
+            runMs = 0L
             silentRunMs += frameMs
+        }
+        val limit = when {
+            speechMs < confidentSpeechMs -> hesitantSilenceMs
+            silentRunMs >= sentenceSilenceMs && sentenceDone() -> sentenceSilenceMs
+            else -> silenceMs
         }
         return when {
             elapsedMs >= maxMs -> Decision.MAX
             !hasSpeech && elapsedMs >= noSpeechMs -> Decision.EMPTY
-            hasSpeech && silentRunMs >= silenceMs -> Decision.DONE
+            hasSpeech && silentRunMs >= limit -> Decision.DONE
             else -> Decision.CONTINUE
         }
     }

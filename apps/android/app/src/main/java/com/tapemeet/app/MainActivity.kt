@@ -185,7 +185,8 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
         RecordingScreen(
             state = recording,
             onTogglePause = { viewModel.togglePauseRecording() },
-            onAddHighlight = { viewModel.addHighlight() },
+            onAddHighlight = { note -> viewModel.addHighlight(note.ifBlank { "重点标记" }) },
+            onSelectTemplate = { tplKey -> viewModel.setRecordingTemplate(tplKey) },
             onStopConfirmed = { viewModel.stopRecording() },
         )
         return
@@ -208,6 +209,7 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
         MeetingDetailScreen(
             record = record,
             companion = selectedCompanion,
+            audioFile = record?.let { viewModel.audioFileFor(it.stem, it.audioFileName) },
             onBack = { openStem = null },
             onReprocess = { viewModel.reprocessMeeting(detailStem) },
             onCopyMarkdown = {
@@ -224,6 +226,7 @@ private fun TapeMeetRoot(viewModel: TapeMeetViewModel) {
                 openStem = null
             },
             onToggleTodo = { idx -> viewModel.toggleTodo(detailStem, idx) },
+            onDismissTodo = { idx -> viewModel.dismissTodo(detailStem, idx) },
         )
         return
     }

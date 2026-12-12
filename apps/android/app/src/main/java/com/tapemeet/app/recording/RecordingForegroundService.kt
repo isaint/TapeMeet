@@ -34,6 +34,7 @@ data class RecordingUiState(
     val isPaused: Boolean = false,
     val stem: String = "",
     val title: String = "",
+    val templateKey: String = "general",
     val elapsedSeconds: Long = 0,
     val amplitudeLevel: Float = 0f,
     val silenceSeconds: Int = 0,
@@ -49,7 +50,7 @@ object RecordingSessionBus {
     private val _state = MutableStateFlow(RecordingUiState())
     val state: StateFlow<RecordingUiState> = _state.asStateFlow()
 
-    var onRecordingFinished: ((stem: String, title: String, audioPath: String, durationSec: Long, highlights: List<MeetingHighlight>) -> Unit)? = null
+    var onRecordingFinished: ((stem: String, title: String, audioPath: String, durationSec: Long, highlights: List<MeetingHighlight>, templateKey: String) -> Unit)? = null
 
     fun update(transform: (RecordingUiState) -> RecordingUiState) {
         _state.value = transform(_state.value)
@@ -74,6 +75,9 @@ class RecordingForegroundService : Service() {
     private var currentOutputPath: String = ""
     private var currentStem: String = ""
     private var currentTitle: String = ""
+    private var currentTemplateKey: String = "general"
+    private var startedEpochMs: Long = 0L
+    private var lastHighlightMs: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,23 +87,28 @@ class RecordingForegroundService : Service() {
                 val stem = intent.getStringExtra(EXTRA_STEM).orEmpty()
                 val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
                 val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH).orEmpty()
+                val templateKey = intent.getStringExtra(EXTRA_TEMPLATE_KEY).orEmpty()
                 if (stem.isNotBlank() && outputPath.isNotBlank()) {
-                    startRecording(stem, title, outputPath)
+                    startRecording(stem, title, outputPath, templateKey)
                 }
             }
             ACTION_PAUSE_TOGGLE -> togglePause()
             ACTION_HIGHLIGHT -> addHighlight(intent.getStringExtra(EXTRA_NOTE).orEmpty())
+            ACTION_SET_TEMPLATE -> setTemplate(intent.getStringExtra(EXTRA_TEMPLATE_KEY).orEmpty())
             ACTION_STOP -> stopRecording()
         }
         return START_NOT_STICKY
     }
 
-    private fun startRecording(stem: String, title: String, outputPath: String) {
+    private fun startRecording(stem: String, title: String, outputPath: String, templateKey: String) {
         if (recorder != null) return
         ensureChannel()
         currentStem = stem
         currentTitle = title.ifBlank { "现场会议" }
         currentOutputPath = outputPath
+        currentTemplateKey = templateKey.ifBlank { com.tapemeet.app.data.quality.MeetingTemplate.guessFromTitle(currentTitle).key }
+        startedEpochMs = System.currentTimeMillis()
+        lastHighlightMs = 0L
 
         val notification = buildNotification(currentTitle, "00:00", paused = false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -110,22 +119,33 @@ class RecordingForegroundService : Service() {
 
         try {
             File(outputPath).parentFile?.mkdirs()
-            val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(this)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
+            fun openRecorder(source: Int): MediaRecorder {
+                val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    MediaRecorder(this)
+                } else {
+                    @Suppress("DEPRECATION")
+                    MediaRecorder()
+                }
+                try {
+                    mr.setAudioSource(source)
+                    mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                    mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    mr.setAudioSamplingRate(16000)
+                    mr.setAudioChannels(1)
+                    mr.setAudioEncodingBitRate(32000)
+                    mr.setOutputFile(outputPath)
+                    mr.prepare()
+                    mr.start()
+                    return mr
+                } catch (ex: Exception) {
+                    runCatching { mr.release() }
+                    throw ex
+                }
             }
-            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
-            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            mr.setAudioSamplingRate(16000)
-            mr.setAudioChannels(1)
-            mr.setAudioEncodingBitRate(32000)
-            mr.setOutputFile(outputPath)
-            mr.prepare()
-            mr.start()
-            recorder = mr
+            // Prefer VOICE_RECOGNITION (raw speech path without aggressive OEM noise suppression);
+            // fall back cleanly to MIC if prepare()/start() rejects VOICE_RECOGNITION on this device.
+            recorder = runCatching { openRecorder(MediaRecorder.AudioSource.VOICE_RECOGNITION) }
+                .getOrElse { openRecorder(MediaRecorder.AudioSource.MIC) }
 
             RecordingSessionBus.update {
                 RecordingUiState(
@@ -133,15 +153,33 @@ class RecordingForegroundService : Service() {
                     isPaused = false,
                     stem = currentStem,
                     title = currentTitle,
+                    templateKey = currentTemplateKey,
                 )
             }
+            persistSession()
             startTicker()
         } catch (ex: Exception) {
+            RecordingCrashRecovery.clearActive(this)
             RecordingSessionBus.update {
                 it.copy(isRecording = false, error = "录音启动失败：${ex.message ?: ex.javaClass.simpleName}")
             }
             stopSelf()
         }
+    }
+
+    private fun persistSession() {
+        val st = RecordingSessionBus.state.value
+        RecordingCrashRecovery.persistActive(
+            this,
+            ActiveRecordingSession(
+                stem = currentStem,
+                title = currentTitle,
+                audioFileName = File(currentOutputPath).name,
+                startedEpochMs = startedEpochMs,
+                templateKey = currentTemplateKey,
+                highlights = st.highlights,
+            ),
+        )
     }
 
     private fun startTicker() {
@@ -201,8 +239,20 @@ class RecordingForegroundService : Service() {
     private fun addHighlight(note: String) {
         val st = RecordingSessionBus.state.value
         if (!st.isRecording) return
+        // Debounce accidental double-tap on highlight button within 3 seconds (S1 MeetingLog rule)
+        val now = System.currentTimeMillis()
+        if (note.isBlank() && now - lastHighlightMs < 3_000L) return
+        lastHighlightMs = now
         val item = MeetingHighlight(atSeconds = st.elapsedSeconds.toDouble(), note = note.ifBlank { "重点标记" })
         RecordingSessionBus.update { it.copy(highlights = it.highlights + item) }
+        persistSession()
+    }
+
+    private fun setTemplate(templateKey: String) {
+        if (templateKey.isBlank()) return
+        currentTemplateKey = templateKey
+        RecordingSessionBus.update { it.copy(templateKey = templateKey) }
+        persistSession()
     }
 
     private fun stopRecording() {
@@ -213,6 +263,7 @@ class RecordingForegroundService : Service() {
             recorder?.release()
         }
         recorder = null
+        RecordingCrashRecovery.clearActive(this)
         RecordingSessionBus.reset()
         stopForeground(STOP_FOREGROUND_REMOVE)
         if (currentStem.isNotBlank() && currentOutputPath.isNotBlank()) {
@@ -222,6 +273,7 @@ class RecordingForegroundService : Service() {
                 currentOutputPath,
                 snapshot.elapsedSeconds.coerceAtLeast(1),
                 snapshot.highlights,
+                currentTemplateKey,
             )
         }
         stopSelf()
@@ -278,10 +330,12 @@ class RecordingForegroundService : Service() {
         const val ACTION_START = "com.tapemeet.action.START"
         const val ACTION_PAUSE_TOGGLE = "com.tapemeet.action.PAUSE_TOGGLE"
         const val ACTION_HIGHLIGHT = "com.tapemeet.action.HIGHLIGHT"
+        const val ACTION_SET_TEMPLATE = "com.tapemeet.action.SET_TEMPLATE"
         const val ACTION_STOP = "com.tapemeet.action.STOP"
         const val EXTRA_STEM = "stem"
         const val EXTRA_TITLE = "title"
         const val EXTRA_OUTPUT_PATH = "output_path"
         const val EXTRA_NOTE = "note"
+        const val EXTRA_TEMPLATE_KEY = "template_key"
     }
 }

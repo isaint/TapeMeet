@@ -2,8 +2,14 @@ package com.tapemeet.app
 
 import com.tapemeet.app.data.importer.ImportDedupeLedger
 import com.tapemeet.app.data.importer.RecorderFilenameParser
+import com.tapemeet.app.data.model.MeetingBoardState
 import com.tapemeet.app.data.model.QuickNoteKind
 import com.tapemeet.app.data.model.ScheduleEvent
+import com.tapemeet.app.data.model.TodoItem
+import com.tapemeet.app.data.model.TranscriptSegment
+import com.tapemeet.app.data.quality.MeetingTemplate
+import com.tapemeet.app.data.quality.MinutesEvidenceChecker
+import com.tapemeet.app.data.quality.TranscriptHygiene
 import com.tapemeet.app.data.quicknote.QuickNoteCleaner
 import com.tapemeet.app.data.quicknote.QuickNoteEndpointer
 import com.tapemeet.app.data.quicknote.QuickNoteTidyParser
@@ -26,15 +32,61 @@ class WorkspaceCapabilitiesTests {
         repeat(7) { assertEquals(QuickNoteEndpointer.Decision.CONTINUE, epEmpty.feed(1000, false)) }
         assertEquals(QuickNoteEndpointer.Decision.EMPTY, epEmpty.feed(1000, false))
 
-        val epOk = QuickNoteEndpointer(noSpeechMs = 8000, silenceMs = 3000)
-        // Brief cough (200ms) does not count as speech
-        assertEquals(QuickNoteEndpointer.Decision.CONTINUE, epOk.feed(200, true))
+        val epOk = QuickNoteEndpointer(noSpeechMs = 8000, silenceMs = 2000, hesitantSilenceMs = 2600, sentenceSilenceMs = 1500, sentenceDone = { true })
+        // Brief 60ms click below resumeMs=90ms does not count as speech
+        assertEquals(QuickNoteEndpointer.Decision.CONTINUE, epOk.feed(60, true))
         assertFalse(epOk.hasSpeech)
-        // Real speech then 3s silence
-        assertEquals(QuickNoteEndpointer.Decision.CONTINUE, epOk.feed(500, true))
+        // Confident 1600ms speech then 1500ms silence with completed sentence -> DONE
+        assertEquals(QuickNoteEndpointer.Decision.CONTINUE, epOk.feed(1600, true))
         assertTrue(epOk.hasSpeech)
-        assertEquals(QuickNoteEndpointer.Decision.CONTINUE, epOk.feed(2000, false))
-        assertEquals(QuickNoteEndpointer.Decision.DONE, epOk.feed(1000, false))
+        assertEquals(QuickNoteEndpointer.Decision.CONTINUE, epOk.feed(1000, false))
+        assertEquals(QuickNoteEndpointer.Decision.DONE, epOk.feed(500, false))
+    }
+
+    @Test
+    fun transcript_hygiene_filters_hallucinations_and_loops() {
+        val segs = listOf(
+            TranscriptSegment(0.0, 2.0, "说话人1", "请不吝点赞订阅转发打赏"),
+            TranscriptSegment(2.0, 2.0, "说话人1", "[音乐] 谢谢观看。"),
+            TranscriptSegment(4.0, 3.0, "说话人1", "我们定下周五发布版本"),
+            TranscriptSegment(7.0, 1.0, "说话人1", "好的好的好的好的好的好的好的"),
+            TranscriptSegment(8.0, 1.0, "说话人1", "收到"),
+            TranscriptSegment(9.0, 1.0, "说话人1", "收到"),
+            TranscriptSegment(10.0, 1.0, "说话人1", "收到"),
+        )
+        val cleaned = TranscriptHygiene.cleanSegments(segs)
+        assertEquals(4, cleaned.size)
+        assertEquals("我们定下周五发布版本", cleaned[0].text)
+        assertEquals("好的好的", cleaned[1].text)
+        assertEquals("收到", cleaned[2].text)
+        assertEquals("收到", cleaned[3].text)
+    }
+
+    @Test
+    fun minutes_evidence_checker_verifies_quotes_and_flags_hallucinated_numbers() {
+        val segs = listOf(
+            TranscriptSegment(0.0, 5.0, "说话人1", "预算总额 120 万已经确定，下周五前发方案。"),
+            TranscriptSegment(6.0, 4.0, "说话人2", "好的，我来跟进测试清单。"),
+        )
+        val state = MeetingBoardState(
+            decisions = listOf("预算总额 120 万已确定", "预算上调到 999 万"),
+            todos = listOf(
+                TodoItem(text = "下周五前发方案", owner = "说话人1", due = "下周五", quote = "下周五前发方案"),
+                TodoItem(text = "跟进测试清单", owner = "说话人2", quote = "不存在的原话"),
+            ),
+        )
+        val score = MinutesEvidenceChecker.score(state, segs)
+        assertEquals(4, score.totalItems)
+        assertEquals(3, score.verifiedItems) // 999 万 fails numeric anchor check
+        assertEquals(1, score.quoteMatched)
+    }
+
+    @Test
+    fun meeting_template_guesses_sensible_defaults_from_title() {
+        assertEquals(MeetingTemplate.CUSTOMER, MeetingTemplate.guessFromTitle("Contoso 客户方案报价沟通"))
+        assertEquals(MeetingTemplate.STANDUP, MeetingTemplate.guessFromTitle("每周研发同步例会"))
+        assertEquals(MeetingTemplate.INTERVIEW, MeetingTemplate.guessFromTitle("前端工程师二面面试"))
+        assertEquals(MeetingTemplate.GENERAL, MeetingTemplate.guessFromTitle("随机讨论"))
     }
 
     @Test

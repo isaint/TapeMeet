@@ -59,17 +59,22 @@ class MeetingProcessWorker(
 
         return try {
             repo.updateStatus(stem, MeetingProcessingStatus.TRANSCRIBING, null)
-            val segments = api.transcribe(config, apiKey, audioFile)
+            val rawSegments = api.transcribe(config, apiKey, audioFile)
+            val segments = com.tapemeet.app.data.quality.TranscriptHygiene.cleanSegments(rawSegments)
             val shares = MarkdownSummaryFormatter.computeSpeakerShares(segments)
 
             repo.updateStatus(stem, MeetingProcessingStatus.SUMMARIZING, null)
             val highlights = existingDoc?.highlights.orEmpty()
-            val boardState = if (config.aiModel.isNotBlank() && segments.isNotEmpty()) {
-                runCatching { api.summarize(config, apiKey, record.title, segments, highlights) }
+            val templateKey = existingDoc?.state?.templateKey?.takeIf { it.isNotBlank() }
+                ?: com.tapemeet.app.data.quality.MeetingTemplate.guessFromTitle(record.title).key
+            val rawBoardState = if (config.aiModel.isNotBlank() && segments.isNotEmpty()) {
+                runCatching { api.summarize(config, apiKey, record.title, segments, highlights, templateKey) }
                     .getOrElse { com.tapemeet.app.data.model.MeetingBoardState(brief = "转写已完成，AI 总结暂不可用：${it.message}") }
             } else {
                 com.tapemeet.app.data.model.MeetingBoardState()
             }
+            val evidence = com.tapemeet.app.data.quality.MinutesEvidenceChecker.score(rawBoardState, segments)
+            val boardState = rawBoardState.copy(templateKey = templateKey, evidenceScore = evidence)
 
             val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")

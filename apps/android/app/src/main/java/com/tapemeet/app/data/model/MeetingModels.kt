@@ -32,7 +32,18 @@ data class MeetingBoardState(
     val openQuestions: List<String> = emptyList(),
     val todos: List<TodoItem> = emptyList(),
     val points: List<PointItem> = emptyList(),
+    val templateKey: String = "general",
+    val evidenceScore: EvidenceScore? = null,
 )
+
+@Serializable
+data class EvidenceScore(
+    val totalItems: Int = 0,
+    val verifiedItems: Int = 0,
+    val quoteMatched: Int = 0,
+) {
+    val ratio: Double get() = if (totalItems <= 0) 1.0 else verifiedItems.toDouble() / totalItems.toDouble()
+}
 
 @Serializable
 data class ChapterItem(
@@ -47,6 +58,8 @@ data class TodoItem(
     val owner: String = "",
     val due: String = "",
     val done: Boolean = false,
+    val quote: String = "",
+    val at: String = "",
 )
 
 @Serializable
